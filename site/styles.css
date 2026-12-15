@@ -654,6 +654,7 @@ code {
   color: var(--muted);
 }
 .honest-note strong { color: var(--text); }
+.zeek-demo-link { margin-top: 1.25rem; }
 
 /* Zeek Interactive Console */
 .zeek-console {

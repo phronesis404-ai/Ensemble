@@ -12,7 +12,7 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
- * Checks Forgejo releases on the direct update host.
+ * Checks GitHub Releases for this repository (`BuildConfig.UPDATE_BASE_URL`).
  * Automatic checks at most once an hour (launch/resume) and every 6 h while open. The release's
  * APK is downloaded and installed in the app ([AppUpdater]).
  */
@@ -99,17 +99,16 @@ object UpdateChecker {
         // Both channels read the list: the repository also carries Myspoti's releases (2.x, whose
         // "latest" is one of them), never this app's.
         val bust = if (force) "&_=${System.currentTimeMillis()}" else ""
-        val url = "$repo/api/v1/repos/carunodev/Revera/releases?limit=20$bust"
-        val request = Request.Builder().url(url).header("Accept", "application/json")
+        val url = "$repo/releases?per_page=20$bust"
+        val request = Request.Builder().url(url).header("Accept", "application/vnd.github+json")
             .apply { if (force) { header("Cache-Control", "no-cache, no-store, max-age=0"); header("Pragma", "no-cache") } }.build()
         http.newCall(request).execute().use { r ->
             if (!r.isSuccessful) return@use Fetch.Err(r.code == 429 || (r.code == 403 && r.header("x-ratelimit-remaining") == "0"))
             val text = r.body.string()
             val list = org.json.JSONArray(text).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
-            // Betas and releases are two apps (different package names, one cannot update the
-            // other): each one is offered its own channel only.
-            // A pre-release that is not a version of the app (a test build's tag) is never offered.
-            Fetch.Ok(newest(list, directBase = repo))
+            // Betas/nightlies and stable releases are matched by channel so Android only gets
+            // compatible APKs from this repository.
+            Fetch.Ok(newest(list))
         }
     } catch (e: Exception) { Fetch.Err(false) }
 
@@ -130,9 +129,9 @@ object UpdateChecker {
             .filter { it.apkUrl.isNotEmpty() }
             .reduceOrNull { best, next -> if (isNewer(next.version, best.version)) next else best }
 
-    internal fun directAsset(asset: String, tag: String, directBase: String): String {
+    internal fun directAsset(asset: String, tag: String, directBase: String, projectUrl: String = BuildConfig.PROJECT_URL): String {
         val url = asset.toHttpUrlOrNull() ?: return ""
-        val project = BuildConfig.PROJECT_URL.toHttpUrl()
+        val project = projectUrl.toHttpUrl()
         val path = url.pathSegments
         val expected = project.pathSegments + listOf("releases", "download", tag)
         if (url.scheme != project.scheme || url.host != project.host || url.port != project.port ||
@@ -172,7 +171,12 @@ object UpdateChecker {
     internal fun apkAsset(release: JSONObject, beta: Boolean = isBeta, abis: List<String> = deviceAbis, name: String = BuildConfig.APK_NAME): String {
         val assets = release.optJSONArray("assets") ?: return ""
         val version = release.optString("tag_name").removePrefix("v")
-        val named = "${if (beta) "$name-Beta" else name}-$version"
+        val channelPrefix = when {
+            beta && version.contains("-nightly") -> "$name-Nightly"
+            beta -> "$name-Beta"
+            else -> name
+        }
+        val named = "$channelPrefix-$version"
         val byName = (0 until assets.length()).map { assets.getJSONObject(it) }.associateBy { it.optString("name") }
         return abis.filter { it in RELEASE_ABIS }.map { "$named-${RELEASE_ABIS.getValue(it)}.apk" }
             .firstNotNullOfOrNull { byName[it] }?.optString("browser_download_url").orEmpty()
@@ -200,8 +204,8 @@ object UpdateChecker {
         }
         .trim()
 
-    /** This build is a beta ("2.0.0-beta.1"). */
-    val isBeta get() = BuildConfig.VERSION_NAME.contains("-beta")
+    /** This build is a pre-release ("2.0.0-beta.1" or "1.0.15-nightly.1"). */
+    val isBeta get() = BuildConfig.VERSION_NAME.contains("-beta") || BuildConfig.VERSION_NAME.contains("-nightly")
 
     /**
      * "1.10.0" > "1.9.2". A release is newer than its betas ("2.0.0" > "2.0.0-beta.3"), and

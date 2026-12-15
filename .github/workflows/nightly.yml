@@ -1,0 +1,158 @@
+name: Nightly APK Release
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    working-directory: base
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+      - name: Check whether to publish nightly
+        id: check
+        working-directory: .
+        run: |
+          if [[ "${{ github.event_name }}" == "schedule" || "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          elif [[ "${{ github.event_name }}" == "pull_request" && "${{ github.event.pull_request.head.repo.full_name }}" == "${{ github.repository }}" ]]; then
+            msg=$(git log -1 --pretty=%B)
+            if [[ "$msg" == *"[nightly]"* ]]; then
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  nightly:
+    needs: gate
+    if: needs.gate.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: "platforms;android-37.0 build-tools;36.0.0"
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Build nightly debug APKs
+        env:
+          RUN_NUM: ${{ github.run_number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          VERSION="1.0.15-nightly.${RUN_NUM}"
+          VERSION_CODE="$((100014 + RUN_NUM))"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "TAG=v${VERSION}" >> "$GITHUB_ENV"
+          ./gradlew :app:assembleDebug \
+            -PappVersionName="$VERSION" \
+            -PappVersionCode="$VERSION_CODE" \
+            -PupdateRepo="$REPO"
+
+      - name: Package & verify nightly APKs
+        run: |
+          set -euo pipefail
+          aapt="$ANDROID_HOME/build-tools/36.0.0/aapt"
+          mkdir -p release-apks
+          copied=0
+          for abi_pair in "arm64-v8a:ARMv8" "armeabi-v7a:ARMv7" "universal:universal"; do
+            abi="${abi_pair%%:*}"
+            label="${abi_pair##*:}"
+            src="app/build/outputs/apk/debug/app-${abi}-debug.apk"
+            if [[ -f "$src" ]]; then
+              dst="release-apks/Ensemble-Nightly-${VERSION}-${label}.apk"
+              cp "$src" "$dst"
+              pkg=$("$aapt" dump badging "$dst" | grep -m1 '^package:')
+              echo "$dst: $pkg"
+              [[ "$pkg" == *"name='app.ensemble.dev'"* ]] || {
+                echo "Unexpected package ID in $dst; expected app.ensemble.dev" >&2
+                exit 1
+              }
+              copied=$((copied + 1))
+            fi
+          done
+          if ((copied == 0)); then
+            echo "No matching debug APKs found in app/build/outputs/apk/debug:" >&2
+            ls -la app/build/outputs/apk/debug >&2 || true
+            exit 1
+          fi
+          ls -lh release-apks
+          (cd release-apks && sha256sum *.apk > SHA256SUMS.txt)
+          cat release-apks/SHA256SUMS.txt
+
+      - name: Prepare release notes
+        env:
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          SHORT_SHA="${SHA:0:8}"
+          cat > release-notes.md <<EOF
+          Automated **nightly debug pre-release** built from \`${SHORT_SHA}\` on **${REPO}**.
+
+          ### Included changes
+          - In-app update checking and project links point directly to GitHub Releases on \`${REPO}\` (\`UpdateChecker.kt\`, \`AboutSheet.kt\`, \`build.gradle.kts\`).
+          - Nightly pre-release channel detection (\`-nightly\`) matches \`Ensemble-Nightly-<version>-<ABI>.apk\`.
+          - Built on top of Ensemble source snapshot \`91408e4c\` (including the Zeek DJ queue replacement fix).
+
+          ### Which APK to install
+          - **\`ARMv8\`** — most modern 64-bit Android phones
+          - **\`ARMv7\`** — older 32-bit Android devices
+          - **\`universal\`** — works on both architectures (larger file)
+
+          > Signed with the standard Android debug key (package ID \`app.ensemble.dev\`). Intended for testing; if you previously installed an APK signed with a different key, uninstall it first.
+
+          _Ensemble is not affiliated with or endorsed by Revera or Spotify._
+          EOF
+
+      - name: Publish GitHub nightly pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" \
+            --repo "$REPO" \
+            --target "$SHA" \
+            --title "Ensemble Nightly $VERSION" \
+            --notes-file release-notes.md \
+            --prerelease \
+            release-apks/*
+          echo "Published: https://github.com/${REPO}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ensemble-nightly-apks
+          path: base/release-apks/*
+          retention-days: 14

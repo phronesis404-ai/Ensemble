@@ -6,13 +6,30 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UpdateCheckerTest {
-    @Test fun forgejoApkUsesDirectHostAndRejectsForeignPaths() {
+    @Test fun directAssetRewritesMatchingProjectPathsAndRejectsForeignOnes() {
         val direct = "https://dl.caruno.wtf:8443"
+        val project = "https://revera.caruno.wtf/carunodev/Revera"
         val path = "/carunodev/Revera/releases/download/v1.0.8/Revera-1.0.8-ARMv8.apk"
-        assertEquals(direct + path, UpdateChecker.directAsset("https://revera.caruno.wtf$path", "v1.0.8", direct))
-        assertEquals("", UpdateChecker.directAsset("https://example.org$path", "v1.0.8", direct))
-        assertEquals("", UpdateChecker.directAsset("https://revera.caruno.wtf$path", "v1.0.9", direct))
-        assertEquals("", UpdateChecker.directAsset("https://revera.caruno.wtf${path.replace("/Revera/", "/Other/")}", "v1.0.8", direct))
+        assertEquals(direct + path, UpdateChecker.directAsset("https://revera.caruno.wtf$path", "v1.0.8", direct, project))
+        assertEquals("", UpdateChecker.directAsset("https://example.org$path", "v1.0.8", direct, project))
+        assertEquals("", UpdateChecker.directAsset("https://revera.caruno.wtf$path", "v1.0.9", direct, project))
+        assertEquals("", UpdateChecker.directAsset("https://revera.caruno.wtf${path.replace("/Revera/", "/Other/")}", "v1.0.8", direct, project))
+    }
+    @Test fun githubNightlyPreReleaseMatchesEnsembleNightlyAssets() {
+        val arm64 = listOf("arm64-v8a", "armeabi-v7a")
+        val r = org.json.JSONObject("""{"tag_name":"v1.0.15-nightly.3","prerelease":true,"html_url":"https://github.com/phronesis404-ai/Ensemble/releases/tag/v1.0.15-nightly.3","body":"","assets":[
+            {"name":"Ensemble-Nightly-1.0.15-nightly.3-ARMv8.apk","browser_download_url":"https://github.com/phronesis404-ai/Ensemble/releases/download/v1.0.15-nightly.3/Ensemble-Nightly-1.0.15-nightly.3-ARMv8.apk"},
+            {"name":"Ensemble-Nightly-1.0.15-nightly.3-ARMv7.apk","browser_download_url":"https://github.com/phronesis404-ai/Ensemble/releases/download/v1.0.15-nightly.3/Ensemble-Nightly-1.0.15-nightly.3-ARMv7.apk"}]}""")
+        assertTrue(UpdateChecker.isVersionTag("v1.0.15-nightly.3"))
+        assertTrue(UpdateChecker.isNewer("1.0.15-nightly.3", "1.0.14"))
+        assertTrue(UpdateChecker.isNewer("1.0.15-nightly.10", "1.0.15-nightly.3"))
+        val found = UpdateChecker.newest(listOf(r), beta = true, abis = arm64, name = "Ensemble")
+        assertEquals("1.0.15-nightly.3", found?.version)
+        assertEquals(
+            "https://github.com/phronesis404-ai/Ensemble/releases/download/v1.0.15-nightly.3/Ensemble-Nightly-1.0.15-nightly.3-ARMv8.apk",
+            found?.apkUrl,
+        )
+        assertEquals(null, UpdateChecker.newest(listOf(r), beta = false, abis = arm64, name = "Ensemble"))
     }
     @Test fun numericHotfixIsNewerThanItsBase() {
         assertFalse(UpdateChecker.isNewer("1.0.4", "1.0.4-2"))
