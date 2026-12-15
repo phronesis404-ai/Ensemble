@@ -216,10 +216,17 @@ private fun UpdatePrompt() {
     }
     val r = release ?: return
     com.music.spotui.extensions.ProtectedSurfaceEffect(app.myspoti.extensions.ProtectedSurface.UPDATE)
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val updater = com.music.spotui.data.api.AppUpdater
     val state by updater.state.collectAsState()
-    val start = { scope.launch { updater.update(context, r) }; Unit }
+    val pendingConfirm by updater.pendingConfirm.collectAsState()
+    val start = { updater.start(context, r) }
+    androidx.compose.runtime.LaunchedEffect(pendingConfirm) {
+        val confirm = pendingConfirm ?: return@LaunchedEffect
+        updater.clearPendingConfirm()
+        runCatching { context.startActivity(confirm) }.onFailure { err ->
+            updater.markConfirmFailed(err.message ?: err.javaClass.simpleName)
+        }
+    }
     // Back from the "Install unknown apps" page with the switch on: carry on by itself.
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     androidx.compose.runtime.DisposableEffect(lifecycle) {

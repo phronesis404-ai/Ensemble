@@ -23,6 +23,10 @@ Each release on GitHub shows its section below. The app shows it too when it off
 
 - **Initial Ensemble release**: imported Ensemble source snapshot `91408e4c` with GitHub Releases auto-update checking, project links, nightly workflow, and stable release workflow (`app.ensemble.dev`).
 
+## Upstream Revera Changelog (archived)
+
+The sections below are preserved from upstream Revera before Ensemble restarted version numbering at `1.0.0`.
+
 ## 1.0.12-beta.1
 
 - **Zeek DJ sessions**: keep the shared live queue replenished, show the playing song and feedback actions before the scrollable upcoming songs, and leave room for the persistent player.
@@ -448,7 +452,7 @@ This release installs as **Myspoti**, next to Myspoti Beta if you have it.
 - **Restart the player** in the profile menu, for when the music stops responding.
 - **Battery saver**: Myspoti's own saver is independent of Android's (which already lowers the screen rate) and only follows its switch. The AMOLED theme is its own choice too, and returning to the app no longer looks up a music video for nothing.
 - **Crossfade**: no background work when it is off, and the setting is kept when the player reloads.
-- **About** in the profile menu: the version, the [Discord server](https://discord.gg/TtxSAvhUc) and the source code.
+- **About** in the profile menu: the version, the [Discord server](https://discord.gg/xJuu37Jtp) and the source code.
 - **Support Myspoti**: Myspoti is free and has no ads; you can now support it on Ko-fi from the profile menu or About. A short reminder appears a day after installing this version, then every 2 weeks; "No thanks" closes it, and nothing is locked behind a donation.
 - New versions are checked every 3 hours instead of once a day.
 - Your Library still opens Local Files and Downloaded without a connection, and the notification shows the cover of local and downloaded songs.

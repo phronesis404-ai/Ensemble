@@ -8,9 +8,14 @@ import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -41,6 +46,13 @@ object AppUpdater {
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state
 
+    /** Set when [StatusReceiver] cannot start the system confirmation screen directly (e.g. BAL). */
+    private val _pendingConfirm = MutableStateFlow<Intent?>(null)
+    val pendingConfirm: StateFlow<Intent?> = _pendingConfirm
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    @Volatile private var activeJob: Job? = null
+
     private const val ACTION = "app.myspoti.UPDATE_STATUS"
     private val http by lazy {
         OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
@@ -57,28 +69,55 @@ object AppUpdater {
         )
     }
 
+    /**
+     * Starts an update on an application-scoped coroutine so dialog recompositions or dismissals
+     * cannot cancel an in-flight download. Duplicate calls while already running are ignored.
+     */
+    fun start(context: Context, release: UpdateChecker.Release) {
+        if (activeJob?.isActive == true) return
+        val app = context.applicationContext
+        activeJob = scope.launch { update(app, release) }
+    }
+
     /** Downloads [release]'s APK, then starts the install. Updates [state] as it goes. */
     suspend fun update(context: Context, release: UpdateChecker.Release) {
         val app = context.applicationContext
         if (!canInstall(app)) { _state.value = State.NeedsPermission; return }
+        _pendingConfirm.value = null
         _state.value = State.Downloading(-1f)
         val apk = File(File(app.cacheDir, "updates"), "myspoti-${release.version}.apk")
-        val result = runCatching {
+        val result = try {
             download(release, apk)
             install(app, apk)
+            null
+        } catch (ce: CancellationException) {
+            runCatching { apk.delete() }
+            throw ce
+        } catch (t: Throwable) {
+            t
         }
         // The installer session holds its own copy once committed; a failed download left a partial one.
         runCatching { apk.delete() }
-        result.exceptionOrNull()?.let {
+        result?.let {
             android.util.Log.w("AppUpdater", "update failed", it)
             _state.value = State.Failed(it.message ?: it.javaClass.simpleName)
         }
     }
 
-    fun reset() { _state.value = State.Idle }
+    fun clearPendingConfirm() { _pendingConfirm.value = null }
 
-    /** No release of this app comes near it; a bigger answer is not an APK of ours. */
-    private const val MAX_APK_BYTES = 200L * 1024 * 1024
+    fun markConfirmFailed(message: String) {
+        _pendingConfirm.value = null
+        _state.value = State.Failed(message, onlyByHand = true)
+    }
+
+    fun reset() {
+        _pendingConfirm.value = null
+        _state.value = State.Idle
+    }
+
+    /** Headroom above the universal APK (~190 MB) so valid future releases aren't rejected. */
+    private const val MAX_APK_BYTES = 350L * 1024 * 1024
 
     private suspend fun download(release: UpdateChecker.Release, file: File): Unit = withContext(Dispatchers.IO) {
         val dir = file.parentFile!!.apply { mkdirs() }
@@ -151,16 +190,33 @@ object AppUpdater {
                     @Suppress("DEPRECATION")
                     val confirm = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                         else intent.getParcelableExtra(Intent.EXTRA_INTENT)
-                    confirm?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    confirm?.let {
+                        val launchIntent = it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runCatching { context.startActivity(launchIntent) }.onFailure { err ->
+                            android.util.Log.w("AppUpdater", "direct installer launch blocked; deferring to UI", err)
+                            _pendingConfirm.value = launchIntent
+                        }
+                    }
                 }
                 // On success this process is replaced by the new version.
-                PackageInstaller.STATUS_SUCCESS -> _state.value = State.Idle
-                PackageInstaller.STATUS_FAILURE_ABORTED -> _state.value = State.Idle
-                PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
+                PackageInstaller.STATUS_SUCCESS -> {
+                    _pendingConfirm.value = null
+                    _state.value = State.Idle
+                }
+                PackageInstaller.STATUS_FAILURE_ABORTED -> {
+                    _pendingConfirm.value = null
+                    _state.value = State.Idle
+                }
+                PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> {
+                    _pendingConfirm.value = null
                     _state.value = State.Failed(context.getString(app.myspoti.engine.R.string.sys_update_conflict), onlyByHand = true)
-                else -> _state.value = State.Failed(
-                    intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "install status $status",
-                )
+                }
+                else -> {
+                    _pendingConfirm.value = null
+                    _state.value = State.Failed(
+                        intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "install status $status",
+                    )
+                }
             }
         }
     }
