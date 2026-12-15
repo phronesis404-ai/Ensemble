@@ -105,14 +105,20 @@ jobs:
               echo "Unexpected package ID in $apk; expected app.ensemble.dev" >&2
               exit 1
             }
-            unzip -l "$apk" | grep -q 'lib/arm64-v8a/libonnxruntime.so' || {
-              echo "Missing libonnxruntime.so in $apk (AutoMix requires it)" >&2
-              exit 1
-            }
-            unzip -l "$apk" | grep -q 'lib/arm64-v8a/libsherpa-onnx-jni.so' || {
-              echo "Missing libsherpa-onnx-jni.so in $apk (Zeek offline AI voices require it)" >&2
-              exit 1
-            }
+            python3 - "$apk" <<'PY'
+            import sys, zipfile
+            apk = sys.argv[1]
+            with zipfile.ZipFile(apk) as zf:
+                names = set(zf.namelist())
+            for req, label in [
+                ("lib/arm64-v8a/libonnxruntime.so", "AutoMix requires it"),
+                ("lib/arm64-v8a/libsherpa-onnx-jni.so", "Zeek offline AI voices require it"),
+            ]:
+                if req not in names:
+                    print(f"::error title=verify_apk::Missing {req} in {apk} ({label})")
+                    sys.exit(1)
+            print("Verified both libonnxruntime.so and libsherpa-onnx-jni.so in", apk)
+            PY
             tmp_so="$(mktemp)"
             unzip -p "$apk" 'lib/arm64-v8a/libsherpa-onnx-jni.so' > "$tmp_so"
             if command -v readelf >/dev/null 2>&1; then

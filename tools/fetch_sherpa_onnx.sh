@@ -12,6 +12,14 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_DIR="${REPO_ROOT}/base/app/libs"
 OUT_FILE="${OUT_DIR}/${ASSET}"
 
+fail() {
+    echo "ERROR: $*" >&2
+    if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+        echo "::error title=fetch_sherpa_onnx::$*"
+    fi
+    exit 1
+}
+
 mkdir -p "$OUT_DIR"
 
 if [[ -f "$OUT_FILE" ]]; then
@@ -27,21 +35,30 @@ fi
 echo "Downloading ${ASSET} from ${URL}..."
 TMP_FILE="${OUT_FILE}.part"
 rm -f "$TMP_FILE"
-curl -fSL --retry 3 --retry-delay 2 -o "$TMP_FILE" "$URL"
+curl -fSL --retry 3 --retry-delay 2 -o "$TMP_FILE" "$URL" || fail "curl download failed for ${URL}"
 
 ACTUAL_SHA256="$(sha256sum "$TMP_FILE" | awk '{print $1}')"
 if [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
     rm -f "$TMP_FILE"
-    echo "ERROR: SHA-256 mismatch for ${ASSET}: got ${ACTUAL_SHA256}, expected ${EXPECTED_SHA256}" >&2
-    exit 1
+    fail "SHA-256 mismatch for ${ASSET}: got ${ACTUAL_SHA256}, expected ${EXPECTED_SHA256}"
 fi
 
-if unzip -l "$TMP_FILE" | grep -q 'libonnxruntime\.so'; then
-    rm -f "$TMP_FILE"
-    echo "ERROR: ${ASSET} unexpectedly contains libonnxruntime.so (would conflict with AutoMix)" >&2
-    exit 1
-fi
+# Inspect zip entries via Python (avoids SIGPIPE under pipefail and prints exact contents on error).
+python3 - "$TMP_FILE" <<'PY' || fail "AAR inspection failed"
+import sys, zipfile
+path = sys.argv[1]
+with zipfile.ZipFile(path) as zf:
+    names = zf.namelist()
+    ort = [n for n in names if "libonnxruntime.so" in n]
+    libs = [n for n in names if n.endswith(".so") or n.endswith("classes.jar")]
+    print("AAR entries (libs/jar):", libs)
+    if ort:
+        print("UNEXPECTED libonnxruntime.so entries:", ort, file=sys.stderr)
+        sys.exit(2)
+    if not any("libsherpa-onnx-jni.so" in n for n in names):
+        print("MISSING libsherpa-onnx-jni.so! All entries:", names, file=sys.stderr)
+        sys.exit(3)
+PY
 
 mv "$TMP_FILE" "$OUT_FILE"
-echo "Verified ${ASSET} (${ACTUAL_SHA256}):"
-unzip -l "$OUT_FILE" | grep -E '(\.so$|classes\.jar$)'
+echo "Verified ${ASSET} (${ACTUAL_SHA256}) -> ${OUT_FILE}"
