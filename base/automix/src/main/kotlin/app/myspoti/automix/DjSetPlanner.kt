@@ -112,7 +112,17 @@ data class DjTrackCandidate(
     val genres: Set<String> = emptySet(),
     /** Optional related-artist/catalogue affinity, 0..1; absent means unknown, not dissimilar. */
     val artistAffinity: Double? = null,
+    /**
+     * A tempo a catalogue reported for this track (Deezer, SonoVault). It is a lookup, not a
+     * measurement from audio the app analysed, so it lives beside [bpm] instead of in it, and a
+     * Spotify stream may carry it. Reasons name [externalBpmSource] so the evidence stays visible.
+     */
+    val externalBpm: Double? = null,
+    val externalBpmSource: String? = null,
 ) {
+    /** The tempo to rank on: the analyzer's when there is one, else the catalogue's. */
+    val tempo: Double? get() = bpm ?: externalBpm
+
     init {
         require(id.isNotBlank()) { "track id must not be blank" }
         require(energy == null || (energy.isFinite() && energy in 0.0..1.0)) { "energy must be in 0..1" }
@@ -120,6 +130,8 @@ data class DjTrackCandidate(
         require(bpm != null || !bpmVerified) { "cannot verify an unavailable BPM" }
         require(key == null || key in 0..23) { "key must be in 0..23" }
         require(artistAffinity == null || (artistAffinity.isFinite() && artistAffinity in 0.0..1.0)) { "artist affinity must be in 0..1" }
+        require(externalBpm == null || (externalBpm.isFinite() && externalBpm > 0.0)) { "external BPM must be positive" }
+        require(externalBpm == null || !externalBpmSource.isNullOrBlank()) { "an external BPM needs its source" }
         require(source == DjTrackSource.LOCAL_AUDIO || (bpm == null && key == null)) {
             "Spotify audio features are not available to the local analyzer"
         }
@@ -170,6 +182,7 @@ object DjSetPlanner {
         feedback: ZeekFeedback = ZeekFeedback(),
         mixItUp: Boolean = false,
         modeProgress: Double = 1.0,
+        allowHalfDouble: Boolean = true,
     ): List<DjRecommendation> {
         val targetEnergy = vibe.energyAt(modeProgress)
         val targetBpm = vibe.bpmAt(modeProgress)
@@ -203,13 +216,23 @@ object DjSetPlanner {
                 }
             }
 
-            candidate.bpm?.let { bpm ->
-                val priorBpm = current?.bpm
-                val continuity = if (priorBpm != null) tempoFit(priorBpm, bpm) else 0.5
-                val vibeTempo = tempoFit(targetBpm, bpm)
-                parts += continuity to 0.15
-                parts += vibeTempo to 0.06
-                val evidence = if (candidate.bpmVerified) "verified" else "estimated"
+            candidate.tempo?.let { bpm ->
+                val priorBpm = current?.tempo
+                // A catalogue tempo is the only tempo evidence a Spotify track has, so it counts for more.
+                val boost = if (candidate.bpm == null) EXTERNAL_TEMPO_BOOST else 1.0
+                val continuity = if (priorBpm != null) {
+                    if (allowHalfDouble) tempoFit(priorBpm, bpm) else feelFit(priorBpm, bpm)
+                } else 0.5
+                // The set's feel is not octave-agnostic: 64 BPM is not a workout track even though it
+                // is "half time" of 128, so only the continuity with the current track may fold octaves.
+                val vibeTempo = feelFit(targetBpm, bpm)
+                parts += continuity to (0.15 * boost)
+                parts += vibeTempo to (0.06 * boost)
+                val evidence = when {
+                    candidate.bpm == null -> candidate.externalBpmSource ?: "catalogue"
+                    candidate.bpmVerified -> "verified"
+                    else -> "estimated"
+                }
                 reasons += if (priorBpm != null && continuity >= 0.78)
                     "tempo sits close to the current track (${bpm.toInt()} BPM, $evidence)"
                 else "tempo suits the ${vibe.displayName.lowercase()} set (${bpm.toInt()} BPM, $evidence)"
@@ -290,6 +313,12 @@ object DjSetPlanner {
         return exp(-3.2 * octaveAwareDistance).coerceIn(0.0, 1.0)
     }
 
+    /** Like [tempoFit] but without folding half/double time: how close a tempo feels to a target. */
+    private fun feelFit(target: Double, bpm: Double): Double {
+        if (!target.isFinite() || !bpm.isFinite() || target <= 0.0 || bpm <= 0.0) return 0.0
+        return exp(-3.2 * abs(ln(target / bpm))).coerceIn(0.0, 1.0)
+    }
+
     /** Same/neighbouring Camelot keys score as compatible, two steps as near, others as distant. */
     private fun keyDistance(a: Int, b: Int): Double {
         val (na, la) = MixPlanner.camelot(a)
@@ -305,4 +334,5 @@ object DjSetPlanner {
     private const val HISTORY_WINDOW = 6
     private const val MAX_ENERGY_STEP = 0.35
     private const val UNKNOWN_FEATURE_SCORE = 0.5
+    private const val EXTERNAL_TEMPO_BOOST = 1.6
 }

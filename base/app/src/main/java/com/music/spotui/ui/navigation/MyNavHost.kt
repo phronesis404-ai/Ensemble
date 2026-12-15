@@ -95,7 +95,7 @@ fun MyNavHost(
         }
 
         page(Routes.Zeek.route) {
-            com.music.spotui.zeek.ZeekScreen(navHostController)
+            if (isImmersive()) com.music.spotui.zeek.ImmersiveZeekScreen(navHostController) else com.music.spotui.zeek.ZeekScreen(navHostController)
         }
 
         page(Routes.Queue.route){

@@ -20,6 +20,8 @@ object ZeekDiscovery {
         val artistAffinity: Double,
         val genres: Set<String> = emptySet(),
         val seedGenres: Set<String> = emptySet(),
+        /** Catalogue tempo (Deezer/SonoVault) when it was found in time; null is unknown, never a guess. */
+        val tempo: ZeekTempo.Tempo? = null,
     )
 
     private data class SeedCache(
@@ -71,9 +73,12 @@ object ZeekDiscovery {
             .distinctBy { it.song.spotifyTrackId }
         val allArtistGenres = loadGenres((artistIds + combined.flatMap { it.song.artistIds }).distinct().take(50))
         val seedGenres = artistIds.flatMap { allArtistGenres[it].orEmpty() }.toSet()
+        // Tempo is looked up for the pool the DJ will actually rank, in one bounded batch; whatever
+        // is late stays unknown for this round and is cached for the next.
+        val tempos = ZeekTempo.lookupAll(combined.map { it.song })
         return combined.map { candidate ->
             val genres = candidate.song.artistIds.flatMap { allArtistGenres[it].orEmpty() }.toSet()
-            candidate.copy(genres = genres, seedGenres = seedGenres)
+            candidate.copy(genres = genres, seedGenres = seedGenres, tempo = tempos[candidate.song.spotifyTrackId])
         }
     }
 
