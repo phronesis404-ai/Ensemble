@@ -125,8 +125,8 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          VERSION="1.0.15-nightly.${RUN_NUM}"
-          VERSION_CODE="$((100014 + RUN_NUM))"
+          VERSION="1.2.0-nightly.${RUN_NUM}"
+          VERSION_CODE="$((101500 + RUN_NUM))"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
           echo "TAG=v${VERSION}" >> "$GITHUB_ENV"
