@@ -18,6 +18,15 @@ class DjSetPlannerTest {
         assertTrue(DjVibe.DESCEND.bpmAt(0.2) > DjVibe.DESCEND.bpmAt(0.8))
     }
 
+    @Test fun gradualModesDeclareTheirSettledSteadyMode() {
+        assertEquals(DjVibe.WORKOUT, DjVibe.ASCEND.settledVibe)
+        assertEquals(DjVibe.CHILL, DjVibe.DESCEND.settledVibe)
+        assertEquals(null, DjVibe.CHILL.settledVibe)
+        assertEquals(null, DjVibe.WORKOUT.settledVibe)
+        assertEquals(null, DjVibe.NIGHT_DRIVE.settledVibe)
+        assertEquals(null, DjVibe.PARTY.settledVibe)
+    }
+
     @Test fun ascendAndDescendUseGenreHintsWhenSpotifyAudioFeaturesAreUnavailable() {
         val calm = DjTrackCandidate("calm", "Calm", "Artist", DjTrackSource.SPOTIFY_STREAM, genres = setOf("ambient"))
         val vibrant = DjTrackCandidate("vibrant", "Vibrant", "Artist", DjTrackSource.SPOTIFY_STREAM, genres = setOf("edm"))

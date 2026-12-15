@@ -35,6 +35,7 @@ object ZeekDjReplenisher {
                     .collect { (queue, active, localActive) ->
                         if (active && !localActive) {
                             val currentId = queue.current?.spotifyTrackId.orEmpty()
+                            ZeekSetStore.recordPlayedTrackForArc(currentId)
                             val upcoming = queue.queued.size + queue.nextUp.size
                             if (upcoming < ZeekSetStore.MAX_SET_SIZE && ZeekSetStore.shouldRefillForTrack(currentId)) {
                                 refillLock.withLock { refill(context.applicationContext) }
@@ -117,7 +118,7 @@ object ZeekDjReplenisher {
                             recentArtistIds = queuedArtistUse.keys + current.artistIds,
                             feedback = ZeekSetStore.feedback.value,
                             mixItUp = false,
-                            modeProgress = ((ZeekSetStore.MAX_SET_SIZE - upcoming).toDouble() / ZeekSetStore.MAX_SET_SIZE).coerceIn(0.1, 1.0),
+                            modeProgress = ZeekSetStore.arcProgressForAppend(upcoming),
                             allowHalfDouble = allowHalfDouble,
                         ).firstOrNull()?.track?.id
                         val selected = candidates.firstOrNull { it.second.id == next }?.first

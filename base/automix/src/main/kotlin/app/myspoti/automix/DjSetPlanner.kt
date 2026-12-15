@@ -27,6 +27,14 @@ enum class DjVibe(
     fun energyAt(progress: Double): Double = interpolate(startEnergy, targetEnergy, progress)
     fun bpmAt(progress: Double): Double = interpolate(startBpm, targetBpm, progress)
 
+    /** Steady mode a gradual ramp hands off to once it completes, or null for steady modes. */
+    val settledVibe: DjVibe?
+        get() = when (this) {
+            ASCEND -> WORKOUT
+            DESCEND -> CHILL
+            else -> null
+        }
+
     val displayName: String
         get() = when (this) {
             CHILL -> "Chill"
