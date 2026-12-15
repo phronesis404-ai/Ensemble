@@ -19,7 +19,7 @@ class ZeekCommentaryPolicy(
     @Synchronized
     fun decide(context: CommentaryContext, frequency: CommentaryFrequency): String? {
         if (context.trigger == CommentaryTrigger.TEST_PREVIEW) {
-            return formatForSpeech(pickLine(context))
+            return pickLine(context)?.let(::formatForSpeech)
         }
         if (frequency == CommentaryFrequency.OFF) return null
         if (context.isPaused || context.isSeeking || context.isUserInteracting) return null
