@@ -521,7 +521,7 @@ fun SleepTimerSheet(onDismiss: () -> Unit) {
                 ) {
                     Text(
                         stringResource(R.string.zeek_wind_down_toggle),
-                        color = if (windDownWithZeek) Green else Muted,
+                        color = if (windDownWithZeek) Green else AppMuted,
                         fontSize = 13.sp,
                         modifier = Modifier.weight(1f),
                     )
