@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -50,6 +51,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -134,6 +136,7 @@ fun ZeekVoiceStudioSheet(
     var storageBytes by remember { mutableLongStateOf(0L) }
     var customName by remember { mutableStateOf("") }
     var recordError by remember { mutableStateOf<String?>(null) }
+    var showAllSystemVoices by remember { mutableStateOf(false) }
 
     LaunchedEffect(modelProgress, profiles) {
         storageBytes = controller.modelManager.totalStorageBytes() + controller.profileStore.storageBytes()
@@ -180,6 +183,7 @@ fun ZeekVoiceStudioSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 760.dp)
+                .imePadding()
                 .navigationBarsPadding(),
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -332,19 +336,94 @@ fun ZeekVoiceStudioSheet(
                 }
             }
 
+            item(key = "system-header") {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "DEVICE OFFLINE VOICES · ACTIVE NOW",
+                        color = VsOk,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.2.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = {
+                        try { context.startActivity(controller.installSystemVoiceDataIntent()) }
+                        catch (_: ActivityNotFoundException) {
+                            Toast.makeText(context, "No device voice installer found", Toast.LENGTH_SHORT).show()
+                        }
+                    }) {
+                        Text("Install OS voices", color = VsAccentLight, fontSize = 12.sp)
+                    }
+                }
+            }
+            if (systemVoices.isEmpty()) {
+                item(key = "sys-empty") {
+                    Text(
+                        "Loading offline voices from Android… If none appear, tap 'Install OS voices'.",
+                        color = VsMuted,
+                        fontSize = 12.sp,
+                    )
+                }
+            } else {
+                val visibleSysVoices = if (showAllSystemVoices) systemVoices else systemVoices.take(12)
+                items(visibleSysVoices, key = { it.id }) { voice ->
+                    VoiceRowCard(
+                        voice = voice,
+                        selected = activeVoice.id == voice.id,
+                        modelSizeLabel = voice.accentTag ?: "Built-in",
+                        progress = ModelProgress(voice.id, ModelInstallStatus.INSTALLED),
+                        runtimeAvailable = true,
+                        onSelect = {
+                            if (controller.selectVoice(voice)) {
+                                Toast.makeText(context, "Zeek voice set to ${voice.name}", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onPreview = { controller.previewVoice(voice) },
+                        onDownload = {},
+                        onCancel = {},
+                        onDelete = {},
+                    )
+                }
+                if (systemVoices.size > 12) {
+                    item(key = "sys-toggle") {
+                        TextButton(onClick = { showAllSystemVoices = !showAllSystemVoices }) {
+                            Text(
+                                if (showAllSystemVoices) "Show fewer device voices" else "Show all ${systemVoices.size} device voices",
+                                color = VsAccentLight,
+                                fontSize = 12.sp,
+                            )
+                        }
+                    }
+                }
+            }
+
             item(key = "kokoro-header") {
-                Text("NATURAL AI VOICES (KOKORO-82M)", color = VsMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("NATURAL AI VOICES (KOKORO-82M)", color = VsMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                    if (!status.sherpaRuntimeBundled) {
+                        Text("Requires the sherpa-onnx native runtime build to select/preview. You can still pre-download models now.", color = VsWarn, fontSize = 11.sp)
+                    }
+                }
             }
             items(kokoroVoices, key = { it.id }) { voice ->
                 val spec = VoiceCatalog.modelById(voice.modelId)
                 val progress = spec?.let { modelProgress[it.id] }
                 VoiceRowCard(
                     voice = voice,
-                    selected = selectedVoiceId == voice.id,
+                    selected = status.sherpaRuntimeBundled && activeVoice.id == voice.id,
                     modelSizeLabel = spec?.let { Formatter.formatShortFileSize(context, it.archiveBytes) },
                     progress = progress,
-                    onSelect = { controller.selectVoice(voice) },
-                    onPreview = { controller.previewVoice(voice) },
+                    runtimeAvailable = status.sherpaRuntimeBundled,
+                    onSelect = {
+                        if (!controller.selectVoice(voice)) {
+                            Toast.makeText(context, "${voice.name} needs the sherpa-onnx runtime build — use Device Offline Voices above.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onPreview = {
+                        if (!controller.previewVoice(voice)) {
+                            Toast.makeText(context, "Preview unavailable until sherpa-onnx runtime is bundled.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
                     onDownload = { spec?.let(controller.modelManager::download) },
                     onCancel = { spec?.let { controller.modelManager.cancel(it.id) } },
                     onDelete = { spec?.let { m -> scope.launch { controller.modelManager.remove(m.id) } } },
@@ -359,48 +438,24 @@ fun ZeekVoiceStudioSheet(
                 val progress = spec?.let { modelProgress[it.id] }
                 VoiceRowCard(
                     voice = voice,
-                    selected = selectedVoiceId == voice.id,
+                    selected = status.sherpaRuntimeBundled && activeVoice.id == voice.id,
                     modelSizeLabel = spec?.let { Formatter.formatShortFileSize(context, it.archiveBytes) },
                     progress = progress,
-                    onSelect = { controller.selectVoice(voice) },
-                    onPreview = { controller.previewVoice(voice) },
+                    runtimeAvailable = status.sherpaRuntimeBundled,
+                    onSelect = {
+                        if (!controller.selectVoice(voice)) {
+                            Toast.makeText(context, "${voice.name} needs the sherpa-onnx runtime build — use Device Offline Voices above.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onPreview = {
+                        if (!controller.previewVoice(voice)) {
+                            Toast.makeText(context, "Preview unavailable until sherpa-onnx runtime is bundled.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
                     onDownload = { spec?.let(controller.modelManager::download) },
                     onCancel = { spec?.let { controller.modelManager.cancel(it.id) } },
                     onDelete = { spec?.let { m -> scope.launch { controller.modelManager.remove(m.id) } } },
                 )
-            }
-
-            item(key = "system-header") {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("DEVICE OFFLINE VOICES", color = VsMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp, modifier = Modifier.weight(1f))
-                    TextButton(onClick = {
-                        try { context.startActivity(controller.installSystemVoiceDataIntent()) }
-                        catch (_: ActivityNotFoundException) {
-                            Toast.makeText(context, "No device voice installer found", Toast.LENGTH_SHORT).show()
-                        }
-                    }) {
-                        Text("Install OS voices", color = VsAccentLight, fontSize = 12.sp)
-                    }
-                }
-            }
-            if (systemVoices.isEmpty()) {
-                item(key = "sys-empty") {
-                    Text("No offline device voices reported yet.", color = VsMuted, fontSize = 12.sp)
-                }
-            } else {
-                items(systemVoices.take(12), key = { it.id }) { voice ->
-                    VoiceRowCard(
-                        voice = voice,
-                        selected = selectedVoiceId == voice.id,
-                        modelSizeLabel = "Built-in",
-                        progress = ModelProgress(voice.id, ModelInstallStatus.INSTALLED),
-                        onSelect = { controller.selectVoice(voice) },
-                        onPreview = { controller.previewVoice(voice) },
-                        onDownload = {},
-                        onCancel = {},
-                        onDelete = {},
-                    )
-                }
             }
 
             item(key = "custom-header") {
@@ -480,8 +535,15 @@ fun ZeekVoiceStudioSheet(
                                 OutlinedTextField(
                                     value = customName,
                                     onValueChange = { customName = it.take(36) },
-                                    label = { Text("Profile name") },
+                                    label = { Text("Profile name", color = VsMuted) },
                                     singleLine = true,
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedTextColor = VsText,
+                                        unfocusedTextColor = VsText,
+                                        focusedBorderColor = VsAccent,
+                                        unfocusedBorderColor = VsBorder,
+                                        cursorColor = VsAccentLight,
+                                    ),
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                                 Button(
@@ -495,7 +557,12 @@ fun ZeekVoiceStudioSheet(
                                         controller.selectCustomProfile(profile)
                                         controller.recorder.clearDraft()
                                         customName = ""
-                                        Toast.makeText(context, "Saved local profile '${profile.displayName}'", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(
+                                            context,
+                                            if (status.sherpaRuntimeBundled) "Saved & selected '${profile.displayName}'"
+                                            else "Saved '${profile.displayName}' locally (activates once Pocket runtime is bundled)",
+                                            Toast.LENGTH_LONG,
+                                        ).show()
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = VsAccent),
                                     shape = CircleShape,
@@ -512,8 +579,14 @@ fun ZeekVoiceStudioSheet(
             items(profiles, key = { "prof_${it.id}" }) { profile ->
                 CustomProfileRow(
                     profile = profile,
-                    selected = selectedProfileId == profile.id,
-                    onSelect = { controller.selectCustomProfile(profile) },
+                    selected = status.sherpaRuntimeBundled && selectedProfileId == profile.id,
+                    onSelect = {
+                        if (status.sherpaRuntimeBundled) {
+                            controller.selectCustomProfile(profile)
+                        } else {
+                            Toast.makeText(context, "Saved locally — Pocket TTS runtime isn't bundled in this build yet.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
                     onPreview = { scope.launch { controller.recorder.previewWav(java.io.File(profile.wavPath)) } },
                     onDelete = {
                         controller.profileStore.deleteProfile(profile.id)
@@ -555,6 +628,7 @@ private fun VoiceRowCard(
     selected: Boolean,
     modelSizeLabel: String?,
     progress: ModelProgress?,
+    runtimeAvailable: Boolean = true,
     onSelect: () -> Unit,
     onPreview: () -> Unit,
     onDownload: () -> Unit,
@@ -564,6 +638,7 @@ private fun VoiceRowCard(
     val isSystem = voice.engine == VoiceEngineType.SYSTEM_FALLBACK
     val installed = isSystem || progress?.status == ModelInstallStatus.INSTALLED
     val busy = progress?.status in setOf(ModelInstallStatus.DOWNLOADING, ModelInstallStatus.VERIFYING, ModelInstallStatus.EXTRACTING)
+    val dimCard = !isSystem && !runtimeAvailable
 
     Surface(
         color = if (selected) VsRaised else VsCard,
@@ -575,9 +650,16 @@ private fun VoiceRowCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(voice.name, color = VsText, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        if (voice.recommended) {
+                        Text(
+                            voice.name,
+                            color = if (dimCard) VsText.copy(alpha = 0.72f) else VsText,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                        )
+                        if (voice.recommended && runtimeAvailable) {
                             Text("Recommended", color = VsOk, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                        } else if (dimCard) {
+                            Text("Pending runtime", color = VsWarn, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                         }
                         if (selected) {
                             Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = VsAccentLight, modifier = Modifier.size(15.dp))
@@ -592,7 +674,12 @@ private fun VoiceRowCard(
                     )
                 }
                 IconButton(onClick = onPreview, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Preview ${voice.name}", tint = VsAccentLight, modifier = Modifier.size(20.dp))
+                    Icon(
+                        Icons.Rounded.PlayArrow,
+                        contentDescription = "Preview ${voice.name}",
+                        tint = if (dimCard) VsMuted.copy(alpha = 0.5f) else VsAccentLight,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
                 when {
                     isSystem -> {}

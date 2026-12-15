@@ -1686,8 +1686,18 @@ object LocalPlayer {
 
     /** Temporary music ducking while Zeek speaks; independent of sleep timer and crossfade state. */
     fun setVoiceDuckGain(gain: Float) {
-        voiceDuckGain = gain.coerceIn(0.15f, 1f)
-        exo?.volume = (baseGain * voiceDuckGain).coerceIn(0f, 1f)
+        val clamped = gain.coerceIn(0.15f, 1f)
+        voiceDuckGain = clamped
+        val apply = Runnable {
+            if (outgoing == null && mix == null) {
+                exo?.volume = (baseGain * voiceDuckGain).coerceIn(0f, 1f)
+            }
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            apply.run()
+        } else {
+            android.os.Handler(android.os.Looper.getMainLooper()).post(apply)
+        }
     }
     fun pause() { if (CastPlayback.active) CastPlayback.pause() else exo?.pause() }
     private var lastNextAtMs = 0L

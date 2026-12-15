@@ -262,18 +262,27 @@ object VoiceCatalog {
     fun modelById(id: String?): VoiceModelSpec? = if (id == null) null else models.firstOrNull { it.id == id }
     fun voiceById(id: String): VoiceDescriptor? = voices.firstOrNull { it.id == id }
 
-    fun systemVoiceDescriptor(name: String, localeLabel: String, quality: Int): VoiceDescriptor =
+    fun systemVoiceDescriptor(
+        name: String,
+        localeLabel: String,
+        quality: Int,
+        displayName: String = localeLabel,
+        languageTag: String = localeLabel,
+        accentTag: String = "Instant",
+        detailText: String? = null,
+    ): VoiceDescriptor =
         VoiceDescriptor(
-            id = "system:$name",
-            name = localeLabel,
-            description = "Built-in offline device speech voice (quality $quality). Works immediately with no download.",
-            languageTag = localeLabel,
+            id = if (name.isBlank()) SYSTEM_DEFAULT_ID else "system:$name",
+            name = displayName,
+            description = detailText
+                ?: "Built-in offline device speech voice (quality $quality). Works immediately with no download.",
+            languageTag = languageTag,
             languageLabel = localeLabel,
             engine = VoiceEngineType.SYSTEM_FALLBACK,
             speakerId = 0,
             modelId = null,
             license = "Device OS",
-            accentTag = "Instant",
+            accentTag = accentTag,
             systemVoiceName = name,
         )
 }

@@ -104,6 +104,16 @@ class ZeekViewModel : ViewModel() {
         selectedVoice.value = speechController.repository.selectedVoiceId.value
         voiceRate.value = speechController.repository.rate.value
         voiceReady.value = true
+        // Keep ZeekScreen & ImmersiveZeekScreen in sync when edited from ZeekVoiceStudioSheet or Settings.
+        viewModelScope.launch {
+            speechController.repository.enabled.collect { voiceEnabled.value = it }
+        }
+        viewModelScope.launch {
+            speechController.repository.selectedVoiceId.collect { selectedVoice.value = it }
+        }
+        viewModelScope.launch {
+            speechController.repository.rate.collect { voiceRate.value = it }
+        }
     }
 
     /** Refresh the now-playing context from Revera's existing player facade. */

@@ -36,7 +36,7 @@ class ZeekSpeechController private constructor(
     val modelManager = VoiceModelManager(appContext)
     val profileStore = CustomVoiceProfileStore(appContext)
     val policy = ZeekCommentaryPolicy()
-    val systemEngine = SystemFallbackVoiceEngine(appContext)
+    val systemEngine = SystemFallbackVoiceEngine(appContext, onReady = { refreshSystemVoices() })
     private val neuralEngine = SherpaOnnxVoiceEngine(VoiceEngineType.KOKORO)
     private val piperEngine = SherpaOnnxVoiceEngine(VoiceEngineType.PIPER)
     private val audioOutput = VoiceAudioOutput(appContext, duckCallback)
@@ -108,7 +108,19 @@ class ZeekSpeechController private constructor(
         if (!enabled) stop()
     }
 
-    fun selectVoice(voice: VoiceDescriptor) {
+    fun selectVoice(voice: VoiceDescriptor): Boolean {
+        if (voice.engine != VoiceEngineType.SYSTEM_FALLBACK && !canRunNeuralVoice(voice)) {
+            _status.update {
+                it.copy(
+                    lastError = if (!SherpaOnnxVoiceEngine.isRuntimeBundled()) {
+                        "${voice.name} needs the sherpa-onnx native runtime build — pick an offline device voice below to use right now."
+                    } else {
+                        "Download ${voice.name}'s offline model first to select it."
+                    },
+                )
+            }
+            return false
+        }
         repository.selectVoice(voice.id, voice.systemVoiceName)
         if (voice.engine == VoiceEngineType.SYSTEM_FALLBACK) {
             systemEngine.load(voice)
@@ -120,6 +132,14 @@ class ZeekSpeechController private constructor(
                 lastError = null,
             )
         }
+        return true
+    }
+
+    private fun canRunNeuralVoice(voice: VoiceDescriptor): Boolean {
+        if (voice.engine == VoiceEngineType.POCKET_TTS) return false
+        if (!SherpaOnnxVoiceEngine.isRuntimeBundled()) return false
+        val spec = VoiceCatalog.modelById(voice.modelId) ?: return false
+        return modelManager.isInstalled(spec)
     }
 
     fun selectCustomProfile(profile: VoiceProfile) {
@@ -147,9 +167,22 @@ class ZeekSpeechController private constructor(
         enqueueLine(line, resolveActiveVoiceDescriptor())
     }
 
-    fun previewVoice(voice: VoiceDescriptor, customLine: String? = null) {
-        val line = customLine ?: "Hey, I'm ${voice.name}. I'll keep your set flowing with natural transitions."
+    fun previewVoice(voice: VoiceDescriptor, customLine: String? = null): Boolean {
+        if (voice.engine != VoiceEngineType.SYSTEM_FALLBACK && !canRunNeuralVoice(voice)) {
+            _status.update {
+                it.copy(
+                    lastError = if (!SherpaOnnxVoiceEngine.isRuntimeBundled()) {
+                        "Preview for ${voice.name} requires the sherpa-onnx native runtime build. Tap Play on any offline device voice to hear distinct voices now."
+                    } else {
+                        "Download ${voice.name}'s model first to preview it."
+                    },
+                )
+            }
+            return false
+        }
+        val line = customLine ?: "Hey, I'm Zeek speaking with ${voice.name}. I'll keep your set flowing with natural transitions."
         enqueueLine(ZeekCommentaryPolicy.formatForSpeech(line), voice)
+        return true
     }
 
     fun testActiveVoice(trackTitle: String = "") {
@@ -186,7 +219,7 @@ class ZeekSpeechController private constructor(
     fun resolveActiveVoiceDescriptor(): VoiceDescriptor {
         val selectedId = repository.selectedVoiceId.value
         val customId = repository.selectedProfileId.value
-        if (customId != null) {
+        if (customId != null && SherpaOnnxVoiceEngine.isRuntimeBundled()) {
             val profile = profileStore.profiles.value.firstOrNull { it.id == customId }
             if (profile != null) {
                 return VoiceDescriptor(
@@ -203,9 +236,11 @@ class ZeekSpeechController private constructor(
                 )
             }
         }
-        VoiceCatalog.voiceById(selectedId)?.let { return it }
+        VoiceCatalog.voiceById(selectedId)?.takeIf(::canRunNeuralVoice)?.let { return it }
         val sysName = repository.selectedSystemVoiceName.value
-        _systemVoices.value.firstOrNull { it.systemVoiceName == sysName || it.id == selectedId }?.let { return it }
+        _systemVoices.value.firstOrNull {
+            (sysName.isNotBlank() && it.systemVoiceName == sysName) || it.id == selectedId
+        }?.let { return it }
         _systemVoices.value.firstOrNull()?.let { return it }
         return VoiceCatalog.systemVoiceDescriptor(
             name = sysName,

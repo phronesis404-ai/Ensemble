@@ -6,6 +6,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
@@ -14,9 +15,13 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Lightweight offline-only fallback engine backed by Android's built-in `TextToSpeech`.
- * Strictly filters out any voice requiring network access.
+ * Strictly filters out any voice requiring network access, produces distinct human-readable
+ * labels for same-locale voices, and notifies [onReady] as soon as the OS engine finishes startup.
  */
-class SystemFallbackVoiceEngine(context: Context) : VoiceEngine {
+class SystemFallbackVoiceEngine(
+    context: Context,
+    private val onReady: (() -> Unit)? = null,
+) : VoiceEngine {
     override val engineType: VoiceEngineType = VoiceEngineType.SYSTEM_FALLBACK
 
     private val appContext = context.applicationContext
@@ -34,12 +39,14 @@ class SystemFallbackVoiceEngine(context: Context) : VoiceEngine {
         engine = TextToSpeech(appContext) { status ->
             val tts = engine ?: return@TextToSpeech
             if (status != TextToSpeech.SUCCESS) return@TextToSpeech
-            tts.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build(),
-            )
+            runCatching {
+                tts.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build(),
+                )
+            }
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {}
                 override fun onDone(utteranceId: String?) {
@@ -57,21 +64,54 @@ class SystemFallbackVoiceEngine(context: Context) : VoiceEngine {
             tts.setPitch(currentPitch)
             ready = true
             if (selectedName.isNotBlank()) applySystemVoice(selectedName)
+            onReady?.invoke()
         }
     }
 
     @Synchronized
-    fun availableLocalVoices(): List<VoiceDescriptor> = engine?.voices.orEmpty()
-        .filterNot { it.isNetworkConnectionRequired }
-        .map {
+    fun availableLocalVoices(): List<VoiceDescriptor> {
+        if (!ready) return emptyList()
+        val tts = engine ?: return emptyList()
+        val raw = runCatching { tts.voices }.getOrNull().orEmpty()
+            .filterNot { it.isNetworkConnectionRequired }
+            .distinctBy { it.name }
+        if (raw.isEmpty()) return emptyList()
+
+        val deviceLocale = Locale.getDefault()
+        val sorted = raw.sortedWith(
+            compareBy<Voice> { localeSortRank(it.locale, deviceLocale) }
+                .thenBy { it.locale.toLanguageTag() }
+                .thenByDescending { it.quality }
+                .thenBy { it.name },
+        )
+
+        val seenPerLocale = HashMap<String, Int>()
+        return sorted.map { v ->
+            val localeTag = v.locale.toLanguageTag()
+            val localeLabel = formatLocaleLabel(v.locale)
+            val idx = (seenPerLocale[localeTag] ?: 0) + 1
+            seenPerLocale[localeTag] = idx
+
+            val qualityWord = qualityLabel(v.quality)
+            val genderHint = parseGenderHint(v.name)
+            val shortCode = parseShortVoiceCode(v.name)
+            val suffix = listOfNotNull(
+                "Voice $idx",
+                genderHint,
+                shortCode,
+            ).joinToString(" · ")
+
             VoiceCatalog.systemVoiceDescriptor(
-                name = it.name,
-                localeLabel = it.locale.getDisplayName(it.locale),
-                quality = it.quality,
+                name = v.name,
+                localeLabel = localeLabel,
+                quality = v.quality,
+                displayName = "$localeLabel · $suffix",
+                languageTag = localeTag,
+                accentTag = qualityWord,
+                detailText = "Offline device voice · $qualityWord quality (${v.name}). Ready immediately.",
             )
         }
-        .distinctBy { it.systemVoiceName }
-        .sortedWith(compareByDescending<VoiceDescriptor> { it.description }.thenBy { it.name })
+    }
 
     @Synchronized
     override fun load(
@@ -88,14 +128,19 @@ class SystemFallbackVoiceEngine(context: Context) : VoiceEngine {
     @Synchronized
     private fun applySystemVoice(name: String): Boolean {
         val tts = engine ?: return false
-        val voices = tts.voices.orEmpty().filterNot { it.isNetworkConnectionRequired }
+        val voices = runCatching { tts.voices }.getOrNull().orEmpty()
+            .filterNot { it.isNetworkConnectionRequired }
+        if (voices.isEmpty()) return false
         val desiredLocale = Locale.getDefault()
-        val chosen = voices.firstOrNull { it.name == name }
+        val chosen = voices.firstOrNull { name.isNotBlank() && it.name == name }
+            ?: voices.filter { it.locale.language == desiredLocale.language && it.locale.country == desiredLocale.country }
+                .maxByOrNull { it.quality }
             ?: voices.filter { it.locale.language == desiredLocale.language }.maxByOrNull { it.quality }
-            ?: voices.firstOrNull { it.locale.language == Locale.US.language }
-            ?: voices.firstOrNull()
+            ?: voices.filter { it.locale.language == Locale.US.language }.maxByOrNull { it.quality }
+            ?: voices.filter { it.locale.language == Locale.ENGLISH.language }.maxByOrNull { it.quality }
+            ?: voices.maxByOrNull { it.quality }
             ?: return false
-        val ok = tts.setVoice(chosen) == TextToSpeech.SUCCESS
+        val ok = runCatching { tts.setVoice(chosen) == TextToSpeech.SUCCESS }.getOrDefault(false)
         if (ok) selectedName = chosen.name
         return ok
     }
@@ -111,14 +156,24 @@ class SystemFallbackVoiceEngine(context: Context) : VoiceEngine {
         pitch: Float,
     ): SynthesisResult {
         val tts = engine ?: return SynthesisResult.Error("System speech engine unavailable")
-        if (!ready) return SynthesisResult.Error("System speech engine is starting up")
-        val targetName = voice.systemVoiceName.orEmpty()
-        if (targetName.isNotBlank() && targetName != selectedName) {
-            applySystemVoice(targetName)
+        if (!ready) return SynthesisResult.Error("System speech engine is starting up — try again in a moment")
+
+        val requestedName = voice.systemVoiceName.orEmpty()
+        if (requestedName.isNotBlank()) {
+            applySystemVoice(requestedName)
+        } else if (selectedName.isNotBlank()) {
+            applySystemVoice(selectedName)
+        } else {
+            applySystemVoice("")
         }
-        if (tts.voice?.isNetworkConnectionRequired != false && !applySystemVoice(selectedName)) {
-            return SynthesisResult.Error("No offline device voice is installed")
+
+        val activeVoice = runCatching { tts.voice }.getOrNull()
+        if (activeVoice == null || activeVoice.isNetworkConnectionRequired) {
+            if (!applySystemVoice("")) {
+                return SynthesisResult.Error("No offline device voice is installed. Tap 'Install OS voices' to add one.")
+            }
         }
+
         currentRate = speed.coerceIn(0.75f, 1.25f)
         currentPitch = pitch.coerceIn(0.85f, 1.15f)
         tts.setSpeechRate(currentRate)
@@ -141,7 +196,7 @@ class SystemFallbackVoiceEngine(context: Context) : VoiceEngine {
     }
 
     override fun stop() {
-        engine?.stop()
+        runCatching { engine?.stop() }
         pendingUtterances.values.forEach { it.complete(false) }
         pendingUtterances.clear()
     }
@@ -152,12 +207,48 @@ class SystemFallbackVoiceEngine(context: Context) : VoiceEngine {
     override fun close() {
         ready = false
         stop()
-        engine?.shutdown()
+        runCatching { engine?.shutdown() }
         engine = null
     }
 
     companion object {
         private const val MAX_UTTERANCE_CHARS = 240
         private const val UTTERANCE_TIMEOUT_MS = 18_000L
+
+        private fun localeSortRank(locale: Locale, device: Locale): Int = when {
+            locale.language.equals(device.language, ignoreCase = true) &&
+                locale.country.equals(device.country, ignoreCase = true) -> 0
+            locale.language.equals(device.language, ignoreCase = true) -> 1
+            locale.language.equals("en", ignoreCase = true) -> 2
+            else -> 3
+        }
+
+        private fun formatLocaleLabel(locale: Locale): String {
+            val lang = locale.getDisplayLanguage(Locale.getDefault()).replaceFirstChar { it.uppercase() }
+            val country = locale.country.takeIf { it.isNotBlank() }
+            return if (country != null) "$lang ($country)" else lang
+        }
+
+        private fun qualityLabel(quality: Int): String = when {
+            quality >= Voice.QUALITY_VERY_HIGH -> "Studio"
+            quality >= Voice.QUALITY_HIGH -> "High"
+            quality >= Voice.QUALITY_NORMAL -> "Normal"
+            else -> "Lite"
+        }
+
+        private fun parseGenderHint(rawName: String): String? {
+            val lower = rawName.lowercase(Locale.ROOT)
+            return when {
+                "female" in lower || lower.endsWith("f-local") -> "F"
+                "male" in lower -> "M"
+                else -> null
+            }
+        }
+
+        private fun parseShortVoiceCode(rawName: String): String? {
+            // Google TTS pattern: en-us-x-sfg-local -> "sfg"
+            val match = Regex("-x-([a-z0-9]{2,5})-(?:local|network)").find(rawName.lowercase(Locale.ROOT))
+            return match?.groupValues?.getOrNull(1)?.uppercase(Locale.ROOT)
+        }
     }
 }
