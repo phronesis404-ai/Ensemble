@@ -41,7 +41,12 @@ object ZeekDiscovery {
      * of shuffling the same recommendation cards. Results and related-artist metadata are cached
      * for five minutes; network failures degrade to whatever track radio returned.
      */
-    suspend fun discover(trackId: String, artistIds: List<String>, mixRound: Int): List<Candidate> {
+    suspend fun discover(
+        trackId: String,
+        artistIds: List<String>,
+        mixRound: Int,
+        extraSeedTrackIds: List<String> = emptyList(),
+    ): List<Candidate> {
         if (!trackId.matches(Regex("[A-Za-z0-9]{22}"))) return emptyList()
         val artistId = artistIds.firstOrNull { it.matches(Regex("[A-Za-z0-9]{22}")) }.orEmpty()
         val key = "$trackId|$artistId"
@@ -52,6 +57,19 @@ object ZeekDiscovery {
                 while (cache.size > MAX_SEEDS) cache.remove(cache.keys.first())
             }
         }
+        val extraSeedId = extraSeedTrackIds.firstOrNull {
+            it != trackId && it.matches(Regex("[A-Za-z0-9]{22}"))
+        }
+        val extraRadio = if (extraSeedId != null) {
+            val extraKey = "$extraSeedId|"
+            lock.withLock {
+                val now = System.currentTimeMillis()
+                cache[extraKey]?.takeIf { now - it.cachedAtMs < CACHE_TTL_MS } ?: loadSeed(extraSeedId, "").also {
+                    cache[extraKey] = it
+                    while (cache.size > MAX_SEEDS) cache.remove(cache.keys.first())
+                }
+            }.radio
+        } else emptyList()
         val related = seed.relatedArtists
         val start = if (related.isEmpty()) 0 else Math.floorMod(mixRound.coerceAtLeast(0) * ARTISTS_PER_MIX, related.size)
         val selected = (0 until minOf(ARTISTS_PER_MIX, related.size)).map { related[(start + it) % related.size] }
@@ -68,13 +86,17 @@ object ZeekDiscovery {
             } }.map { it.await() }
         }
         val relatedSongs = byArtist.flatMap { it.second }.distinctBy { it.spotifyTrackId }
-        val combined = (relatedSongs.map { Candidate(it, 0.94) } + seed.radio.map { Candidate(it, 0.62) })
-            .filter { it.song.spotifyTrackId.isNotBlank() }
+        val combined = (
+            relatedSongs.map { Candidate(it, 0.94) } +
+                extraRadio.map { Candidate(it, 0.70) } +
+                seed.radio.map { Candidate(it, 0.62) }
+            )
+            .filter { it.song.playable && it.song.spotifyTrackId.isNotBlank() }
             .distinctBy { it.song.spotifyTrackId }
         val allArtistGenres = loadGenres((artistIds + combined.flatMap { it.song.artistIds }).distinct().take(50))
         val seedGenres = artistIds.flatMap { allArtistGenres[it].orEmpty() }.toSet()
-        // Tempo is looked up for the pool the DJ will actually rank, in one bounded batch; whatever
-        // is late stays unknown for this round and is cached for the next.
+        // Tempo is looked up for the top candidates in one bounded batch; whatever is late stays
+        // unknown for this round and is fetched on the next refill.
         val tempos = ZeekTempo.lookupAll(combined.map { it.song })
         return combined.map { candidate ->
             val genres = candidate.song.artistIds.flatMap { allArtistGenres[it].orEmpty() }.toSet()

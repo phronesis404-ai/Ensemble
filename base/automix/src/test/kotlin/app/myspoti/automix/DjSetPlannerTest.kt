@@ -100,6 +100,46 @@ class DjSetPlannerTest {
         assertTrue(ranked.last().score < ranked.first().score)
     }
 
+    @Test fun dislikedTracksAreExcludedFromRanking() {
+        val current = local("now", energy = 0.7, bpm = 120.0, key = 0)
+        val good = local("good", energy = 0.7, bpm = 120.0, key = 0)
+        val hated = local("hated", energy = 0.7, bpm = 120.0, key = 0)
+
+        val ranked = DjSetPlanner.rankNext(
+            current, listOf(hated, good), DjVibe.GROOVE,
+            feedback = ZeekFeedback(dislikedTracks = setOf("hated")),
+        )
+
+        assertEquals(listOf("good"), ranked.map { it.track.id })
+    }
+
+    @Test fun sameAlbumAndRecentArtistPenaltiesFavorVariety() {
+        val current = local("now", energy = 0.6, bpm = 118.0, key = 0).copy(album = "Starboy")
+        val sameAlbum = local("same-album", energy = 0.6, bpm = 118.0, key = 0).copy(album = "Starboy")
+        val freshAlbum = local("fresh-album", energy = 0.6, bpm = 118.0, key = 0).copy(album = "After Hours")
+
+        val rankedAlbum = DjSetPlanner.rankNext(current, listOf(sameAlbum, freshAlbum), DjVibe.NIGHT_DRIVE)
+        assertEquals("fresh-album", rankedAlbum.first().track.id)
+
+        val oldArtist = local("old-artist", energy = 0.6, bpm = 118.0, key = 0, artistIds = setOf("a1"))
+        val sessionArtist = local("session-artist", energy = 0.6, bpm = 118.0, key = 0, artistIds = setOf("a2"))
+        val rankedArtist = DjSetPlanner.rankNext(
+            current, listOf(sessionArtist, oldArtist), DjVibe.NIGHT_DRIVE,
+            recentArtistIds = setOf("a2"), olderArtistIds = setOf("a1"),
+        )
+        assertEquals("old-artist", rankedArtist.first().track.id)
+    }
+
+    @Test fun ascendPenalizesLargeSingleStepBpmJumps() {
+        val current = local("now", energy = 0.3, bpm = 92.0, key = 0)
+        val smoothStep = local("smooth", energy = 0.5, bpm = 104.0, key = 0)
+        val hugeJump = local("jump", energy = 0.5, bpm = 132.0, key = 0)
+
+        val ranked = DjSetPlanner.rankNext(current, listOf(hugeJump, smoothStep), DjVibe.ASCEND, modeProgress = 0.75)
+
+        assertEquals("smooth", ranked.first().track.id)
+    }
+
     @Test fun genreFitAndMixItUpFavorVariety() {
         val current = local("now", energy = 0.55, bpm = 116.0, key = 0, genres = setOf("soul"))
         val similarArtist = local("same", energy = 0.55, bpm = 116.0, key = 0, genres = setOf("soul"), artistIds = setOf("artist-a"))

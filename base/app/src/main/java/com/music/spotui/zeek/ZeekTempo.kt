@@ -60,7 +60,8 @@ object ZeekTempo {
     private const val NEGATIVE_TTL_MS = 12L * 60 * 60_000
     private const val MAX_ENTRIES = 600
     private const val SONOVAULT_BACKOFF_MS = 60_000L
-    private const val PARALLEL = 4
+    private const val PARALLEL = 8
+    private const val MAX_BATCH_LOOKUPS = 24
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val http by lazy {
@@ -112,15 +113,18 @@ object ZeekTempo {
      * Tempos for a batch, by Spotify track id, within [budgetMs]. Whatever finished in time is
      * returned; the rest is simply unknown this round and is fetched on the next refill.
      */
-    suspend fun lookupAll(songs: List<SongsModel>, budgetMs: Long = 3_500L): Map<String, Tempo> {
+    suspend fun lookupAll(songs: List<SongsModel>, budgetMs: Long = 5_500L): Map<String, Tempo> {
         if (!ZeekTempoPrefs.enabled || songs.isEmpty()) return emptyMap()
         val found = ConcurrentHashMap<String, Tempo>()
         val gate = Semaphore(PARALLEL)
+        val prioritized = songs.take(MAX_BATCH_LOOKUPS)
         withTimeoutOrNull(budgetMs) {
             coroutineScope {
-                songs.map { song ->
+                prioritized.map { song ->
                     async {
-                        val tempo = gate.withPermit { lookup(song.title, leadArtist(song.singer)) }
+                        val tempo = gate.withPermit {
+                            lookup(song.title, leadArtist(song.singer), trackId = song.spotifyTrackId.takeIf(String::isNotBlank))
+                        }
                         if (tempo != null && song.spotifyTrackId.isNotBlank()) found[song.spotifyTrackId] = tempo
                     }
                 }.awaitAll()

@@ -2,6 +2,18 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.0.6
+
+- **Zeek DJ algorithm upgrades**:
+  - Persistent on-device likes & dislikes (no longer wiped on new DJ sessions) and hard-exclusion of disliked tracks from queues and background refills.
+  - Reduced suggestion cooldown (`48` tracks / `30` artists) with graceful fallback so Zeek never starves your queue.
+  - Stronger `Ascend` / `Descend` BPM & energy curves with a smooth per-transition BPM step cap, plus same-album variety penalties and separate session vs. history artist nudges.
+  - Vibe switches and Mix It Up now blend in a second radio seed from your most recently liked track so Zeek breaks out of single-song bubbles.
+  - Faster BPM lookup batching (8 parallel, 5.5s budget, top 24 candidates prioritized, populates live BPM labels immediately).
+- **Zeek Home shortcut icon**: replaced the generic equalizer glyph on Home with the `ZK` monogram (`zeek_dj_logo.jpg`) in both Immersive and Classic looks.
+- **Samsung Now Bar & notification icon**: replaced Myspoti's old squiggle (`msp_ic_notification.xml` in both `:app` and `:host-android`) with Ensemble's crisp white circle-and-wave mark.
+- **Repository home refresh**: updated `README.md` with new real screenshots, quick download/Discord links, and cleaner layout.
+
 ## 1.0.5
 
 - **Zeek Immersive DJ button placement**: moved the Start / Turn off DJ Mode button out of the floating bottom overlay so it sits inline directly below the Dislike / Mix It Up / Like row and above the vibe/mode pills, preventing it from covering queue rows and other content.

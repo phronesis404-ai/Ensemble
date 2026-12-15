@@ -64,7 +64,7 @@ object ZeekDjReplenisher {
                 else -> null
             }
         }.toSet()
-        val excluded = queuedIds + ZeekSetStore.sessionTrackIds() + recentIds + currentId
+        val excluded = queuedIds + ZeekSetStore.sessionTrackIds() + recentIds + ZeekSetStore.feedback.value.dislikedTracks + currentId
 
         // Re-discover from the same Zeek source and score with the active planner/vibe. Appending
         // is deliberately one track at a time and never clears or reorders the queue.
@@ -79,9 +79,14 @@ object ZeekDjReplenisher {
                 (initial.queued + initial.nextUp).forEach { item ->
                     item.song.artistIds.forEach { queuedArtistUse[it] = (queuedArtistUse[it] ?: 0) + 1 }
                 }
+                val olderArtists = ZeekFeedbackStore(context).suggestedArtistIds()
+                val extraSeeds = ZeekSetStore.feedback.value.likedTracks
+                    .lastOrNull { it != currentId && it.matches(SPOTIFY_ID) }
+                    ?.let(::listOf)
+                    .orEmpty()
                 repeat(MAX_DISCOVERY_ROUNDS) { offset ->
                     val round = ZeekSetStore.nextDiscoveryRound() + offset
-                    val found = ZeekDiscovery.discover(currentId, current.artistIds, round)
+                    val found = ZeekDiscovery.discover(currentId, current.artistIds, round, extraSeedTrackIds = extraSeeds)
                     val candidates = found.asSequence()
                         .filter { it.song.playable && it.song.spotifyTrackId.matches(SPOTIFY_ID) && it.song.spotifyTrackId !in excluded }
                         .distinctBy { it.song.spotifyTrackId }
@@ -96,6 +101,7 @@ object ZeekDjReplenisher {
                                 artistAffinity = candidate.artistAffinity,
                                 externalBpm = candidate.tempo?.bpm?.takeIf { useExternalTempo },
                                 externalBpmSource = candidate.tempo?.source?.takeIf { useExternalTempo },
+                                album = candidate.song.album,
                             )
                         }.toList()
                     if (candidates.isNotEmpty()) {
@@ -108,14 +114,16 @@ object ZeekDjReplenisher {
                             genres = ZeekSetStore.genresFor(currentId),
                             externalBpm = currentTempo?.bpm?.takeIf { useExternalTempo },
                             externalBpmSource = currentTempo?.source?.takeIf { useExternalTempo },
+                            album = current.album,
                         )
                         val next = DjSetPlanner.rankNext(
                             current = currentCandidate,
                             candidates = djPool(candidates.map { it.second }, currentCandidate, queuedArtistUse),
                             vibe = ZeekSetStore.vibe.value,
                             alreadyPlayed = emptySet(),
-                            // Artists already queued or playing: a gentle nudge to vary, not a ban.
+                            // Artists already queued or playing get a strong anti-repeat penalty; older history gets a tiny nudge.
                             recentArtistIds = queuedArtistUse.keys + current.artistIds,
+                            olderArtistIds = olderArtists,
                             feedback = ZeekSetStore.feedback.value,
                             mixItUp = false,
                             modeProgress = ZeekSetStore.arcProgressForAppend(upcoming),

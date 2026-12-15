@@ -127,6 +127,8 @@ data class DjTrackCandidate(
      */
     val externalBpm: Double? = null,
     val externalBpmSource: String? = null,
+    /** Optional album title used to soften back-to-back picks from the same release. */
+    val album: String = "",
 ) {
     /** The tempo to rank on: the analyzer's when there is one, else the catalogue's. */
     val tempo: Double? get() = bpm ?: externalBpm
@@ -187,6 +189,7 @@ object DjSetPlanner {
         alreadyPlayed: Set<String> = emptySet(),
         recentEnergy: List<Double> = emptyList(),
         recentArtistIds: Set<String> = emptySet(),
+        olderArtistIds: Set<String> = emptySet(),
         feedback: ZeekFeedback = ZeekFeedback(),
         mixItUp: Boolean = false,
         modeProgress: Double = 1.0,
@@ -194,12 +197,16 @@ object DjSetPlanner {
     ): List<DjRecommendation> {
         val targetEnergy = vibe.energyAt(modeProgress)
         val targetBpm = vibe.bpmAt(modeProgress)
+        val isGradual = vibe.settledVibe != null
         val history = (recentEnergy + listOfNotNull(current?.energy))
             .filter { it.isFinite() }.map { it.coerceIn(0.0, 1.0) }.takeLast(HISTORY_WINDOW)
         val referenceEnergy = history.lastOrNull() ?: current?.energy
         val recentMean = history.takeLast(3).takeIf { it.isNotEmpty() }?.average()
+        val currentAlbum = current?.album?.trim()?.lowercase().orEmpty()
         val seen = HashSet<String>()
-        val eligible = candidates.filter { it.id !in alreadyPlayed && seen.add(it.id) }
+        val eligible = candidates.filter {
+            it.id !in alreadyPlayed && it.id !in feedback.dislikedTracks && seen.add(it.id)
+        }
 
         return eligible.map { candidate ->
             val reasons = mutableListOf<String>()
@@ -207,7 +214,7 @@ object DjSetPlanner {
 
             candidate.energy?.let { energy ->
                 val targetFit = (1.0 - abs(energy - targetEnergy)).coerceIn(0.0, 1.0)
-                parts += targetFit to 0.35
+                parts += targetFit to if (isGradual) 0.44 else 0.35
                 reasons += when {
                     abs(energy - targetEnergy) < 0.14 -> "fits the ${vibe.displayName.lowercase()} energy"
                     referenceEnergy != null && abs(energy - targetEnergy) < abs(referenceEnergy - targetEnergy) -> "moves toward the ${vibe.displayName.lowercase()} energy"
@@ -220,10 +227,11 @@ object DjSetPlanner {
                 if (referenceEnergy != null) {
                     val direction = (targetEnergy - referenceEnergy).compareTo(0.0)
                     val stepToward = if (direction == 0) 0.5 else (direction * (energy - referenceEnergy) / MAX_ENERGY_STEP).coerceIn(0.0, 1.0)
-                    parts += stepToward to 0.07
+                    parts += stepToward to if (isGradual) 0.14 else 0.07
                 }
             }
 
+            var stepJumpPenalty = 0.0
             candidate.tempo?.let { bpm ->
                 val priorBpm = current?.tempo
                 // A catalogue tempo is the only tempo evidence a Spotify track has, so it counts for more.
@@ -234,16 +242,28 @@ object DjSetPlanner {
                 // The set's feel is not octave-agnostic: 64 BPM is not a workout track even though it
                 // is "half time" of 128, so only the continuity with the current track may fold octaves.
                 val vibeTempo = feelFit(targetBpm, bpm)
+                val vibeTempoWeight = if (isGradual) GRADUAL_TEMPO_WEIGHT else STEADY_TEMPO_WEIGHT
                 parts += continuity to (0.15 * boost)
-                parts += vibeTempo to (0.06 * boost)
+                parts += vibeTempo to (vibeTempoWeight * boost)
+                if (isGradual && priorBpm != null) {
+                    val rawJump = abs(bpm - priorBpm)
+                    if (rawJump > MAX_GRADUAL_BPM_STEP) {
+                        stepJumpPenalty = ((rawJump - MAX_GRADUAL_BPM_STEP) / 40.0).coerceAtMost(0.16)
+                    }
+                }
                 val evidence = when {
                     candidate.bpm == null -> candidate.externalBpmSource ?: "catalogue"
                     candidate.bpmVerified -> "verified"
                     else -> "estimated"
                 }
-                reasons += if (priorBpm != null && continuity >= 0.78)
-                    "tempo sits close to the current track (${bpm.toInt()} BPM, $evidence)"
-                else "tempo suits the ${vibe.displayName.lowercase()} set (${bpm.toInt()} BPM, $evidence)"
+                reasons += when {
+                    priorBpm != null && isGradual && abs(bpm - targetBpm) < abs(priorBpm - targetBpm) ->
+                        "moves toward the ${vibe.displayName.lowercase()} tempo (${bpm.toInt()} BPM, $evidence)"
+                    priorBpm != null && continuity >= 0.78 ->
+                        "tempo sits close to the current track (${bpm.toInt()} BPM, $evidence)"
+                    else ->
+                        "tempo suits the ${vibe.displayName.lowercase()} set (${bpm.toInt()} BPM, $evidence)"
+                }
             }
 
             val priorKey = current?.key
@@ -278,7 +298,6 @@ object DjSetPlanner {
             feedbackFit(candidate.artistIds, feedback.likedArtists, feedback.dislikedArtists)?.let { parts += it to 0.12 }
             feedbackFit(candidateGenres, feedback.likedGenres.map { it.lowercase() }.toSet(), feedback.dislikedGenres.map { it.lowercase() }.toSet())?.let { parts += it to 0.10 }
             if (candidate.id in feedback.likedTracks) reasons += "you've liked this track before"
-            if (candidate.id in feedback.dislikedTracks) reasons += "you've downvoted this track before"
             if (candidate.artistIds.any { it in feedback.dislikedArtists }) reasons += "artist feedback applied"
 
             // Missing measurements are unknown, not evidence of a bad fit. Normalize by available
@@ -286,12 +305,16 @@ object DjSetPlanner {
             val weight = parts.sumOf { it.second }
             val baseScore = if (weight > 0.0) parts.sumOf { it.first * it.second } / weight else UNKNOWN_FEATURE_SCORE
             val recentArtistPenalty = when {
-                candidate.artistIds.intersect(recentArtistIds).isEmpty() -> 0.0
-                mixItUp -> 0.24
-                else -> 0.10
+                candidate.artistIds.intersect(recentArtistIds).isNotEmpty() -> if (mixItUp) 0.24 else 0.14
+                candidate.artistIds.intersect(olderArtistIds).isNotEmpty() -> OLDER_ARTIST_PENALTY
+                else -> 0.0
             }
-            if (recentArtistPenalty > 0.0) reasons += "variety: artist heard recently"
-            val score = (baseScore - recentArtistPenalty).coerceIn(0.0, 1.0)
+            val albumPenalty = if (currentAlbum.isNotEmpty() && candidate.album.trim().lowercase() == currentAlbum) {
+                SAME_ALBUM_PENALTY
+            } else 0.0
+            if (recentArtistPenalty > OLDER_ARTIST_PENALTY) reasons += "variety: artist heard recently"
+            if (albumPenalty > 0.0) reasons += "variety: same album"
+            val score = (baseScore - recentArtistPenalty - albumPenalty - stepJumpPenalty).coerceIn(0.0, 1.0)
             if (candidate.source == DjTrackSource.SPOTIFY_STREAM) {
                 reasons += "Spotify audio is not locally analyzed; playback will hand off normally"
             }
@@ -343,4 +366,9 @@ object DjSetPlanner {
     private const val MAX_ENERGY_STEP = 0.35
     private const val UNKNOWN_FEATURE_SCORE = 0.5
     private const val EXTERNAL_TEMPO_BOOST = 1.6
+    private const val GRADUAL_TEMPO_WEIGHT = 0.18
+    private const val STEADY_TEMPO_WEIGHT = 0.12
+    private const val MAX_GRADUAL_BPM_STEP = 18.0
+    private const val OLDER_ARTIST_PENALTY = 0.04
+    private const val SAME_ALBUM_PENALTY = 0.08
 }

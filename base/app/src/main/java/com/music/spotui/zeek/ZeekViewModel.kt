@@ -86,7 +86,7 @@ class ZeekViewModel : ViewModel() {
 
     init {
         ZeekSetStore.init(Graph.app)
-        feedback.value = ZeekSetStore.feedback.value
+        feedback.value = feedbackStore.snapshot().also { ZeekSetStore.feedback.value = it }
         voiceEnabled.value = speaker.enabled
         selectedVoice.value = speaker.selectedVoiceName
         voiceRate.value = speaker.rate
@@ -156,20 +156,21 @@ class ZeekViewModel : ViewModel() {
         val keepDjRunning = ZeekSetStore.active.value
         ZeekSetStore.setVibe(next, startTrackId = playing.id)
         if (keepDjRunning) ZeekSetStore.clearExternalTrack()
-        val needsFreshPool = loading.value || latestCandidates.isEmpty() || suggestions.isEmpty() || playing.id != priorTrackId
+        // Always pull a fresh blended slice when switching vibes so a new mood breaks out of the prior track bubble.
+        val needsFreshPool = loading.value || latestCandidates.isEmpty() || suggestions.isEmpty() || playing.id != priorTrackId || keepDjRunning
         if (needsFreshPool) {
-            refresh(mixItUp = false, requeueInContext = context.takeIf { keepDjRunning })
+            refresh(mixItUp = false, requeueInContext = context.takeIf { keepDjRunning }, vibeShift = true)
         } else {
             rerank()
-            if (keepDjRunning && suggestions.isNotEmpty()) ZeekSetActions.replaceQueue(context)
         }
     }
 
     fun startDjMode(context: Context) {
         val playing = syncCurrent()
         SongPlayer.clearPlaybackContext()
-        feedback.value = ZeekFeedback()
-        ZeekSetStore.beginSession(playing.id, ZeekSetStore.tracks.toList())
+        val savedFeedback = feedbackStore.snapshot()
+        feedback.value = savedFeedback
+        ZeekSetStore.beginSession(playing.id, ZeekSetStore.tracks.toList(), savedFeedback)
         feedback.value = ZeekSetStore.feedback.value
         rerank()
         if (suggestions.isEmpty() || ZeekSetStore.contextTrackId != playing.id) {
@@ -216,7 +217,7 @@ class ZeekViewModel : ViewModel() {
         }
     }
 
-    fun refresh(mixItUp: Boolean, requeueInContext: Context? = null) {
+    fun refresh(mixItUp: Boolean, requeueInContext: Context? = null, vibeShift: Boolean = false) {
         val playing = syncCurrent()
         if (!isSpotifyId(playing.id)) {
             discoveryJob?.cancel()
@@ -225,7 +226,7 @@ class ZeekViewModel : ViewModel() {
             loading.value = false
             return
         }
-        if (mixItUp) mixRound++
+        if (mixItUp || vibeShift) mixRound++
         val round = mixRound
         suggestions.clear()
         latestCandidates = emptyList()
@@ -234,12 +235,16 @@ class ZeekViewModel : ViewModel() {
         discoveryJob = viewModelScope.launch {
             loading.value = true
             try {
-                val exclude = buildSet {
+                val hardExclude = buildSet {
                     add(playing.id)
-                    addAll(feedbackStore.suggestedTrackIds())
+                    addAll(feedback.value.dislikedTracks)
                     addAll(recentTrackIds())
                     addAll(queuedTrackIds())
                 }
+                val softExclude = feedbackStore.suggestedTrackIds()
+                val extraSeeds = if (mixItUp || vibeShift) {
+                    feedback.value.likedTracks.lastOrNull { it != playing.id && isSpotifyId(it) }?.let(::listOf).orEmpty()
+                } else emptyList()
                 // The tempo of what is playing, so candidates can be matched against it. A miss leaves
                 // it unknown; the set is then ranked on genre, artist and feedback as before.
                 val playingTempo = if (playing.bpm == null && ZeekTempoPrefs.enabled) {
@@ -248,15 +253,19 @@ class ZeekViewModel : ViewModel() {
                 val playingNow = if (playingTempo == null) playing else playing.copy(tempo = playingTempo.bpm, tempoSource = playingTempo.source)
                 if (current.value.id == playing.id) current.value = playingNow
                 val found = withContext(Dispatchers.IO) {
-                    ZeekDiscovery.discover(playing.id, playing.artistIds, round)
+                    ZeekDiscovery.discover(playing.id, playing.artistIds, round, extraSeedTrackIds = extraSeeds)
                 }
                 currentGenres = found.firstOrNull()?.seedGenres.orEmpty()
-                val unique = found.asSequence()
-                    .filter { it.song.playable && isSpotifyId(it.song.spotifyTrackId) && it.song.spotifyTrackId !in exclude }
+                val basePool = found.asSequence()
+                    .filter { it.song.playable && isSpotifyId(it.song.spotifyTrackId) && it.song.spotifyTrackId !in hardExclude }
                     .distinctBy { it.song.spotifyTrackId }
+                    .toList()
+                val freshPool = basePool.filter { it.song.spotifyTrackId !in softExclude }
+                // Relax cooldown history only when strict filtering would starve the queue.
+                val chosenPool = if (freshPool.size >= ZeekSetStore.MAX_SET_SIZE) freshPool else basePool
+                val unique = chosenPool
                     .take(MAX_CANDIDATES)
                     .map { Pooled(it.song, it.artistAffinity, it.genres, it.tempo) }
-                    .toList()
                 latestCandidates = unique
                 val ranked = rank(unique, playingNow).take(ZeekSetStore.MAX_SET_SIZE)
                 suggestions.clear(); suggestions.addAll(ranked)
@@ -299,10 +308,18 @@ class ZeekViewModel : ViewModel() {
         otherArtists -= playing.artistIds.toSet()
         chosenGenres += currentGenres
         otherGenres -= currentGenres
+        feedbackStore.rateTrack(playing.id, playing.artistIds, liked, currentGenres)
         feedback.value = ZeekFeedback(likedTracks, dislikedTracks, likedArtists, dislikedArtists, likedGenres, dislikedGenres)
         ZeekSetStore.feedback.value = feedback.value
         rerank()
         if (keepDjRunning && suggestions.isNotEmpty()) ZeekSetActions.replaceQueue(context)
+    }
+
+    /** Clears persisted Zeek likes, dislikes, and surfaced-track history on this device. */
+    fun resetFeedback() {
+        feedbackStore.clear()
+        feedback.value = ZeekFeedback()
+        ZeekSetStore.feedback.value = feedback.value
     }
 
     /** Queue status changes to QUEUED only after Revera's queue state confirms the track id. */
@@ -368,6 +385,7 @@ class ZeekViewModel : ViewModel() {
             artistIds = playing.artistIds.toSet(), genres = currentGenres,
             externalBpm = playing.tempo.takeIf { useExternalTempo && playing.bpm == null },
             externalBpmSource = playing.tempoSource.takeIf { useExternalTempo && playing.bpm == null && playing.tempo != null },
+            album = playing.album,
         )
         val remaining = candidates.map { pooled ->
             pooled.song to DjTrackCandidate(
@@ -376,12 +394,14 @@ class ZeekViewModel : ViewModel() {
                 genres = pooled.genres, artistAffinity = pooled.affinity,
                 externalBpm = pooled.tempo?.bpm?.takeIf { useExternalTempo },
                 externalBpmSource = pooled.tempo?.source?.takeIf { useExternalTempo },
+                album = pooled.song.album,
             )
         }.toMutableList()
         val selectedIds = linkedSetOf<String>()
         val rankedSet = mutableListOf<Suggestion>()
         val recentIds = recentTrackIds()
         val artistUse = HashMap<String, Int>()
+        val olderArtists = feedbackStore.suggestedArtistIds()
 
         // Pick one track at each point in the set so Ascend/Descend can change their target gradually.
         repeat(ZeekSetStore.MAX_SET_SIZE) { position ->
@@ -393,7 +413,8 @@ class ZeekViewModel : ViewModel() {
                 candidates = pool,
                 vibe = vibe.value,
                 alreadyPlayed = recentIds + selectedIds,
-                recentArtistIds = feedbackStore.suggestedArtistIds(),
+                recentArtistIds = artistUse.keys,
+                olderArtistIds = olderArtists,
                 feedback = feedback.value,
                 mixItUp = mixRound > 0,
                 modeProgress = progress,
