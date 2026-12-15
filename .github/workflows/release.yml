@@ -64,6 +64,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
 
       - uses: actions/setup-java@v6
         with:
@@ -178,29 +179,17 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           REPO: ${{ github.repository }}
         run: |
-          SHORT_SHA="${SHA:0:8}"
-          if [[ "$SIGN_MODE" == "release" ]]; then
-            SIGN_NOTE="Signed with the Ensemble release key (APK Signature Scheme v2/v3 with rotation lineage, package ID \`app.ensemble.dev\`)."
-          else
-            SIGN_NOTE="Signed with the standard Android debug key (package ID \`app.ensemble.dev\`), because release signing secrets (\`ENSEMBLE21_*\`) are not configured yet. If you previously installed an APK signed with a different key or a higher versionCode (such as \`v1.0.15-nightly.1\`), uninstall it first."
-          fi
-          cat > release-notes.md <<EOF
-          **Ensemble ${TAG}** — full release built from \`${SHORT_SHA}\` on **${REPO}**.
-
-          ### Highlights
-          - In-app updates and project links point directly to GitHub Releases on \`${REPO}\` (\`UpdateChecker.kt\`, \`AboutSheet.kt\`, \`build.gradle.kts\`).
-          - Based on Ensemble source snapshot \`91408e4c\` (including the Zeek DJ queue replacement fix in \`SongPlayer.kt\` and \`ZeekViewModel.kt\`).
-          - Version \`${VERSION}\` (\`versionCode ${VERSION_CODE}\`, stable release channel).
-
-          ### Which APK to install
-          - **\`ARMv8\`** — most modern 64-bit Android phones
-          - **\`ARMv7\`** — older 32-bit Android devices
-          - **\`universal\`** — works on both architectures (larger file)
-
-          > ${SIGN_NOTE}
-
-          _Ensemble is not affiliated with or endorsed by Revera or Spotify._
-          EOF
+          set -euo pipefail
+          python3 ../tools/release_notes.py \
+            --tag "$TAG" \
+            --repo "$REPO" \
+            --sha "$SHA" \
+            --version-code "$VERSION_CODE" \
+            --sign-mode "$SIGN_MODE" \
+            --channel stable \
+            --changelog ../CHANGELOG.md \
+            --out release-notes.md
+          cat release-notes.md
 
       - name: Publish GitHub release
         env:

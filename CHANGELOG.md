@@ -2,6 +2,27 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.0.3
+
+- **Startup update-dialog crash fix**: load the `ensemble_mark_*.png` raster icons directly instead of the adaptive launcher `<bitmap>` wrapper XMLs (`ic_launcher_foreground*.xml`) in `UpdateDialog`, `AboutSheet`, and `SupporterSheet`. Previously, Jetpack Compose's `painterResource` crashed immediately when `v1.0.1` opened the update dialog for `v1.0.2` (~1s after launch) or when opening About / Supporter sheets.
+- **Regression guard**: added `ComposeDrawableSafetyTest` to reject Compose `painterResource` calls pointing at non-`<vector>` XML drawables or any code references to `<bitmap>` wrapper XMLs.
+- **Release notes**: generate GitHub Release and in-app update notes automatically from `CHANGELOG.md` (with commit-history fallback since the previous tag) in both stable and nightly workflows.
+
+## 1.0.2
+
+- **Zeek Immersive & Classic DJ**: completed the Zeek Immersive glass UI and catalogue tempo matching across both Classic and Immersive Zeek screens.
+- **Zeek tempo preferences**: fixed a JVM setter declaration clash in `ZeekTempoPrefs`.
+- **Spotify links & URIs**: added handling for `spotify:` URIs, Branch links, `http`/`https` Spotify links, and structured search extras.
+
+## 1.0.1
+
+- **Zeek DJ standalone mode**: masked lingering Spotify playback context fields while standalone DJ Mode is active.
+- **Zeek DJ UI & queue**: refined the Zeek DJ screen with drag-to-reorder queue support, session persistence, and explicit context clearing.
+
+## 1.0.0
+
+- **Initial Ensemble release**: imported Ensemble source snapshot `91408e4c` with GitHub Releases auto-update checking, project links, nightly workflow, and stable release workflow (`app.ensemble.dev`).
+
 ## 1.0.12-beta.1
 
 - **Zeek DJ sessions**: keep the shared live queue replenished, show the playing song and feedback actions before the scrollable upcoming songs, and leave room for the persistent player.
