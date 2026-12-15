@@ -47,6 +47,7 @@ object ZeekSetStore {
         active.value = savedActive
         standaloneContext.value = savedActive
         vibe.value = prefs?.getString(KEY_VIBE, null)?.let { runCatching { DjVibe.valueOf(it) }.getOrNull() } ?: DjVibe.CHILL
+        feedback.value = ZeekFeedbackStore(context).snapshot()
         arcStartTrackId = prefs?.getString(KEY_ARC_START, "").orEmpty()
         arcTrackIds.clear()
         prefs?.getString(KEY_ARC_TRACKS, "").orEmpty()
@@ -82,8 +83,12 @@ object ZeekSetStore {
     }
 
     @Synchronized
-    fun beginSession(currentTrackId: String, initialTracks: List<SongsModel>) {
-        feedback.value = ZeekFeedback()
+    fun beginSession(
+        currentTrackId: String,
+        initialTracks: List<SongsModel>,
+        persistedFeedback: ZeekFeedback = feedback.value,
+    ) {
+        feedback.value = persistedFeedback
         discoveryRound = 0
         seedTrackId = currentTrackId
         externalTrackId = ""

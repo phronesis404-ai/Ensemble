@@ -26,7 +26,13 @@ class ZeekFeedbackStore(context: Context) {
     @Synchronized
     fun rate(song: SongsModel, liked: Boolean, genres: Set<String> = emptySet()) {
         val trackId = song.spotifyTrackId.takeIf(String::isNotBlank) ?: song.url.substringAfterLast(':').takeIf(String::isNotBlank) ?: return
-        val artists = song.artistIds.toSet()
+        rateTrack(trackId, song.artistIds, liked, genres)
+    }
+
+    @Synchronized
+    fun rateTrack(trackId: String, artistIds: List<String>, liked: Boolean, genres: Set<String> = emptySet()) {
+        if (trackId.isBlank()) return
+        val artists = artistIds.filter(String::isNotBlank).toSet()
         val normalizedGenres = genres.map { it.trim().lowercase() }.filter(String::isNotBlank).toSet()
         val positiveTracks = read(KEY_LIKED_TRACKS).toMutableSet()
         val negativeTracks = read(KEY_DISLIKED_TRACKS).toMutableSet()
@@ -80,8 +86,8 @@ class ZeekFeedbackStore(context: Context) {
     private companion object {
         const val PREFS = "zeek_local_preferences"
         const val MAX_SIGNALS = 500
-        const val MAX_SUGGESTED = 120
-        const val MAX_SUGGESTED_ARTISTS = 100
+        const val MAX_SUGGESTED = 48
+        const val MAX_SUGGESTED_ARTISTS = 30
         const val KEY_LIKED_TRACKS = "liked_tracks"
         const val KEY_DISLIKED_TRACKS = "disliked_tracks"
         const val KEY_LIKED_ARTISTS = "liked_artists"
