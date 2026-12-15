@@ -706,13 +706,13 @@ class MainActivity : AppCompatActivity() {
                 val link = intent.data?.toString() ?: return
                 // A pass QR code opened by the camera (orpheon://pass?…): its confirmation, never a send on its own.
                 if (com.music.spotui.pass.PassLinks.offer(this, link, signedIn)) return
-                // A collaborative-playlist invitation (…?pt=) or a spotify.link short link: kept / resolved there.
+                // A collaborative-playlist invitation (…?pt=), Blend invite, Branch wrapper, or short link.
                 if (com.music.spotui.data.api.InviteLinks.handle(link)) return
-                val uri = spotifyUri(link) ?: return
-                // A shared list (or artist, podcast, audiobook) opens on its page, as in the official app
+                val uri = SpotifyLinks.toSpotifyUri(link) ?: return
+                // A shared list (or artist, podcast, audiobook, user) opens on its page, as in the official app
                 // (reported: a shared playlist started playing and was never shown). A song or an
                 // episode still plays.
-                if (uri.split(':').getOrNull(1) in setOf("playlist", "album", "artist", "show", "audiobook")) {
+                if (uri.split(':').getOrNull(1) in setOf("playlist", "album", "artist", "show", "audiobook", "user")) {
                     com.music.spotui.data.api.InviteLinks.page.value = uri
                     return
                 }
@@ -727,16 +727,15 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH -> {
-                val query = intent.getStringExtra(android.app.SearchManager.QUERY).orEmpty()
+                val query = SpotifyLinks.buildSearchQuery(
+                    query = intent.getStringExtra(android.app.SearchManager.QUERY),
+                    title = intent.getStringExtra(android.provider.MediaStore.EXTRA_MEDIA_TITLE),
+                    artist = intent.getStringExtra(android.provider.MediaStore.EXTRA_MEDIA_ARTIST),
+                    album = intent.getStringExtra(android.provider.MediaStore.EXTRA_MEDIA_ALBUM),
+                )
                 if (query.isNotBlank()) lifecycleScope.launch { AutoBrowser.playFromSearch(query) }
             }
         }
-    }
-
-    /** `https://open.spotify.com/intl-fr/album/{id}?si=…` -> `spotify:album:{id}`. */
-    private fun spotifyUri(link: String): String? {
-        val m = Regex("(?:open|www|play)\\.spotify\\.com/(?:intl-[a-z-]+/)?(track|album|playlist|artist|show|episode|audiobook)/([A-Za-z0-9]{22})").find(link) ?: return null
-        return "spotify:${m.groupValues[1]}:${m.groupValues[2]}"
     }
 }
 

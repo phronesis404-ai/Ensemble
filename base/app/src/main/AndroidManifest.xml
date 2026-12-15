@@ -135,33 +135,33 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="orpheon-pass" />
             </intent-filter>
-            <!-- No autoVerify: these are Spotify's domains, verification can never
-                 pass for this app. spotify.link / spoti.fi short links (how the official
-                 apps share a collaborative playlist invitation) are offered too: the id and
-                 the invitation token (pt) are only in the redirect target, which the app
-                 resolves itself (InviteLinks). -->
+            <!-- Handle spotify: URIs directly (spotify:track:..., spotify:album:..., spotify:playlist:...,
+                 spotify:artist:..., spotify:show:..., spotify:episode:..., spotify:audiobook:...,
+                 spotify:user:...) just like the official Spotify app. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:scheme="https"
-                    android:host="open.spotify.com" />
-                <data
-                    android:scheme="https"
-                    android:host="spotify.com" />
-                <data
-                    android:scheme="https"
-                    android:host="www.spotify.com" />
-                <data
-                    android:scheme="https"
-                    android:host="play.spotify.com" />
-                <data
-                    android:scheme="https"
-                    android:host="spotify.link" />
-                <data
-                    android:scheme="https"
-                    android:host="spoti.fi" />
+                <data android:scheme="spotify" />
+            </intent-filter>
+            <!-- No autoVerify: these are Spotify's domains, verification can never
+                 pass for this app (users opt in under Settings > Apps > Ensemble >
+                 Open by default). spotify.link / spotify.app.link / spoti.fi short links
+                 (including Branch content-linking wrappers and collaborative-playlist
+                 invitations) are offered too and resolved by InviteLinks / SpotifyLinks. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+                <data android:host="open.spotify.com" />
+                <data android:host="spotify.com" />
+                <data android:host="www.spotify.com" />
+                <data android:host="play.spotify.com" />
+                <data android:host="spotify.link" />
+                <data android:host="spotify.app.link" />
+                <data android:host="spoti.fi" />
             </intent-filter>
         </activity>
 
