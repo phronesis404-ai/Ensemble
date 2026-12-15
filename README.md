@@ -53,7 +53,7 @@ Screenshots preserved from the project snapshot (`docs/screenshots/`); UI labels
 
 ## Landing Page
 
-A static landing page showcasing Ensemble and an interactive Zeek DJ vibe curve preview lives in [`site/`](site/) (pure HTML, CSS, vanilla JS, self-hosted Manrope & Inter variable fonts, zero external CDN dependencies):
+A static landing page showcasing Ensemble and an interactive Zeek DJ vibe curve preview lives in [`site/`](site/) — including a side-by-side **Now vs. Proposed Zeek DJ UI demo** at [`site/dj-demo.html`](site/dj-demo.html) (pure HTML, CSS, vanilla JS, self-hosted Manrope & Inter variable fonts, zero external CDN dependencies):
 
 ```sh
 python3 -m http.server -d site 4173
@@ -89,7 +89,7 @@ On Windows, use `gradlew.bat`.
 - **Application IDs** (`base/app/build.gradle.kts`): `app.ensemble.dev` (standard) and `app.ensemble.automixlab` (`-PautomixLab`)
 - **ABIs**: `arm64-v8a` (`ARMv8`), `armeabi-v7a` (`ARMv7`), universal, and TV APK outputs
 - **Configuration**: `.env.example` is reference-only; Gradle does not load it automatically. Do not commit real keystores or credentials.
-- **CI**: `.github/workflows/android.yml` builds, runs unit tests, and verifies `app.ensemble.dev` package IDs. Note that `UPDATE_BASE_URL` and `PROJECT_URL` in `base/app/build.gradle.kts` still reference upstream Revera URLs and should be updated before publishing Ensemble releases.
+- **CI & Updates**: `.github/workflows/android.yml` builds, runs unit tests, and verifies `app.ensemble.dev` package IDs. `.github/workflows/nightly.yml` builds and publishes pre-release nightly debug APKs (`Ensemble-Nightly-1.0.15-nightly.<N>-*.apk`). In-app updates (`UpdateChecker.kt`, `UPDATE_BASE_URL`, `PROJECT_URL`) now point directly to GitHub Releases on `phronesis404-ai/Ensemble` instead of Revera/Forgejo.
 
 ## Project Modules (`base/`)
 

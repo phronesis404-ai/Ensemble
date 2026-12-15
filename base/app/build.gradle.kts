@@ -29,7 +29,8 @@ val ABI_NAMES = mapOf("arm64-v8a" to "ARMv8", "armeabi-v7a" to "ARMv7")
  * instead of trying an APK it cannot install over itself.
  */
 val APK_NAME = "Ensemble"
-val projectUrl = "https://revera.caruno.wtf/carunodev/Revera"
+val updateRepo = (findProperty("updateRepo") as String?) ?: "phronesis404-ai/Ensemble"
+val projectUrl = "https://github.com/$updateRepo"
 
 android {
     testOptions {
@@ -46,8 +47,8 @@ android {
     // signed with their own key, as "Orpheon". (Provisional ids: the rename from Myspoti.)
     // Local builds (no version given) are on the beta side, like the phone test builds.
     val version = (findProperty("appVersionName") as String?) ?: "1.0.14"
-    // "-beta" as in UpdateChecker.isBeta, one predicate for the app id, the label and the log stripping.
-    val beta = findProperty("appVersionName") == null || version.contains("-beta")
+    // "-beta" / "-nightly" as in UpdateChecker.isBeta: one predicate for channel, label and log stripping.
+    val beta = findProperty("appVersionName") == null || version.contains("-beta") || version.contains("-nightly")
     defaultConfig {
         applicationId = if (automixLab) "app.ensemble.automixlab" else "app.ensemble.dev"
         manifestPlaceholders["appLabel"] = if (automixLab) "Ensemble Mix Lab" else "Ensemble"
@@ -58,7 +59,7 @@ android {
         // CI release builds pass the tag's version (-PappVersionName / -PappVersionCode).
         versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 100014
         versionName = version
-        buildConfigField("String", "UPDATE_BASE_URL", "\"${if (automixLab) "" else "https://dl.caruno.wtf:8443"}\"")
+        buildConfigField("String", "UPDATE_BASE_URL", "\"${if (automixLab) "" else "https://api.github.com/repos/$updateRepo"}\"")
         buildConfigField("String", "PROJECT_URL", "\"$projectUrl\"")
         buildConfigField("String", "APK_NAME", "\"$APK_NAME\"")
         val badgeServerUrl = (findProperty("badgeServerUrl") as String?) ?: System.getenv("MYSPOTI_BADGE_SERVER_URL") ?: "https://gta.caruno.wtf:8788"
@@ -267,8 +268,9 @@ dependencies {
 tasks.register("collectApks") {
     mustRunAfter("assembleRelease")
     val version = (findProperty("appVersionName") as String?) ?: "1.0.14"
+    val nightly = version.contains("-nightly")
     val beta = version.contains("-beta")
-    val app = when { findProperty("overDev") != null -> "$APK_NAME-dev"; beta -> "$APK_NAME-Beta"; else -> APK_NAME }
+    val app = when { findProperty("overDev") != null -> "$APK_NAME-dev"; nightly -> "$APK_NAME-Nightly"; beta -> "$APK_NAME-Beta"; else -> APK_NAME }
     // Copies: the configuration cache cannot keep a reference to the script's own values.
     val abis = RELEASE_ABIS.toList()
     val abiNames = ABI_NAMES.toMap()
