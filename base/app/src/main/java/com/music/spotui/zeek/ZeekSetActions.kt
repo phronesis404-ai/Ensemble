@@ -19,13 +19,19 @@ import kotlinx.coroutines.withTimeoutOrNull
 object ZeekSetStore {
     val tracks = mutableStateListOf<SongsModel>()
     val active = mutableStateOf(false)
+    val standaloneContext = mutableStateOf(false)
     val vibe = mutableStateOf(DjVibe.CHILL)
     val feedback = mutableStateOf(ZeekFeedback())
     var contextTrackId: String = ""
         private set
+    var seedTrackId: String = ""
+        private set
+    var externalTrackId: String = ""
+        private set
 
     private var prefs: android.content.SharedPreferences? = null
     private val seenTrackIds = linkedSetOf<String>()
+    private val djQueueTrackIds = linkedSetOf<String>()
     private val genreByTrack = linkedMapOf<String, Set<String>>()
     private var discoveryRound = 0
     private var sessionGeneration = 0L
@@ -35,13 +41,22 @@ object ZeekSetStore {
     fun init(context: Context) {
         if (prefs != null) return
         prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        active.value = prefs?.getBoolean(KEY_ACTIVE, false) ?: false
+        val savedActive = prefs?.getBoolean(KEY_ACTIVE, false) ?: false
+        active.value = savedActive
+        standaloneContext.value = savedActive
         vibe.value = prefs?.getString(KEY_VIBE, null)?.let { runCatching { DjVibe.valueOf(it) }.getOrNull() } ?: DjVibe.CHILL
     }
 
     @Synchronized
     fun setActive(enabled: Boolean) {
-        if (!enabled) sessionGeneration++
+        if (!enabled) {
+            sessionGeneration++
+            standaloneContext.value = false
+            externalTrackId = ""
+            djQueueTrackIds.clear()
+        } else {
+            standaloneContext.value = true
+        }
         active.value = enabled
         prefs?.edit()?.putBoolean(KEY_ACTIVE, enabled)?.apply()
     }
@@ -59,11 +74,66 @@ object ZeekSetStore {
     fun beginSession(currentTrackId: String, initialTracks: List<SongsModel>) {
         feedback.value = ZeekFeedback()
         discoveryRound = 0
+        seedTrackId = currentTrackId
+        externalTrackId = ""
+        standaloneContext.value = true
         seenTrackIds.clear()
+        djQueueTrackIds.clear()
         genreByTrack.clear()
         rememberTrack(currentTrackId)
-        initialTracks.forEach { rememberTrack(it.spotifyTrackId) }
+        initialTracks.forEach {
+            rememberTrack(it.spotifyTrackId)
+            if (it.spotifyTrackId.isNotBlank()) djQueueTrackIds.add(it.spotifyTrackId)
+        }
     }
+
+    @Synchronized
+    fun setSeedTrack(id: String) {
+        if (id.isNotBlank()) {
+            seedTrackId = id
+            rememberTrack(id)
+        }
+        externalTrackId = ""
+    }
+
+    @Synchronized
+    fun registerQueueTracks(ids: Iterable<String>) {
+        ids.forEach { id ->
+            if (id.isNotBlank()) {
+                djQueueTrackIds.add(id)
+                rememberTrack(id)
+            }
+        }
+    }
+
+    @Synchronized
+    fun isInDjQueue(id: String): Boolean =
+        id.isNotBlank() && (id == seedTrackId || id in djQueueTrackIds)
+
+    @Synchronized
+    fun markExternalTrack(id: String) {
+        if (id.isNotBlank()) externalTrackId = id
+    }
+
+    @Synchronized
+    fun clearExternalTrack() {
+        externalTrackId = ""
+    }
+
+    @Synchronized
+    fun clearExternalTrackIfReturning(id: String) {
+        if (id.isNotBlank() && isInDjQueue(id)) externalTrackId = ""
+    }
+
+    /** True when Zeek should auto-refill the queue for [currentId]; paused for out-of-queue user picks. */
+    @Synchronized
+    fun shouldRefillForTrack(currentId: String): Boolean =
+        shouldRefillQueue(
+            djActive = active.value,
+            currentId = currentId,
+            externalId = externalTrackId,
+            inDjQueue = isInDjQueue(currentId),
+        )
 
     @Synchronized
     fun rememberTrack(id: String, genres: Set<String> = emptySet()) {
@@ -89,6 +159,13 @@ object ZeekSetStore {
     @Synchronized
     fun resetDiscoveryRound() { discoveryRound = 0 }
 
+    /** Keep the stored DJ candidate order aligned when the user drags rows in the queue. */
+    @Synchronized
+    fun reorderTracks(orderedSongs: List<SongsModel>) {
+        tracks.clear()
+        tracks.addAll(orderedSongs.take(MAX_SET_SIZE))
+    }
+
     /** Replacing the candidate list must never turn DJ Mode off. */
     @Synchronized
     fun replace(songs: List<SongsModel>, forTrackId: String = "") {
@@ -96,6 +173,17 @@ object ZeekSetStore {
         tracks.addAll(songs.take(MAX_SET_SIZE))
         contextTrackId = forTrackId
     }
+
+    /** Pure rule: do not refetch/regenerate the DJ queue automatically on track change while DJ Mode is active. */
+    internal fun shouldRefreshOnTrackChange(djActive: Boolean): Boolean = !djActive
+
+    /** Pure rule: skip background DJ refill while playing an out-of-queue track selected by the user. */
+    internal fun shouldRefillQueue(
+        djActive: Boolean,
+        currentId: String,
+        externalId: String,
+        inDjQueue: Boolean,
+    ): Boolean = djActive && currentId.isNotBlank() && (externalId.isBlank() || inDjQueue)
 
     const val MAX_SET_SIZE = 8
     private const val MAX_SEEN_TRACKS = 256
@@ -127,6 +215,10 @@ object ZeekSetActions {
         }
         if (!queueInFlight.compareAndSet(false, true)) return
 
+        // Enter standalone DJ context immediately so any prior playlist/album source clears right away.
+        ZeekSetStore.standaloneContext.value = true
+        SongPlayer.clearPlaybackContext()
+
         val expectedIds = set.mapTo(linkedSetOf()) { it.spotifyTrackId }
         SongPlayer.queueSongs(set, next = true, done = { inserted ->
             app.myspoti.host.android.MyspotiRuntime.scope.launch {
@@ -138,7 +230,8 @@ object ZeekSetActions {
                         }
                     } != null
                     if (confirmed) {
-                        expectedIds.forEach(ZeekSetStore::rememberTrack)
+                        ZeekSetStore.setSeedTrack(currentId)
+                        ZeekSetStore.registerQueueTracks(expectedIds)
                         // A Turn Off tapped while the queue request was in flight wins.
                         if (ZeekSetStore.generation() == sessionGeneration) ZeekSetStore.setActive(true)
                     } else if (!wasActive && ZeekSetStore.generation() == sessionGeneration) {

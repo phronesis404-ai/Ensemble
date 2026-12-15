@@ -875,7 +875,7 @@ object SongPlayer {
         if (holding && s.shuffle == shuffleWanted) shuffleWantedUntil = 0L
         // Myspoti's shuffle plays the list in its own order with Spotify's off: shown on.
         val trusted = !holding || s.shuffle == shuffleWanted
-        val dealt = AppShuffle.onPage(s.contextUri.orEmpty(), uri, s.shuffle, trusted)
+        val dealt = AppShuffle.onPage(effectiveContextUri, uri, s.shuffle, trusted)
         if (trusted) state.shuffle.value = s.shuffle || dealt
         val reportedSpeed = s.speed.takeIf { it > 0.0 } ?: 1.0
         val epNow = uri.startsWith("spotify:episode:") || uri.startsWith("spotify:chapter:")
@@ -927,7 +927,7 @@ object SongPlayer {
             album = song.album,
         )
         pushNotification(song, liked)
-        saveLastTrack(song, uri, liked, s.contextUri.orEmpty(), s.contextName.orEmpty(), queue = spotifyQueueOf(id))
+        saveLastTrack(song, uri, liked, effectiveContextUri, effectiveContextName, queue = spotifyQueueOf(id))
         trackListen(uri, song, com.music.spotui.data.local.ListenHistory.Source.SPOTIFY, playing)
         // A song never asked about (the one restored at launch is not a change): its state is asked
         // once, not read as "not liked" until the next song. A failed ask is not repeated by every state.
@@ -1063,10 +1063,11 @@ object SongPlayer {
         fun items(list: List<app.myspoti.api.NowPlaying>) = list
             .filter { it.uri.startsWith("spotify:track:") || it.uri.startsWith("spotify:episode:") || it.uri.startsWith("spotify:chapter:") }
             .map { QueueItem(songOf(it), it.uri, it.uid.orEmpty(), "") }
+        val djStandalone = com.music.spotui.zeek.ZeekSetStore.standaloneContext.value
         _queue.value = EngineQueue(
             current = q.current?.let(::songOf),
             queued = items(q.queued),
-            nextUp = items(q.nextUp),
+            nextUp = if (djStandalone) emptyList() else items(q.nextUp),
         )
         saveSpotifyQueue()
     }
@@ -1378,8 +1379,14 @@ object SongPlayer {
         if (song.startsWith(com.music.spotui.data.catalog.CatalogRuntime.PLAY_PREFIX)) { playCatalogSong(song, context, askExtensions); return }
         val spoken = song.startsWith("episode:") || song.startsWith("chapter:")
         val routedId = if (spoken) null else spotifyTrackIdForPlayback(song)
+        val djStandalone = com.music.spotui.zeek.ZeekSetStore.standaloneContext.value
+        if (routedId != null && com.music.spotui.zeek.ZeekSetStore.active.value) {
+            val inDjQueue = _queue.value.let { it.queued + it.nextUp }.any { it.song.spotifyTrackId == routedId } ||
+                com.music.spotui.zeek.ZeekSetStore.isInDjQueue(routedId)
+            if (!inDjQueue) com.music.spotui.zeek.ZeekSetStore.markExternalTrack(routedId)
+        }
         if (_activeDevice.value == null && askExtensions && com.music.spotui.extensions.AudioRoute.asks(routedId, com.music.spotui.extensions.Extensions.hasAudioSource())) {
-            val ctx = if (alone) "" else (contextUri ?: contextRegistry[song]).orEmpty()
+            val ctx = if (alone || djStandalone) "" else (contextUri ?: contextRegistry[song]).orEmpty()
             val shuffle = isShuffleOn()
             playThroughExtensions(
                 routedId!!,
@@ -1402,7 +1409,7 @@ object SongPlayer {
         cancelBurst()
         val trackId = if (spoken) song.substringAfter(':') else spotifyTrackIdForPlayback(song) ?: return
         val itemUri = if (spoken) "spotify:$song" else SPOTIFY_TRACK_PREFIX + trackId
-        val ctx = if (alone) null else contextUri ?: contextRegistry[song]
+        val ctx = if (alone || djStandalone) null else contextUri ?: contextRegistry[song]
         // What a smart shuffle ending brings back: the order of the last play that was not one.
         if (ctx != null) {
             val sent = order?.takeIf { ctx == contextUri }
@@ -3663,6 +3670,26 @@ object SongPlayer {
         if (LocalPlayer.active.value) { LocalPlayer.clearQueued(); return }
         _queue.value = _queue.value.copy(queued = emptyList())
         command { api.player.clearQueue() }
+    }
+
+    /**
+     * Clears any active playlist/album playback context so standalone DJ Mode does not keep
+     * showing or falling back to a previous playlist/album.
+     */
+    fun clearPlaybackContext() {
+        currentContextUri = ""
+        playedOrder = null
+        plainOrder = null
+        smartPlayed = null
+        routingContext = ""
+        routingContextUri = ""
+        _nowPlaying.value = _nowPlaying.value.copy(contextUri = "", contextName = "", provider = "queue", next = null)
+        _queue.value = _queue.value.copy(nextUp = emptyList())
+        LocalPlayer.clearContext()
+        lastTrackPrefs().edit()
+            .remove("contextUri")
+            .remove("contextName")
+            .apply()
     }
 
     /**

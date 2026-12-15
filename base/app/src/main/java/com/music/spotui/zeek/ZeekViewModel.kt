@@ -118,6 +118,12 @@ class ZeekViewModel : ViewModel() {
 
     fun loadIfNeeded(context: Context? = null) {
         val playing = syncCurrent()
+        // Never refetch or regenerate the DJ queue just because the active track changed while
+        // DJ Mode is on (including when the user picks a track outside the DJ queue).
+        if (!ZeekSetStore.shouldRefreshOnTrackChange(ZeekSetStore.active.value)) {
+            lastTrackId = playing.id
+            return
+        }
         if (playing.id == lastTrackId && suggestions.isNotEmpty()) return
         lastTrackId = playing.id
         mixRound = 0
@@ -136,6 +142,7 @@ class ZeekViewModel : ViewModel() {
 
     fun startDjMode(context: Context) {
         val playing = syncCurrent()
+        SongPlayer.clearPlaybackContext()
         feedback.value = ZeekFeedback()
         ZeekSetStore.beginSession(playing.id, ZeekSetStore.tracks.toList())
         feedback.value = ZeekSetStore.feedback.value
@@ -150,12 +157,15 @@ class ZeekViewModel : ViewModel() {
     }
 
     fun stopDjMode() {
+        discoveryJob?.cancel()
+        loading.value = false
         ZeekSetStore.setActive(false)
     }
 
     /** Mix changes the candidate pool only; the selected vibe is deliberately untouched. */
     fun mixItUp(context: Context) {
         val keepDjRunning = ZeekSetStore.active.value
+        ZeekSetStore.clearExternalTrack()
         refresh(mixItUp = true, requeueInContext = context.takeIf { keepDjRunning })
     }
 
