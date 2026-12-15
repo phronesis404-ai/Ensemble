@@ -13,13 +13,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
@@ -79,25 +80,20 @@ object AppUpdater {
         activeJob = scope.launch { update(app, release) }
     }
 
-    /** Downloads [release]'s APK, then starts the install. Updates [state] as it goes. */
+    /** Downloads [release]'s APK directly into a package-installer session. Updates [state] as it goes. */
     suspend fun update(context: Context, release: UpdateChecker.Release) {
         val app = context.applicationContext
         if (!canInstall(app)) { _state.value = State.NeedsPermission; return }
         _pendingConfirm.value = null
         _state.value = State.Downloading(-1f)
-        val apk = File(File(app.cacheDir, "updates"), "myspoti-${release.version}.apk")
         val result = try {
-            download(release, apk)
-            install(app, apk)
+            streamInstall(app, release)
             null
         } catch (ce: CancellationException) {
-            runCatching { apk.delete() }
             throw ce
         } catch (t: Throwable) {
             t
         }
-        // The installer session holds its own copy once committed; a failed download left a partial one.
-        runCatching { apk.delete() }
         result?.let {
             android.util.Log.w("AppUpdater", "update failed", it)
             _state.value = State.Failed(it.message ?: it.javaClass.simpleName)
@@ -119,66 +115,69 @@ object AppUpdater {
     /** Headroom above the universal APK (~190 MB) so valid future releases aren't rejected. */
     private const val MAX_APK_BYTES = 350L * 1024 * 1024
 
-    private suspend fun download(release: UpdateChecker.Release, file: File): Unit = withContext(Dispatchers.IO) {
-        val dir = file.parentFile!!.apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        http.newCall(Request.Builder().url(release.apkUrl).build()).execute().use { r ->
+    /**
+     * Streams the APK directly from OkHttp into Android's [PackageInstaller] staging session so we
+     * never touch `app.cacheDir` (avoids `cache/updates/*.apk: ENOENT` if cache storage is missing
+     * or evicted mid-update) and halves temporary disk usage.
+     */
+    private suspend fun streamInstall(context: Context, release: UpdateChecker.Release) = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(release.apkUrl).build()
+        http.newCall(req).execute().use { r ->
             if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code}")
             val total = r.body.contentLength()
             if (total > MAX_APK_BYTES) throw java.io.IOException("the download is too big ($total bytes)")
-            var done = 0L
-            var shown = -1
-            r.body.byteStream().use { input ->
-                file.outputStream().use { out ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        done += n
-                        if (done > MAX_APK_BYTES) throw java.io.IOException("the download is too big (over $MAX_APK_BYTES bytes)")
-                        if (total > 0) {
-                            val pct = (done * 100 / total).toInt()
-                            if (pct != shown) { shown = pct; _state.value = State.Downloading(pct / 100f) }
+            val installer = context.packageManager.packageInstaller
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                setAppPackageName(context.packageName)
+                if (total > 0) setSize(total)
+                // User action stays required (the default): without the
+                // UPDATE_PACKAGES_WITHOUT_USER_ACTION permission a NOT_REQUIRED flag
+                // would be ignored anyway; the confirmation is the user's last check.
+            }
+            val id = installer.createSession(params)
+            var committed = false
+            try {
+                installer.openSession(id).use { session ->
+                    val writeSize = if (total > 0) total else -1L
+                    session.openWrite("ensemble.apk", 0, writeSize).use { out ->
+                        var done = 0L
+                        var shown = -1
+                        r.body.byteStream().use { input ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                out.write(buf, 0, n)
+                                done += n
+                                if (done > MAX_APK_BYTES) {
+                                    throw java.io.IOException("the download is too big (over $MAX_APK_BYTES bytes)")
+                                }
+                                if (total > 0) {
+                                    val pct = (done * 100 / total).toInt()
+                                    if (pct != shown) { shown = pct; _state.value = State.Downloading(pct / 100f) }
+                                }
+                            }
                         }
+                        if (total > 0 && done != total) {
+                            throw java.io.IOException("download cut at $done / $total bytes")
+                        }
+                        session.fsync(out)
                     }
+                    _state.value = State.Installing
+                    val callback = PendingIntent.getBroadcast(
+                        context, id,
+                        Intent(ACTION).setPackage(context.packageName).setClass(context, StatusReceiver::class.java),
+                        // Mutable: the installer adds the status extras.
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                    )
+                    session.commit(callback.intentSender)
+                    committed = true
                 }
+            } finally {
+                // A session that never reached the commit would stay open, holding a copy of the APK.
+                if (!committed) runCatching { installer.abandonSession(id) }
             }
-            if (total > 0 && done != total) throw java.io.IOException("download cut at $done / $total bytes")
-        }
-    }
-
-    /** Streams the APK into an installer session; [StatusReceiver] gets the outcome. */
-    private suspend fun install(context: Context, apk: File) = withContext(Dispatchers.IO) {
-        _state.value = State.Installing
-        val installer = context.packageManager.packageInstaller
-        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-            setAppPackageName(context.packageName)
-            setSize(apk.length())
-            // User action stays required (the default): without the
-            // UPDATE_PACKAGES_WITHOUT_USER_ACTION permission a NOT_REQUIRED flag
-            // would be ignored anyway; the confirmation is the user's last check.
-        }
-        val id = installer.createSession(params)
-        var committed = false
-        try {
-            installer.openSession(id).use { session ->
-                session.openWrite("myspoti.apk", 0, apk.length()).use { out ->
-                    apk.inputStream().use { it.copyTo(out) }
-                    session.fsync(out)
-                }
-                val callback = PendingIntent.getBroadcast(
-                    context, id,
-                    Intent(ACTION).setPackage(context.packageName).setClass(context, StatusReceiver::class.java),
-                    // Mutable: the installer adds the status extras.
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
-                )
-                session.commit(callback.intentSender)
-                committed = true
-            }
-        } finally {
-            // A session that never reached the commit would stay open, holding a copy of the APK.
-            if (!committed) runCatching { installer.abandonSession(id) }
         }
     }
 

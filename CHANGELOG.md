@@ -2,6 +2,10 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.0.7
+
+- **In-app auto-updater fix**: stream downloaded APKs directly into Android's `PackageInstaller` session instead of writing a temporary file to `cache/updates/myspoti-*.apk` first. Fixes `open failed: ENOENT (No such file or directory)` when `cacheDir` is missing or evicted during updates, cuts temporary storage in half, and removes the stale `myspoti` filename.
+
 ## 1.0.6
 
 - **Zeek DJ algorithm upgrades**:
