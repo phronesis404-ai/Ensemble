@@ -76,6 +76,9 @@
 -keep class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }
 -keep class com.google.mlkit.** { *; }
 
+# sherpa-onnx offline TTS runtime (loaded by reflection in SherpaOnnxVoiceEngine).
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+
 # Extensions: a Spotify call's result is turned into JSON from the API models' own field names
 # (SpotifyDispatcher reads them by reflection), and the sandbox loads prelude.js from its jar.
 -keepclassmembers class app.myspoti.api.** { <fields>; }

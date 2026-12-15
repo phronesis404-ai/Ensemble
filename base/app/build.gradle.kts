@@ -183,6 +183,12 @@ dependencies {
     implementation(project(":pass"))
     // Zeek Voice Studio: local/offline speech synthesis, model management, commentary policy, custom voice recording.
     implementation(project(":zeek-voice"))
+    // Optional static-linked sherpa-onnx AAR (fetched by tools/fetch_sherpa_onnx.sh in CI/local builds;
+    // links libonnxruntime.a inside libsherpa-onnx-jni.so with no libonnxruntime.so conflict against AutoMix).
+    val sherpaOnnxAar = file("libs/sherpa-onnx-static-link-onnxruntime-1.13.8.aar")
+    if (sherpaOnnxAar.isFile) {
+        implementation(files(sherpaOnnxAar))
+    }
     // The queue's drag and drop (Apache-2.0): the row carried stays in the list, auto-scroll at the edges.
     implementation("sh.calvin.reorderable:reorderable:3.1.0")
     // Jam: scan the invite QR code (Google code scanner, no camera permission).

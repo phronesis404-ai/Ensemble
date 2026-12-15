@@ -242,24 +242,7 @@ class ZeekSpeechController private constructor(
 
     fun resolveActiveVoiceDescriptor(): VoiceDescriptor {
         val selectedId = repository.selectedVoiceId.value
-        val customId = repository.selectedProfileId.value
-        if (customId != null && SherpaOnnxVoiceEngine.isRuntimeBundled()) {
-            val profile = profileStore.profiles.value.firstOrNull { it.id == customId }
-            if (profile != null) {
-                return VoiceDescriptor(
-                    id = "custom:${profile.id}",
-                    name = profile.displayName,
-                    description = "Custom local voice profile.",
-                    languageTag = "en",
-                    languageLabel = "English (Custom)",
-                    engine = VoiceEngineType.POCKET_TTS,
-                    speakerId = 0,
-                    modelId = VoiceCatalog.MODEL_POCKET_CLONE,
-                    license = "User-owned recording",
-                    experimental = true,
-                )
-            }
-        }
+        // Custom Pocket TTS cloning remains disabled until upstream encoder export crops are fixed.
         VoiceCatalog.voiceById(selectedId)?.takeIf(::canRunNeuralVoice)?.let { return it }
         val sysName = repository.selectedSystemVoiceName.value
         _systemVoices.value.firstOrNull {

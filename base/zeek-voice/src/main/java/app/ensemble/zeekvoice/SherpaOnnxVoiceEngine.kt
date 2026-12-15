@@ -40,12 +40,18 @@ class SherpaOnnxVoiceEngine(
             val modelCfg = buildModelConfig(spec, dir, threads.coerceIn(1, 4))
             val configCls = Class.forName("$PKG.OfflineTtsConfig")
             val modelCfgCls = Class.forName("$PKG.OfflineTtsModelConfig")
-            val config = configCls.getDeclaredConstructor(modelCfgCls).newInstance(modelCfg)
+            val config = runCatching {
+                configCls.getDeclaredConstructor().newInstance().also { cfg ->
+                    configCls.getMethod("setModel", modelCfgCls).invoke(cfg, modelCfg)
+                }
+            }.getOrElse {
+                configCls.getDeclaredConstructor(modelCfgCls).newInstance(modelCfg)
+            }
             val ttsCls = Class.forName("$PKG.OfflineTts")
             val ctor = ttsCls.constructors.firstOrNull { c ->
-                c.parameterTypes.size == 1 && c.parameterTypes[0].name == configCls.name
-            } ?: ttsCls.constructors.firstOrNull { c ->
                 c.parameterTypes.size == 2 && c.parameterTypes[1].name == configCls.name
+            } ?: ttsCls.constructors.firstOrNull { c ->
+                c.parameterTypes.size == 1 && c.parameterTypes[0].name == configCls.name
             } ?: error("Unsupported sherpa-onnx OfflineTts constructor layout")
             val instance = if (ctor.parameterTypes.size == 1) ctor.newInstance(config) else ctor.newInstance(null, config)
             ttsInstance = instance
@@ -80,7 +86,7 @@ class SherpaOnnxVoiceEngine(
         cancelled = false
         return runCatching {
             val method = instance.javaClass.getMethod("generate", String::class.java, Int::class.javaPrimitiveType, Float::class.javaPrimitiveType)
-            val audio = method.invoke(instance, text, voice.speakerId, speed.coerceIn(0.75f, 1.25f))
+            val audio = method.invoke(instance, text, voice.speakerId, speed.coerceIn(0.50f, 1.80f))
                 ?: return@runCatching SynthesisResult.Error("Empty synthesis result")
             if (cancelled) return@runCatching SynthesisResult.Error("Cancelled")
             val samples = audio.javaClass.getMethod("getSamples").invoke(audio) as? FloatArray
@@ -102,7 +108,8 @@ class SherpaOnnxVoiceEngine(
     private fun buildModelConfig(spec: VoiceModelSpec, dir: File, threads: Int): Any {
         val modelCfgCls = Class.forName("$PKG.OfflineTtsModelConfig")
         val modelCfg = modelCfgCls.getDeclaredConstructor().newInstance()
-        val dataDir = if (spec.requiresEspeakData) File(dir, "espeak-ng-data").absolutePath else ""
+        val espeakDir = File(dir, "espeak-ng-data")
+        val dataDir = if (spec.requiresEspeakData && espeakDir.isDirectory) espeakDir.absolutePath else ""
         val tokensPath = File(dir, spec.tokensFileName).absolutePath
         val modelPath = File(dir, spec.modelFileName).absolutePath
 
