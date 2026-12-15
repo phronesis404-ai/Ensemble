@@ -122,12 +122,14 @@ jobs:
             tmp_so="$(mktemp)"
             unzip -p "$apk" 'lib/arm64-v8a/libsherpa-onnx-jni.so' > "$tmp_so"
             if command -v readelf >/dev/null 2>&1; then
+              needed="$(readelf -d "$tmp_so" | awk '/NEEDED/ {print $5}' | tr '\n' ' ' || true)"
               ort_exports="$(readelf --dyn-syms -W "$tmp_so" | awk '$4 == "FUNC" && $7 != "UND" && ($8 == "OrtGetApiBase" || $8 ~ /^OrtSession/) {print $8}' | head -n 10 || true)"
+              echo "::notice title=sherpa_elf_needed::NEEDED=$needed"
               if [[ -n "$ort_exports" ]]; then
                 echo "::warning title=sherpa-onnx exported ORT symbols::$ort_exports"
                 echo "WARNING: libsherpa-onnx-jni.so exports ORT symbols: $ort_exports"
               else
-                echo "Verified: libsherpa-onnx-jni.so exports zero conflicting OrtGetApiBase/OrtSession* symbols"
+                echo "::notice title=sherpa_elf_ort_clean::Verified: zero conflicting OrtGetApiBase/OrtSession* exports"
               fi
             fi
             rm -f "$tmp_so"

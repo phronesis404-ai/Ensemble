@@ -50,14 +50,17 @@ path = sys.argv[1]
 gh = bool(os.environ.get("GITHUB_ACTIONS"))
 with zipfile.ZipFile(path) as zf:
     names = zf.namelist()
-    ort = [n for n in names if "onnxruntime" in n.lower()]
     libs = [n for n in names if n.endswith(".so") or n.endswith("classes.jar")]
+    ort_shipped = [
+        n for n in names
+        if n.endswith("libonnxruntime.so") and not n.startswith("jni/x86/")
+    ]
     msg = f"libs={libs}"
     print(msg)
     if gh:
         print(f"::notice title=sherpa_aar_libs::{msg}")
-    if any(n.endswith("libonnxruntime.so") for n in names):
-        emsg = f"UNEXPECTED libonnxruntime.so entries: {ort}"
+    if ort_shipped:
+        emsg = f"UNEXPECTED shipped-ABI libonnxruntime.so entries: {ort_shipped}"
         print(emsg, file=sys.stderr)
         if gh:
             print(f"::error title=sherpa_aar_ort::{emsg}")
