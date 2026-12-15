@@ -43,20 +43,30 @@ if [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
     fail "SHA-256 mismatch for ${ASSET}: got ${ACTUAL_SHA256}, expected ${EXPECTED_SHA256}"
 fi
 
-# Inspect zip entries via Python (avoids SIGPIPE under pipefail and prints exact contents on error).
+# Inspect zip entries via Python (avoids SIGPIPE under pipefail and emits exact contents to annotations).
 python3 - "$TMP_FILE" <<'PY' || fail "AAR inspection failed"
-import sys, zipfile
+import os, sys, zipfile
 path = sys.argv[1]
+gh = bool(os.environ.get("GITHUB_ACTIONS"))
 with zipfile.ZipFile(path) as zf:
     names = zf.namelist()
-    ort = [n for n in names if "libonnxruntime.so" in n]
+    ort = [n for n in names if "onnxruntime" in n.lower()]
     libs = [n for n in names if n.endswith(".so") or n.endswith("classes.jar")]
-    print("AAR entries (libs/jar):", libs)
-    if ort:
-        print("UNEXPECTED libonnxruntime.so entries:", ort, file=sys.stderr)
+    msg = f"libs={libs}"
+    print(msg)
+    if gh:
+        print(f"::notice title=sherpa_aar_libs::{msg}")
+    if any(n.endswith("libonnxruntime.so") for n in names):
+        emsg = f"UNEXPECTED libonnxruntime.so entries: {ort}"
+        print(emsg, file=sys.stderr)
+        if gh:
+            print(f"::error title=sherpa_aar_ort::{emsg}")
         sys.exit(2)
-    if not any("libsherpa-onnx-jni.so" in n for n in names):
-        print("MISSING libsherpa-onnx-jni.so! All entries:", names, file=sys.stderr)
+    if not any(n.endswith("libsherpa-onnx-jni.so") for n in names):
+        emsg = f"MISSING libsherpa-onnx-jni.so! entries={names[:40]}"
+        print(emsg, file=sys.stderr)
+        if gh:
+            print(f"::error title=sherpa_aar_missing::{emsg}")
         sys.exit(3)
 PY
 
