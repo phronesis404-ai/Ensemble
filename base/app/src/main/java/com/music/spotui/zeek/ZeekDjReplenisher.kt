@@ -69,6 +69,15 @@ object ZeekDjReplenisher {
         // is deliberately one track at a time and never clears or reorders the queue.
         val suggestions = try {
             withContext(Dispatchers.IO) {
+                val useExternalTempo = ZeekTempoPrefs.enabled
+                val allowHalfDouble = ZeekTempoPrefs.halfDouble
+                val currentTempo = if (useExternalTempo) {
+                    ZeekTempo.lookup(current.title, ZeekTempo.leadArtist(current.singer), trackId = currentId)
+                } else null
+                val queuedArtistUse = HashMap<String, Int>()
+                (initial.queued + initial.nextUp).forEach { item ->
+                    item.song.artistIds.forEach { queuedArtistUse[it] = (queuedArtistUse[it] ?: 0) + 1 }
+                }
                 repeat(MAX_DISCOVERY_ROUNDS) { offset ->
                     val round = ZeekSetStore.nextDiscoveryRound() + offset
                     val found = ZeekDiscovery.discover(currentId, current.artistIds, round)
@@ -84,6 +93,8 @@ object ZeekDjReplenisher {
                                 artistIds = candidate.song.artistIds.toSet(),
                                 genres = candidate.genres,
                                 artistAffinity = candidate.artistAffinity,
+                                externalBpm = candidate.tempo?.bpm?.takeIf { useExternalTempo },
+                                externalBpmSource = candidate.tempo?.source?.takeIf { useExternalTempo },
                             )
                         }.toList()
                     if (candidates.isNotEmpty()) {
@@ -94,16 +105,20 @@ object ZeekDjReplenisher {
                             source = DjTrackSource.SPOTIFY_STREAM,
                             artistIds = current.artistIds.toSet(),
                             genres = ZeekSetStore.genresFor(currentId),
+                            externalBpm = currentTempo?.bpm?.takeIf { useExternalTempo },
+                            externalBpmSource = currentTempo?.source?.takeIf { useExternalTempo },
                         )
                         val next = DjSetPlanner.rankNext(
                             current = currentCandidate,
-                            candidates = candidates.map { it.second },
+                            candidates = djPool(candidates.map { it.second }, currentCandidate, queuedArtistUse),
                             vibe = ZeekSetStore.vibe.value,
                             alreadyPlayed = emptySet(),
-                            recentArtistIds = emptySet(),
+                            // Artists already queued or playing: a gentle nudge to vary, not a ban.
+                            recentArtistIds = queuedArtistUse.keys + current.artistIds,
                             feedback = ZeekSetStore.feedback.value,
                             mixItUp = false,
                             modeProgress = ((ZeekSetStore.MAX_SET_SIZE - upcoming).toDouble() / ZeekSetStore.MAX_SET_SIZE).coerceIn(0.1, 1.0),
+                            allowHalfDouble = allowHalfDouble,
                         ).firstOrNull()?.track?.id
                         val selected = candidates.firstOrNull { it.second.id == next }?.first
                         if (selected != null) return@withContext selected

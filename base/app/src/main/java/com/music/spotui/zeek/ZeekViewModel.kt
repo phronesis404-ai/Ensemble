@@ -37,6 +37,19 @@ class ZeekViewModel : ViewModel() {
         val bpm: Double? = null,
         val bpmVerified: Boolean = false,
         val key: Int? = null,
+        /** Catalogue tempo (Deezer/SonoVault) for a Spotify track; the analyzer's [bpm] wins when present. */
+        val tempo: Double? = null,
+        val tempoSource: String? = null,
+    ) {
+        val effectiveBpm: Double? get() = bpm ?: tempo
+    }
+
+    /** One discovered track with the signals the planner may use. */
+    private data class Pooled(
+        val song: SongsModel,
+        val affinity: Double,
+        val genres: Set<String>,
+        val tempo: ZeekTempo.Tempo?,
     )
 
     data class Suggestion(
@@ -67,7 +80,7 @@ class ZeekViewModel : ViewModel() {
     private val queueInFlight = mutableSetOf<String>()
     private var mixRound = 0
     private var lastTrackId = ""
-    private var latestCandidates: List<Triple<SongsModel, Double, Set<String>>> = emptyList()
+    private var latestCandidates: List<Pooled> = emptyList()
     private var currentGenres: Set<String> = emptySet()
     private var lastTemplate = -1
 
@@ -103,6 +116,8 @@ class ZeekViewModel : ViewModel() {
         val local = LocalPlayer.current().takeIf { LocalPlayer.active.value }
         val analysis = local?.let { com.music.spotui.automix.AutoMix.analysis(it.uri) }
         val id = currentId.ifBlank { song?.spotifyTrackId.orEmpty() }
+        // A looked-up tempo belongs to the track it was found for; keep it while that track plays.
+        val prior = current.value.takeIf { it.id == id && id.isNotBlank() }
         return PlayingTrack(
             id = id,
             title = state.title.value.ifBlank { song?.title.orEmpty() }.ifBlank { local?.title.orEmpty() },
@@ -113,6 +128,8 @@ class ZeekViewModel : ViewModel() {
             bpm = analysis?.bpm,
             bpmVerified = false,
             key = analysis?.key?.takeIf { it >= 0 },
+            tempo = prior?.tempo,
+            tempoSource = prior?.tempoSource,
         ).also { current.value = it }
     }
 
@@ -169,6 +186,28 @@ class ZeekViewModel : ViewModel() {
         refresh(mixItUp = true, requeueInContext = context.takeIf { keepDjRunning })
     }
 
+    /** Re-applies tempo matching preferences to the current candidate pool without wiping live playback unnecessarily. */
+    fun onTempoSettingsChanged(context: Context) {
+        val playing = current.value
+        if (ZeekTempoPrefs.enabled && playing.bpm == null && playing.tempo == null && isSpotifyId(playing.id)) {
+            viewModelScope.launch {
+                val found = ZeekTempo.lookup(playing.title, ZeekTempo.leadArtist(playing.artist), trackId = playing.id)
+                if (found != null && current.value.id == playing.id) {
+                    current.value = current.value.copy(tempo = found.bpm, tempoSource = found.source)
+                    rerank()
+                }
+            }
+        }
+        rerank()
+        if (ZeekTempoPrefs.enabled && latestCandidates.isNotEmpty() && latestCandidates.all { it.tempo == null } && !ZeekSetStore.active.value) {
+            refresh(mixItUp = false)
+            return
+        }
+        if (ZeekSetStore.active.value && suggestions.isNotEmpty()) {
+            ZeekSetActions.replaceQueue(context)
+        }
+    }
+
     fun refresh(mixItUp: Boolean, requeueInContext: Context? = null) {
         val playing = syncCurrent()
         if (!isSpotifyId(playing.id)) {
@@ -193,6 +232,13 @@ class ZeekViewModel : ViewModel() {
                     addAll(recentTrackIds())
                     addAll(queuedTrackIds())
                 }
+                // The tempo of what is playing, so candidates can be matched against it. A miss leaves
+                // it unknown; the set is then ranked on genre, artist and feedback as before.
+                val playingTempo = if (playing.bpm == null && ZeekTempoPrefs.enabled) {
+                    ZeekTempo.lookup(playing.title, ZeekTempo.leadArtist(playing.artist), trackId = playing.id)
+                } else null
+                val playingNow = if (playingTempo == null) playing else playing.copy(tempo = playingTempo.bpm, tempoSource = playingTempo.source)
+                if (current.value.id == playing.id) current.value = playingNow
                 val found = withContext(Dispatchers.IO) {
                     ZeekDiscovery.discover(playing.id, playing.artistIds, round)
                 }
@@ -201,10 +247,10 @@ class ZeekViewModel : ViewModel() {
                     .filter { it.song.playable && isSpotifyId(it.song.spotifyTrackId) && it.song.spotifyTrackId !in exclude }
                     .distinctBy { it.song.spotifyTrackId }
                     .take(MAX_CANDIDATES)
-                    .map { Triple(it.song, it.artistAffinity, it.genres) }
+                    .map { Pooled(it.song, it.artistAffinity, it.genres, it.tempo) }
                     .toList()
                 latestCandidates = unique
-                val ranked = rank(unique, playing).take(ZeekSetStore.MAX_SET_SIZE)
+                val ranked = rank(unique, playingNow).take(ZeekSetStore.MAX_SET_SIZE)
                 suggestions.clear(); suggestions.addAll(ranked)
                 ZeekSetStore.replace(ranked.map { it.song }, forTrackId = playing.id)
                 feedbackStore.recordSuggested(ranked.map { it.song })
@@ -304,42 +350,52 @@ class ZeekViewModel : ViewModel() {
         speaker.speak(line)
     }
 
-    private fun rank(candidates: List<Triple<SongsModel, Double, Set<String>>>, playing: PlayingTrack): List<Suggestion> {
+    private fun rank(candidates: List<Pooled>, playing: PlayingTrack): List<Suggestion> {
+        val useExternalTempo = ZeekTempoPrefs.enabled
+        val allowHalfDouble = ZeekTempoPrefs.halfDouble
         val currentSource = if (LocalPlayer.active.value) DjTrackSource.LOCAL_AUDIO else DjTrackSource.SPOTIFY_STREAM
         var previous = DjTrackCandidate(
             id = playing.id, title = playing.title, artist = playing.artist, source = currentSource,
             bpm = playing.bpm, key = playing.key, bpmVerified = playing.bpmVerified,
             artistIds = playing.artistIds.toSet(), genres = currentGenres,
+            externalBpm = playing.tempo.takeIf { useExternalTempo && playing.bpm == null },
+            externalBpmSource = playing.tempoSource.takeIf { useExternalTempo && playing.bpm == null && playing.tempo != null },
         )
-        val remaining = candidates.map { (song, affinity, genres) ->
-            song to DjTrackCandidate(
-                id = song.spotifyTrackId, title = song.title, artist = song.singer,
-                source = DjTrackSource.SPOTIFY_STREAM, artistIds = song.artistIds.toSet(),
-                genres = genres, artistAffinity = affinity,
+        val remaining = candidates.map { pooled ->
+            pooled.song to DjTrackCandidate(
+                id = pooled.song.spotifyTrackId, title = pooled.song.title, artist = pooled.song.singer,
+                source = DjTrackSource.SPOTIFY_STREAM, artistIds = pooled.song.artistIds.toSet(),
+                genres = pooled.genres, artistAffinity = pooled.affinity,
+                externalBpm = pooled.tempo?.bpm?.takeIf { useExternalTempo },
+                externalBpmSource = pooled.tempo?.source?.takeIf { useExternalTempo },
             )
         }.toMutableList()
         val selectedIds = linkedSetOf<String>()
         val rankedSet = mutableListOf<Suggestion>()
         val recentIds = recentTrackIds()
+        val artistUse = HashMap<String, Int>()
 
         // Pick one track at each point in the set so Ascend/Descend can change their target gradually.
         repeat(ZeekSetStore.MAX_SET_SIZE) { position ->
             if (remaining.isEmpty()) return@repeat
             val progress = (position + 1.0) / ZeekSetStore.MAX_SET_SIZE
+            val pool = djPool(remaining.map { it.second }, previous, artistUse)
             val ranked = DjSetPlanner.rankNext(
                 current = previous,
-                candidates = remaining.map { it.second },
+                candidates = pool,
                 vibe = vibe.value,
                 alreadyPlayed = recentIds + selectedIds,
                 recentArtistIds = feedbackStore.suggestedArtistIds(),
                 feedback = feedback.value,
                 mixItUp = mixRound > 0,
                 modeProgress = progress,
+                allowHalfDouble = allowHalfDouble,
             )
             val next = ranked.firstOrNull() ?: return@repeat
             val pair = remaining.firstOrNull { it.second.id == next.track.id } ?: return@repeat
             rankedSet += Suggestion(pair.first, next.track, next.reasons, next.score)
             selectedIds += next.track.id
+            next.track.artistIds.forEach { artistUse[it] = (artistUse[it] ?: 0) + 1 }
             previous = next.track
             remaining.removeAll { it.second.id == next.track.id }
         }
@@ -375,7 +431,12 @@ class ZeekViewModel : ViewModel() {
             ?.replace("fits the groove energy", "keeps the groove in motion")
             ?.replace("moves toward the groove energy", "brings the energy up naturally")
             ?: "it feels like a good next turn"
-        val lines = listOf(
+        val bpm = suggestion.candidate.tempo?.toInt()
+        val tempoLines = if (bpm == null) emptyList<String>() else listOf(
+            "$title by $artist runs at $bpm BPM, so it should slide right in.",
+            "Keeping the tempo around $bpm BPM: $title by $artist.",
+        )
+        val lines = tempoLines + listOf(
             "I've got one for the next move: $title by $artist. $reason.",
             "Let's take this somewhere good. $title by $artist should sit nicely after that.",
             "Here's a fresh one: $title from $artist. $reason.",

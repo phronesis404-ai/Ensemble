@@ -33,6 +33,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
@@ -43,12 +45,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -91,9 +99,8 @@ import com.music.spotui.di.SongPlayer
 import com.music.spotui.ui.components.bottomBarsSpace
 import com.music.spotui.ui.immersive.lyrics.QueueDragMath
 import sh.calvin.reorderable.ReorderableItem
-import sh.calvin.reorderable.rememberReorderableLazyListState
 
-private const val HEADING_SPLIT = "__zeek_split__"
+internal const val HEADING_SPLIT = "__zeek_split__"
 
 internal data class DjQueueRow(
     val key: String,
@@ -134,126 +141,17 @@ fun ZeekScreen(navController: NavController) {
     val loading by vm.loading
     val feedback by vm.feedback
     val djActive by ZeekSetStore.active
-    val engineQueue by SongPlayer.engineQueue
     val context = LocalContext.current
     val bottomPadding = bottomBarsSpace() + 16.dp
     val backgroundColor = if (EnergySettings.oledBlack) Color.Black else DjBackground
 
-    val baseRows = remember(engineQueue.queued, engineQueue.nextUp) {
-        buildUpcomingDjRows(engineQueue.queued, engineQueue.nextUp, ZeekSetStore.MAX_SET_SIZE)
-    }
-    val overflowQueued = remember(engineQueue.queued, baseRows) {
-        val shownCount = baseRows.count { it.queued }
-        if (engineQueue.queued.size > shownCount) engineQueue.queued.drop(shownCount) else emptyList()
-    }
-    val overflowNext = remember(engineQueue.queued, engineQueue.nextUp, baseRows) {
-        val shownNext = baseRows.count { !it.queued }
-        if (engineQueue.nextUp.size > shownNext) engineQueue.nextUp.drop(shownNext) else emptyList()
-    }
-
-    var dragOrder by remember { mutableStateOf<List<String>?>(null) }
-    var dragStartOrder by remember { mutableStateOf<List<String>>(emptyList()) }
-    var dragRows by remember { mutableStateOf<Map<String, DjQueueRow>>(emptyMap()) }
-    var draggingKey by remember { mutableStateOf<String?>(null) }
-
-    val rowMap = remember(baseRows, dragOrder, dragRows) {
-        if (dragOrder != null) dragRows else baseRows.associateBy { it.key }
-    }
-    val displayOrder = remember(baseRows, dragOrder) {
-        dragOrder ?: baseRows.map { it.key }
-    }
-    val displayRows = remember(displayOrder, rowMap) {
-        displayOrder.mapNotNull { rowMap[it] }
-    }
-
     val listState = rememberLazyListState()
-    val reorderState = rememberReorderableLazyListState(
-        listState,
-        scrollThresholdPadding = PaddingValues(top = 8.dp, bottom = bottomPadding),
-    ) { from, to ->
-        val fromKey = from.key as? String ?: return@rememberReorderableLazyListState
-        val toKey = to.key as? String ?: return@rememberReorderableLazyListState
-        val currentOrder = dragOrder ?: baseRows.map { it.key }
-        val known = if (dragOrder != null) dragRows else baseRows.associateBy { it.key }
-        val fromRow = known[fromKey] ?: return@rememberReorderableLazyListState
-        val toRow = known[toKey] ?: return@rememberReorderableLazyListState
-        if (fromKey == toKey) return@rememberReorderableLazyListState
-        // Keep Spotify section constraints when non-DJ nextUp items are present; standalone DJ rows stay in queued.
-        val flatBefore = buildList {
-            currentOrder.filter { known[it]?.queued == true }.forEach(::add)
-            add(HEADING_SPLIT)
-            currentOrder.filter { known[it]?.queued == false }.forEach(::add)
-        }
-        val canLeaveQueue = fromRow.item.provider == SongPlayer.LOCAL || known.values.all { it.queued }
-        val swapped = QueueDragMath.swap(
-            order = flatBefore,
-            from = fromKey,
-            to = toKey,
-            heading = HEADING_SPLIT,
-            canLeaveQueue = canLeaveQueue,
-        ) ?: return@rememberReorderableLazyListState
-        val nextFlat = if (fromRow.queued != toRow.queued && canLeaveQueue) {
-            swapped.filter { it != HEADING_SPLIT }
-        } else {
-            val reordered = currentOrder.toMutableList()
-            val fi = reordered.indexOf(fromKey)
-            val ti = reordered.indexOf(toKey)
-            if (fi < 0 || ti < 0) return@rememberReorderableLazyListState
-            reordered.add(ti, reordered.removeAt(fi))
-            reordered
-        }
-        dragRows = known
-        dragOrder = nextFlat
-        Haptics.tick()
-    }
-
-    val onDragStarted: (String) -> Unit = { key ->
-        val start = baseRows.map { it.key }
-        dragStartOrder = start
-        dragRows = baseRows.associateBy { it.key }
-        dragOrder = start
-        draggingKey = key
-        Haptics.click()
-    }
-
-    val onDragStopped: (String) -> Unit = stop@{ key ->
-        draggingKey = null
-        val after = dragOrder ?: return@stop
-        val start = dragStartOrder
-        val known = dragRows
-        dragOrder = null
-        if (start == after) return@stop
-        val row = known[key] ?: return@stop
-        val startSplit = buildList {
-            start.filter { known[it]?.queued == true }.forEach(::add)
-            add(HEADING_SPLIT)
-            start.filter { known[it]?.queued == false }.forEach(::add)
-        }
-        val afterSplit = buildList {
-            after.filter { known[it]?.queued == true }.forEach(::add)
-            add(HEADING_SPLIT)
-            after.filter { known[it]?.queued == false }.forEach(::add)
-        }
-        val move = QueueDragMath.moveFor(startSplit, afterSplit, key, HEADING_SPLIT)
-        val queuedNew = QueueDragMath.queuedPart(afterSplit, HEADING_SPLIT).mapNotNull { known[it]?.item }
-        val nextNew = QueueDragMath.nextPart(afterSplit, HEADING_SPLIT).mapNotNull { known[it]?.item }
-        SongPlayer.showQueueOrder(queuedNew + overflowQueued, nextNew + overflowNext)
-        if (djActive) {
-            ZeekSetStore.reorderTracks((queuedNew + nextNew).map { it.song })
-        }
-        when (move) {
-            QueueDragMath.Move.None -> Unit
-            is QueueDragMath.Move.IntoQueue -> {
-                val target = move.target?.let { known[it]?.item }
-                if (target == null) SongPlayer.moveToQueueFront(row.item)
-                else SongPlayer.moveIntoQueue(row.item, target, move.after)
-            }
-            is QueueDragMath.Move.Beside -> {
-                val target = known[move.target]?.item ?: return@stop
-                SongPlayer.reorder(row.item, target, move.after)
-            }
-        }
-    }
+    val drag = rememberDjQueueDrag(listState, bottomPadding, djActive)
+    val displayRows = drag.displayRows
+    val reorderState = drag.reorderState
+    val draggingKey = drag.draggingKey
+    val onDragStarted = drag.onDragStarted
+    val onDragStopped = drag.onDragStopped
 
     val djButtonColor by animateColorAsState(
         targetValue = if (djActive) DjRaised else DjAccent,
@@ -261,12 +159,32 @@ fun ZeekScreen(navController: NavController) {
         label = "djModeButton",
     )
     var showVibePicker by remember { mutableStateOf(false) }
+    var showTempoDialog by remember { mutableStateOf(false) }
+    var showVoiceDialog by remember { mutableStateOf(false) }
+    val selectedVoice by vm.selectedVoice
+    val voiceRate by vm.voiceRate
     val likedCurrent = current.id.isNotBlank() && current.id in feedback.likedTracks
     val dislikedCurrent = current.id.isNotBlank() && current.id in feedback.dislikedTracks
 
     val npTitle by Graph.currentSongState.title
     val npArtist by Graph.currentSongState.singer
     LaunchedEffect(SongPlayer.currentTrackId, npTitle, npArtist) { vm.loadIfNeeded(context) }
+
+    if (showTempoDialog) {
+        ZeekTempoDialog(
+            onDismiss = { showTempoDialog = false },
+            onChanged = { vm.onTempoSettingsChanged(context) },
+        )
+    }
+
+    if (showVoiceDialog) {
+        ZeekVoiceDialog(
+            vm = vm,
+            selectedVoice = selectedVoice,
+            voiceRate = voiceRate,
+            onDismiss = { showVoiceDialog = false },
+        )
+    }
 
     if (showVibePicker) {
         AlertDialog(
@@ -460,7 +378,11 @@ fun ZeekScreen(navController: NavController) {
                 }
 
                 item(key = "vibe") {
-                    Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Surface(
                             color = DjAccentSoft,
                             shape = RoundedCornerShape(50),
@@ -483,6 +405,49 @@ fun ZeekScreen(navController: NavController) {
                                     color = DjAccentLight,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                        Surface(
+                            color = if (ZeekTempoPrefs.enabled) DjRaised else DjSurface,
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, if (ZeekTempoPrefs.enabled) DjBorder else DjBorder.copy(alpha = 0.55f)),
+                            modifier = Modifier.clip(RoundedCornerShape(50)).clickable { showTempoDialog = true },
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Speed,
+                                    contentDescription = null,
+                                    tint = if (ZeekTempoPrefs.enabled) DjAccentLight else DjMuted,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    if (ZeekTempoPrefs.enabled) "Tempo · ${ZeekTempoPrefs.tempoRange.label.substringBefore(" ")}" else "Tempo · Off",
+                                    color = if (ZeekTempoPrefs.enabled) DjText else DjMuted,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
+                        Surface(
+                            color = if (vm.voiceEnabled.value) DjRaised else DjSurface,
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, if (vm.voiceEnabled.value) DjBorder else DjBorder.copy(alpha = 0.55f)),
+                            modifier = Modifier.clip(RoundedCornerShape(50)).clickable { showVoiceDialog = true },
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    Icons.Rounded.RecordVoiceOver,
+                                    contentDescription = stringResource(R.string.zeek_voice),
+                                    tint = if (vm.voiceEnabled.value) DjAccentLight else DjMuted,
+                                    modifier = Modifier.size(15.dp),
                                 )
                             }
                         }
@@ -604,11 +569,13 @@ private fun NowPlayingHeroCard(
                 modifier = Modifier.padding(top = 2.dp),
             )
             if (current.id.isNotBlank()) {
+                val displayBpm = if (ZeekTempoPrefs.enabled) current.effectiveBpm else current.bpm
                 val bpmText = when {
                     current.bpm != null -> stringResource(
                         if (current.bpmVerified) R.string.zeek_bpm_verified else R.string.zeek_bpm_estimated,
                         current.bpm.toInt(),
                     )
+                    displayBpm != null -> "${displayBpm.toInt()} BPM" + (current.tempoSource?.let { " · $it" } ?: "")
                     else -> "BPM unavailable"
                 }
                 Text(
@@ -759,6 +726,8 @@ private fun UpcomingTrackRow(
                 fallback = true,
             )
             Column(Modifier.weight(1f).padding(start = 11.dp)) {
+                val tempo = if (ZeekTempoPrefs.enabled) ZeekTempo.known[item.song.spotifyTrackId] else null
+                val subtitle = item.song.singer + (tempo?.let { " · ${it.bpm.toInt()} BPM" } ?: "")
                 Text(
                     item.song.title,
                     color = DjText,
@@ -768,7 +737,7 @@ private fun UpcomingTrackRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    item.song.singer,
+                    subtitle,
                     color = DjMuted,
                     fontSize = 12.sp,
                     maxLines = 1,
@@ -829,6 +798,137 @@ private fun Artwork(url: String, modifier: Modifier, fallback: Boolean = false) 
 }
 
 @Composable
+private fun ZeekTempoDialog(onDismiss: () -> Unit, onChanged: () -> Unit) {
+    var apiKey by remember { mutableStateOf(ZeekTempoPrefs.sonoVaultKey) }
+    val hadKey = ZeekTempoPrefs.sonoVaultKey.isNotBlank()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = DjSurface,
+        titleContentColor = DjText,
+        textContentColor = DjMuted,
+        title = { Text("Tempo matching", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Looks up BPM on Deezer (and SonoVault if you add a key). Unknown tempos are never guessed.",
+                    fontSize = 12.sp,
+                    color = DjMuted,
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Match tempo", color = DjText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text("Sends song titles and artists to Deezer.", color = DjMuted, fontSize = 11.sp)
+                    }
+                    Switch(
+                        checked = ZeekTempoPrefs.enabled,
+                        onCheckedChange = {
+                            ZeekTempoPrefs.setEnabled(it)
+                            onChanged()
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = DjAccent,
+                            uncheckedThumbColor = DjMuted,
+                            uncheckedTrackColor = DjRaised,
+                        ),
+                    )
+                }
+                if (ZeekTempoPrefs.enabled) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("BPM range", color = DjText, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            TempoRange.entries.forEach { range ->
+                                val selected = range == ZeekTempoPrefs.tempoRange
+                                Surface(
+                                    color = if (selected) DjAccent else DjRaised,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, if (selected) DjAccentLight else DjBorder),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            ZeekTempoPrefs.setRange(range)
+                                            onChanged()
+                                        },
+                                ) {
+                                    Text(
+                                        text = range.label.substringBefore(" "),
+                                        color = if (selected) Color.White else DjMuted,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 8.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Half & double time", color = DjText, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            Text("Count 70 BPM as a match for 140 BPM.", color = DjMuted, fontSize = 11.sp)
+                        }
+                        Switch(
+                            checked = ZeekTempoPrefs.halfDouble,
+                            onCheckedChange = {
+                                ZeekTempoPrefs.setHalfDouble(it)
+                                onChanged()
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = DjAccent,
+                                uncheckedThumbColor = DjMuted,
+                                uncheckedTrackColor = DjRaised,
+                            ),
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("SonoVault API key (optional)", color = DjText, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        OutlinedTextField(
+                            value = apiKey,
+                            onValueChange = { apiKey = it },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            placeholder = { Text("x-api-key", color = DjMuted.copy(alpha = 0.7f)) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = DjText,
+                                unfocusedTextColor = DjText,
+                                focusedBorderColor = DjAccent,
+                                unfocusedBorderColor = DjBorder,
+                                cursorColor = DjAccentLight,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (hadKey) {
+                            TextButton(
+                                onClick = {
+                                    apiKey = ""
+                                    ZeekTempoPrefs.setSonoVaultKey("")
+                                },
+                            ) { Text("Clear saved key", color = Color(0xFFFF6B6B), fontSize = 12.sp) }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val before = ZeekTempoPrefs.sonoVaultKey
+                ZeekTempoPrefs.setSonoVaultKey(apiKey)
+                if (apiKey.trim() != before && apiKey.trim().isNotEmpty()) onChanged()
+                onDismiss()
+            }) { Text("Done", color = DjAccentLight, fontWeight = FontWeight.Bold) }
+        },
+    )
+}
+
+@Composable
 private fun ZeekVoiceDialog(vm: ZeekViewModel, selectedVoice: String, voiceRate: Float, onDismiss: () -> Unit) {
     val context = LocalContext.current
     AlertDialog(
@@ -836,11 +936,30 @@ private fun ZeekVoiceDialog(vm: ZeekViewModel, selectedVoice: String, voiceRate:
         containerColor = DjSurface,
         titleContentColor = DjText,
         textContentColor = DjMuted,
-        title = { Text("Zeek’s voice") },
+        title = { Text("Zeek’s voice", fontWeight = FontWeight.Bold) },
         text = {
             Column {
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.zeek_voice), color = DjText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text(stringResource(R.string.zeek_voice_desc), color = DjMuted, fontSize = 11.sp)
+                    }
+                    Switch(
+                        checked = vm.voiceEnabled.value,
+                        onCheckedChange = vm::setVoice,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = DjAccent,
+                            uncheckedThumbColor = DjMuted,
+                            uncheckedTrackColor = DjRaised,
+                        ),
+                    )
+                }
                 Text(stringResource(R.string.zeek_voice_data_desc), style = MaterialTheme.typography.bodySmall, color = DjMuted)
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
                 vm.voiceNames.take(5).forEach { voice ->
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { vm.selectVoice(voice.name) }.padding(vertical = 4.dp),
@@ -857,8 +976,22 @@ private fun ZeekVoiceDialog(vm: ZeekViewModel, selectedVoice: String, voiceRate:
                         }
                     }
                 }
-                Text("Speech pace", style = MaterialTheme.typography.labelLarge, color = DjText, modifier = Modifier.padding(top = 10.dp))
-                Slider(value = voiceRate, onValueChange = vm::setVoiceRate, valueRange = 0.75f..1.25f)
+                Text(
+                    "Speech pace (${"%.2f".format(voiceRate)}x)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = DjText,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
+                Slider(
+                    value = voiceRate,
+                    onValueChange = vm::setVoiceRate,
+                    valueRange = 0.75f..1.25f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = DjAccentLight,
+                        activeTrackColor = DjAccent,
+                        inactiveTrackColor = DjBorder,
+                    ),
+                )
                 TextButton(onClick = {
                     try { context.startActivity(vm.speaker.installVoiceDataIntent()) }
                     catch (_: ActivityNotFoundException) { /* Device has no system voice-data installer. */ }
@@ -866,6 +999,6 @@ private fun ZeekVoiceDialog(vm: ZeekViewModel, selectedVoice: String, voiceRate:
                 TextButton(onClick = vm::testVoice) { Text(stringResource(R.string.zeek_voice_say), color = DjAccentLight) }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done", color = DjAccentLight) } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done", color = DjAccentLight, fontWeight = FontWeight.Bold) } },
     )
 }

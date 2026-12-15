@@ -150,6 +150,58 @@ class DjSetPlannerTest {
         DjTrackCandidate("stream", "Spotify song", "Artist", DjTrackSource.SPOTIFY_STREAM, bpm = 120.0)
     }
 
+    @Test fun catalogueTempoLetsSpotifyTracksFollowTheCurrentTrackAndNamesItsSource() {
+        val now = stream("now", externalBpm = 124.0)
+        val close = stream("close", externalBpm = 126.0)
+        val far = stream("far", externalBpm = 84.0)
+
+        val ranked = DjSetPlanner.rankNext(now, listOf(far, close), DjVibe.PARTY)
+
+        assertEquals("close", ranked.first().track.id)
+        assertTrue(ranked.first().reasons.any { it.contains("126 BPM, Deezer") })
+    }
+
+    @Test fun halfTimeFoldsForContinuityButNotForTheSetsFeel() {
+        val now = stream("now", externalBpm = 128.0)
+        val halfTime = stream("half", externalBpm = 64.0)
+        val sameFeel = stream("same", externalBpm = 130.0)
+
+        val ranked = DjSetPlanner.rankNext(now, listOf(halfTime, sameFeel), DjVibe.WORKOUT)
+
+        assertEquals("same", ranked.first().track.id)
+    }
+
+    @Test fun missingCatalogueTempoStaysNeutralInsteadOfBeingGuessed() {
+        val unknown = stream("unknown")
+        val recommendation = DjSetPlanner.rankNext(null, listOf(unknown), DjVibe.CHILL).single()
+
+        assertTrue(recommendation.reasons.none { it.contains("BPM") })
+    }
+
+    @Test fun halfTimeFoldsForContinuityOnlyWhenAllowed() {
+        val now = stream("now", externalBpm = 128.0)
+        val halfTime = stream("half", externalBpm = 64.0)
+        val midTempo = stream("mid", externalBpm = 100.0)
+
+        val folded = DjSetPlanner.rankNext(now, listOf(halfTime, midTempo), DjVibe.CHILL, allowHalfDouble = true)
+        val strict = DjSetPlanner.rankNext(now, listOf(halfTime, midTempo), DjVibe.CHILL, allowHalfDouble = false)
+
+        // With folding on, 64 BPM is treated as matching 128 BPM (distance 0) for continuity.
+        assertEquals("half", folded.first().track.id)
+        // With folding off, 100 BPM sits much closer to 128 BPM than 64 BPM does.
+        assertEquals("mid", strict.first().track.id)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun catalogueTempoNeedsItsSource() {
+        DjTrackCandidate("s", "S", "A", DjTrackSource.SPOTIFY_STREAM, externalBpm = 120.0)
+    }
+
+    private fun stream(id: String, externalBpm: Double? = null) = DjTrackCandidate(
+        id, id, "Artist", DjTrackSource.SPOTIFY_STREAM,
+        externalBpm = externalBpm, externalBpmSource = externalBpm?.let { "Deezer" },
+    )
+
     private fun local(
         id: String,
         energy: Double,
