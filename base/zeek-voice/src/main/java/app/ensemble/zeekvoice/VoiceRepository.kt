@@ -159,9 +159,9 @@ class VoiceRepository(context: Context) {
         private const val KEY_FREQUENCY = "commentary_frequency"
         const val DEFAULT_RATE = 1.0f
         const val DEFAULT_PITCH = 1.0f
-        const val MIN_RATE = 0.75f
-        const val MAX_RATE = 1.25f
-        const val MIN_PITCH = 0.85f
-        const val MAX_PITCH = 1.15f
+        const val MIN_RATE = 0.50f
+        const val MAX_RATE = 1.80f
+        const val MIN_PITCH = 0.50f
+        const val MAX_PITCH = 1.60f
     }
 }

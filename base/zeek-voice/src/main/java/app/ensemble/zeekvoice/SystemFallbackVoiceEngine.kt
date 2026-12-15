@@ -185,8 +185,8 @@ class SystemFallbackVoiceEngine(
             }
         }
 
-        currentRate = speed.coerceIn(0.75f, 1.25f)
-        currentPitch = pitch.coerceIn(0.85f, 1.15f)
+        currentRate = speed.coerceIn(VoiceRepository.MIN_RATE, VoiceRepository.MAX_RATE)
+        currentPitch = pitch.coerceIn(VoiceRepository.MIN_PITCH, VoiceRepository.MAX_PITCH)
         tts.setSpeechRate(currentRate)
         tts.setPitch(currentPitch)
 
@@ -203,6 +203,16 @@ class SystemFallbackVoiceEngine(
             if (ok) SynthesisResult.SpokenDirectly else SynthesisResult.Error("Speech stopped or timed out")
         } finally {
             pendingUtterances.remove(id)
+        }
+    }
+
+    @Synchronized
+    fun applyTuning(speed: Float, pitch: Float) {
+        currentRate = speed.coerceIn(VoiceRepository.MIN_RATE, VoiceRepository.MAX_RATE)
+        currentPitch = pitch.coerceIn(VoiceRepository.MIN_PITCH, VoiceRepository.MAX_PITCH)
+        if (ready) {
+            runCatching { engine?.setSpeechRate(currentRate) }
+            runCatching { engine?.setPitch(currentPitch) }
         }
     }
 

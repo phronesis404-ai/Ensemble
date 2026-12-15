@@ -137,6 +137,7 @@ fun ZeekVoiceStudioSheet(
     var customName by remember { mutableStateOf("") }
     var recordError by remember { mutableStateOf<String?>(null) }
     var showAllSystemVoices by remember { mutableStateOf(false) }
+    var systemVoiceFilter by remember { mutableStateOf("All") }
 
     LaunchedEffect(modelProgress, profiles) {
         storageBytes = controller.modelManager.totalStorageBytes() + controller.profileStore.storageBytes()
@@ -291,26 +292,42 @@ fun ZeekVoiceStudioSheet(
                         }
 
                         Column {
-                            Row(Modifier.fillMaxWidth()) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Text("Pace", color = VsMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                if (kotlin.math.abs(rate - 1.0f) > 0.01f) {
+                                    Text(
+                                        "Reset",
+                                        color = VsAccentLight,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.clickable { controller.setRate(1.0f) }.padding(end = 8.dp),
+                                    )
+                                }
                                 Text("${"%.2f".format(rate)}x", color = VsText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
                             Slider(
                                 value = rate,
                                 onValueChange = controller::setRate,
-                                valueRange = 0.75f..1.25f,
+                                valueRange = app.ensemble.zeekvoice.VoiceRepository.MIN_RATE..app.ensemble.zeekvoice.VoiceRepository.MAX_RATE,
                                 colors = SliderDefaults.colors(thumbColor = VsAccent, activeTrackColor = VsAccent),
                             )
                         }
                         Column {
-                            Row(Modifier.fillMaxWidth()) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Text("Pitch (device voice)", color = VsMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                if (kotlin.math.abs(pitch - 1.0f) > 0.01f) {
+                                    Text(
+                                        "Reset",
+                                        color = VsAccentLight,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.clickable { controller.setPitch(1.0f) }.padding(end = 8.dp),
+                                    )
+                                }
                                 Text("${"%.2f".format(pitch)}x", color = VsText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
                             Slider(
                                 value = pitch,
                                 onValueChange = controller::setPitch,
-                                valueRange = 0.85f..1.15f,
+                                valueRange = app.ensemble.zeekvoice.VoiceRepository.MIN_PITCH..app.ensemble.zeekvoice.VoiceRepository.MAX_PITCH,
                                 colors = SliderDefaults.colors(thumbColor = VsAccent, activeTrackColor = VsAccent),
                             )
                         }
@@ -373,7 +390,44 @@ fun ZeekVoiceStudioSheet(
                     )
                 }
             } else {
-                val visibleSysVoices = if (showAllSystemVoices) systemVoices else systemVoices.take(12)
+                item(key = "sys-filters") {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf("All", "English", "High quality", "Other").forEach { chip ->
+                            val picked = systemVoiceFilter == chip
+                            Surface(
+                                color = if (picked) VsAccent else VsRaised,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, if (picked) VsAccentLight.copy(alpha = 0.5f) else VsBorder),
+                                modifier = Modifier.clip(CircleShape).clickable { systemVoiceFilter = chip },
+                            ) {
+                                Text(
+                                    chip,
+                                    color = if (picked) Color.White else VsText,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                val filteredSysVoices = systemVoices.filter { v ->
+                    when (systemVoiceFilter) {
+                        "English" -> v.languageTag.startsWith("en", ignoreCase = true)
+                        "High quality" -> v.accentTag in setOf("High", "Studio")
+                        "Other" -> !v.languageTag.startsWith("en", ignoreCase = true)
+                        else -> true
+                    }
+                }
+                val visibleSysVoices = if (showAllSystemVoices) filteredSysVoices else filteredSysVoices.take(12)
+                if (visibleSysVoices.isEmpty()) {
+                    item(key = "sys-filter-empty") {
+                        Text("No offline voices match \"$systemVoiceFilter\".", color = VsMuted, fontSize = 12.sp)
+                    }
+                }
                 items(visibleSysVoices, key = { it.id }) { voice ->
                     VoiceRowCard(
                         voice = voice,
@@ -392,11 +446,11 @@ fun ZeekVoiceStudioSheet(
                         onDelete = {},
                     )
                 }
-                if (systemVoices.size > 12) {
+                if (filteredSysVoices.size > 12) {
                     item(key = "sys-toggle") {
                         TextButton(onClick = { showAllSystemVoices = !showAllSystemVoices }) {
                             Text(
-                                if (showAllSystemVoices) "Show fewer device voices" else "Show all ${systemVoices.size} device voices",
+                                if (showAllSystemVoices) "Show fewer device voices" else "Show all ${filteredSysVoices.size} device voices",
                                 color = VsAccentLight,
                                 fontSize = 12.sp,
                             )

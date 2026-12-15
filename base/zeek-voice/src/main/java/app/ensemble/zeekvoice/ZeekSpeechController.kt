@@ -153,8 +153,16 @@ class ZeekSpeechController private constructor(
         }
     }
 
-    fun setRate(rate: Float) = repository.setRate(rate)
-    fun setPitch(pitch: Float) = repository.setPitch(pitch)
+    fun setRate(rate: Float) {
+        repository.setRate(rate)
+        systemEngine.applyTuning(repository.rate.value, repository.pitch.value)
+    }
+
+    fun setPitch(pitch: Float) {
+        repository.setPitch(pitch)
+        systemEngine.applyTuning(repository.rate.value, repository.pitch.value)
+    }
+
     fun setFrequency(frequency: CommentaryFrequency) = repository.setFrequency(frequency)
 
     fun speakEvent(context: CommentaryContext) {
