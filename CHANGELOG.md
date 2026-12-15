@@ -10,7 +10,7 @@ The full pre-launch feature release combining the DJ back-button fix, **Zeek Voi
 - **Zeek Voice Studio (`:zeek-voice` module):**
   - Dedicated Voice Studio sheet with voice browsing, previews, speech pace/pitch controls, commentary frequency (`Off`, `Light`, `Balanced`, `Talkative`), and app-private model storage (`filesDir/zeek-voice/`, preserved across cache clears & updates).
   - Resumable model downloader with SHA-256 verification and ZipSlip-safe `.tar.bz2`/`.tar.gz`/`.zip` extraction for Kokoro-82M (FP32 recommended + flagged INT8 option), Piper lightweight fallback, and experimental Pocket TTS.
-  - Runtime-safe `sherpa-onnx` bridge decoupled from AutoMix's `onnxruntime-android:1.32.0` so Beat This analysis never crashes from duplicate `libonnxruntime.so` conflicts; falls back cleanly to offline Android system voices until an aligned native runtime build is enabled.
+  - Bundled static-linked `sherpa-onnx 1.13.8` runtime so downloaded **Kokoro-82M** and **Piper** AI voice packs run offline alongside AutoMix (`onnxruntime-android:1.32.0`) with zero conflicting `libonnxruntime.so` symbols on shipped ABIs (falls back cleanly to offline Android system voices when no pack is downloaded; Pocket TTS remains gated off).
   - Conversational radio-host `ZeekCommentaryPolicy` (anti-repeat history, cooldowns, pause/seek/control-tap suppression) + app-scoped `ZeekSpeechController` (stays alive after leaving the Zeek screen) + `VoiceAudioOutput` with `AudioFocus` and independent `LocalPlayer` ducking.
   - Local custom voice recording (`RECORD_AUDIO` requested only on tap), WAV import, leading/trailing silence trimming, preview playback, and profile management.
 - **Zeek DJ 2.0:**
@@ -25,6 +25,7 @@ The full pre-launch feature release combining the DJ back-button fix, **Zeek Voi
   - **Shareable Zeek Session Card** (1080×1920 PNG recap with BPM flow arc sparkline and top tracks).
   - **Backup & Restore (JSON)** in Settings for custom vibes, taste history, Voice Studio settings, Zeek preferences, and radio favorites (zero passwords or tokens).
   - **Time-aware Zeek Home chip** (local-clock subtitle, toggleable).
+- **Bundled Extensions:** Pre-packaged **Obsidian** (`audio.hd.obsidian` 1.1.2) and **Quartz** (`io.github.prakha194.melzo.stream` 1.0.9) as built-in sources.
 - **Repo Hygiene:** Added structured GitHub bug report & feature request issue templates linking Discord.
 
 ## 1.0.7
