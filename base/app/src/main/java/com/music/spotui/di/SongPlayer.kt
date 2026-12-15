@@ -821,18 +821,24 @@ object SongPlayer {
             autoplayHandledUri = ""
         }
         if (item != null && trackChanged && playing && !adState.value && uri.startsWith(SPOTIFY_TRACK_PREFIX)) skipHidden(id, uri)
-        currentContextUri = s.contextUri.orEmpty()
+        val djStandalone = com.music.spotui.zeek.ZeekSetStore.standaloneContext.value
+        val effectiveContextUri = if (djStandalone) "" else s.contextUri.orEmpty()
+        val effectiveContextName = if (djStandalone) "" else s.contextName.orEmpty()
+        currentContextUri = effectiveContextUri
         if (item != null) { checkEndOfTrackTimer(id); currentTrackId = id }
+        if (item != null && com.music.spotui.zeek.ZeekSetStore.active.value) {
+            com.music.spotui.zeek.ZeekSetStore.clearExternalTrackIfReturning(id)
+        }
         if (_abLoop.value.trackUri.isNotBlank() && uri.isNotBlank() && uri != _abLoop.value.trackUri) clearAbLoop()
         _nowPlaying.value = NowPlaying(
-            contextUri = s.contextUri.orEmpty(),
-            contextName = s.contextName.orEmpty(),
-            provider = item?.provider.orEmpty(),
+            contextUri = effectiveContextUri,
+            contextName = effectiveContextName,
+            provider = if (djStandalone && item?.provider != "queue") "queue" else item?.provider.orEmpty(),
             uri = uri,
             explicit = item?.explicit == true,
             albumUri = item?.album?.uri.orEmpty(),
             prev = s.previous?.let(::songOf),
-            next = s.next?.let(::songOf),
+            next = if (djStandalone) null else s.next?.let(::songOf),
         )
         // Started or moved on without Myspoti asking (another device, a transfer back here): the
         // listen sync sends it back through the extensions. After this state's own follow-ups.
