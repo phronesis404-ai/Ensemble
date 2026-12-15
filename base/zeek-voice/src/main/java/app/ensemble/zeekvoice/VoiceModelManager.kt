@@ -92,6 +92,7 @@ class VoiceModelManager(
         _progress.value = next
     }
 
+    @Synchronized
     fun download(spec: VoiceModelSpec) {
         if (isInstalled(spec)) {
             refreshInstalledStates()

@@ -170,8 +170,16 @@ fun ZeekVoiceStudioSheet(
     val activeVoice = remember(selectedVoiceId, selectedProfileId, systemVoices, profiles) {
         controller.resolveActiveVoiceDescriptor()
     }
-    val kokoroVoices = remember { VoiceCatalog.voices.filter { it.engine == VoiceEngineType.KOKORO } }
-    val piperVoices = remember { VoiceCatalog.voices.filter { it.engine == VoiceEngineType.PIPER } }
+    val kokoroPacks = remember {
+        VoiceCatalog.models.filter { it.engine == VoiceEngineType.KOKORO }.map { spec ->
+            spec to VoiceCatalog.voices.filter { it.modelId == spec.id }
+        }
+    }
+    val piperPacks = remember {
+        VoiceCatalog.models.filter { it.engine == VoiceEngineType.PIPER }.map { spec ->
+            spec to VoiceCatalog.voices.filter { it.modelId == spec.id }
+        }
+    }
     val pocketModel = remember { VoiceCatalog.modelById(VoiceCatalog.MODEL_POCKET_CLONE) }
 
     LookSheet(
@@ -399,62 +407,64 @@ fun ZeekVoiceStudioSheet(
 
             item(key = "kokoro-header") {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("NATURAL AI VOICES (KOKORO-82M)", color = VsMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                    if (!status.sherpaRuntimeBundled) {
-                        Text("Requires the sherpa-onnx native runtime build to select/preview. You can still pre-download models now.", color = VsWarn, fontSize = 11.sp)
-                    }
+                    Text("NATURAL AI VOICE PACKS (KOKORO-82M)", color = VsMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                    Text(
+                        if (!status.sherpaRuntimeBundled) {
+                            "Each pack is a single download that unlocks all voices inside it. Requires the sherpa-onnx native runtime build to select/preview."
+                        } else {
+                            "Each pack is a single download that unlocks all voices inside it."
+                        },
+                        color = if (!status.sherpaRuntimeBundled) VsWarn else VsMuted,
+                        fontSize = 11.sp,
+                    )
                 }
             }
-            items(kokoroVoices, key = { it.id }) { voice ->
-                val spec = VoiceCatalog.modelById(voice.modelId)
-                val progress = spec?.let { modelProgress[it.id] }
-                VoiceRowCard(
-                    voice = voice,
-                    selected = status.sherpaRuntimeBundled && activeVoice.id == voice.id,
-                    modelSizeLabel = spec?.let { Formatter.formatShortFileSize(context, it.archiveBytes) },
-                    progress = progress,
+            items(kokoroPacks, key = { it.first.id }) { (spec, packVoices) ->
+                VoicePackCard(
+                    spec = spec,
+                    voices = packVoices,
+                    activeVoiceId = activeVoice.id,
+                    progress = modelProgress[spec.id],
                     runtimeAvailable = status.sherpaRuntimeBundled,
-                    onSelect = {
+                    onSelectVoice = { voice ->
                         if (!controller.selectVoice(voice)) {
                             Toast.makeText(context, "${voice.name} needs the sherpa-onnx runtime build — use Device Offline Voices above.", Toast.LENGTH_SHORT).show()
                         }
                     },
-                    onPreview = {
+                    onPreviewVoice = { voice ->
                         if (!controller.previewVoice(voice)) {
                             Toast.makeText(context, "Preview unavailable until sherpa-onnx runtime is bundled.", Toast.LENGTH_SHORT).show()
                         }
                     },
-                    onDownload = { spec?.let(controller.modelManager::download) },
-                    onCancel = { spec?.let { controller.modelManager.cancel(it.id) } },
-                    onDelete = { spec?.let { m -> scope.launch { controller.modelManager.remove(m.id) } } },
+                    onDownload = { controller.modelManager.download(spec) },
+                    onCancel = { controller.modelManager.cancel(spec.id) },
+                    onDelete = { scope.launch { controller.modelManager.remove(spec.id) } },
                 )
             }
 
             item(key = "piper-header") {
                 Text("LIGHTWEIGHT FALLBACK (PIPER)", color = VsMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
             }
-            items(piperVoices, key = { it.id }) { voice ->
-                val spec = VoiceCatalog.modelById(voice.modelId)
-                val progress = spec?.let { modelProgress[it.id] }
-                VoiceRowCard(
-                    voice = voice,
-                    selected = status.sherpaRuntimeBundled && activeVoice.id == voice.id,
-                    modelSizeLabel = spec?.let { Formatter.formatShortFileSize(context, it.archiveBytes) },
-                    progress = progress,
+            items(piperPacks, key = { it.first.id }) { (spec, packVoices) ->
+                VoicePackCard(
+                    spec = spec,
+                    voices = packVoices,
+                    activeVoiceId = activeVoice.id,
+                    progress = modelProgress[spec.id],
                     runtimeAvailable = status.sherpaRuntimeBundled,
-                    onSelect = {
+                    onSelectVoice = { voice ->
                         if (!controller.selectVoice(voice)) {
                             Toast.makeText(context, "${voice.name} needs the sherpa-onnx runtime build — use Device Offline Voices above.", Toast.LENGTH_SHORT).show()
                         }
                     },
-                    onPreview = {
+                    onPreviewVoice = { voice ->
                         if (!controller.previewVoice(voice)) {
                             Toast.makeText(context, "Preview unavailable until sherpa-onnx runtime is bundled.", Toast.LENGTH_SHORT).show()
                         }
                     },
-                    onDownload = { spec?.let(controller.modelManager::download) },
-                    onCancel = { spec?.let { controller.modelManager.cancel(it.id) } },
-                    onDelete = { spec?.let { m -> scope.launch { controller.modelManager.remove(m.id) } } },
+                    onDownload = { controller.modelManager.download(spec) },
+                    onCancel = { controller.modelManager.cancel(spec.id) },
+                    onDelete = { scope.launch { controller.modelManager.remove(spec.id) } },
                 )
             }
 
@@ -615,6 +625,131 @@ fun ZeekVoiceStudioSheet(
                         }
                     }) {
                         Text("Clear unused", color = VsAccentLight, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoicePackCard(
+    spec: app.ensemble.zeekvoice.VoiceModelSpec,
+    voices: List<VoiceDescriptor>,
+    activeVoiceId: String,
+    progress: ModelProgress?,
+    runtimeAvailable: Boolean,
+    onSelectVoice: (VoiceDescriptor) -> Unit,
+    onPreviewVoice: (VoiceDescriptor) -> Unit,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val context = LocalContext.current
+    val installed = progress?.status == ModelInstallStatus.INSTALLED
+    val busy = progress?.status in setOf(ModelInstallStatus.DOWNLOADING, ModelInstallStatus.VERIFYING, ModelInstallStatus.EXTRACTING)
+    val packSizeLabel = Formatter.formatShortFileSize(context, spec.archiveBytes)
+    val hasActive = runtimeAvailable && voices.any { it.id == activeVoiceId }
+
+    Surface(
+        color = if (hasActive) VsRaised else VsCard,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, if (hasActive) VsAccent else VsBorder),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(spec.displayName, color = VsText, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        if (!runtimeAvailable) {
+                            Text("Pending runtime", color = VsWarn, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    val unlockText = if (voices.size > 1) "1 download unlocks ${voices.size} voices" else "1 voice"
+                    Text("$packSizeLabel · $unlockText", color = VsAccentLight, fontSize = 11.sp)
+                    Text(spec.license, color = VsMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                when {
+                    busy -> TextButton(onClick = onCancel) { Text("Cancel", color = VsWarn, fontSize = 11.sp) }
+                    installed -> IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove pack", tint = VsMuted, modifier = Modifier.size(19.dp))
+                    }
+                    else -> IconButton(onClick = onDownload, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.Download, contentDescription = "Download pack", tint = VsAccentLight, modifier = Modifier.size(21.dp))
+                    }
+                }
+            }
+
+            Text(spec.quantizationNote, color = VsMuted, fontSize = 11.sp, lineHeight = 15.sp)
+            spec.qualityWarning?.let { warn ->
+                Text(warn, color = VsWarn, fontSize = 11.sp, lineHeight = 15.sp)
+            }
+
+            if (busy && progress != null) {
+                LinearProgressIndicator(
+                    progress = { progress.fraction },
+                    modifier = Modifier.fillMaxWidth().clip(CircleShape),
+                    color = VsAccent,
+                    trackColor = VsBorder,
+                )
+                val dl = Formatter.formatShortFileSize(context, progress.bytesDownloaded)
+                val tot = Formatter.formatShortFileSize(context, progress.totalBytes.coerceAtLeast(spec.archiveBytes))
+                Text(
+                    when (progress.status) {
+                        ModelInstallStatus.DOWNLOADING -> "Downloading ${(progress.fraction * 100).toInt()}% ($dl / $tot)"
+                        ModelInstallStatus.VERIFYING -> "Verifying checksum…"
+                        ModelInstallStatus.EXTRACTING -> "Unpacking offline files…"
+                        else -> ""
+                    },
+                    color = VsAccentLight,
+                    fontSize = 11.sp,
+                )
+            } else if (progress?.status == ModelInstallStatus.ERROR && !progress.error.isNullOrBlank()) {
+                Text(progress.error!!, color = VsWarn, fontSize = 11.sp)
+            } else if (installed) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.Rounded.OfflinePin, contentDescription = null, tint = VsOk, modifier = Modifier.size(13.dp))
+                    Text("Pack installed offline", color = VsOk, fontSize = 11.sp)
+                }
+            }
+
+            // Compact voice chips inside the single shared pack — no duplicate download bars.
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                voices.forEach { voice ->
+                    val selected = runtimeAvailable && voice.id == activeVoiceId
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) VsAccent.copy(alpha = 0.22f) else VsBg.copy(alpha = 0.45f))
+                            .clickable { onSelectVoice(voice) }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(
+                                    voice.name,
+                                    color = if (runtimeAvailable) VsText else VsText.copy(alpha = 0.72f),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(voice.languageLabel, color = VsMuted, fontSize = 10.sp)
+                                if (selected) {
+                                    Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = VsAccentLight, modifier = Modifier.size(13.dp))
+                                }
+                            }
+                            Text(voice.description, color = VsMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        IconButton(onClick = { onPreviewVoice(voice) }, modifier = Modifier.size(28.dp)) {
+                            Icon(
+                                Icons.Rounded.PlayArrow,
+                                contentDescription = "Preview ${voice.name}",
+                                tint = if (runtimeAvailable) VsAccentLight else VsMuted.copy(alpha = 0.5f),
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
                     }
                 }
             }
