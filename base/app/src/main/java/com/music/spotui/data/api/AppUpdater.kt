@@ -117,7 +117,7 @@ object AppUpdater {
 
     /**
      * Streams the APK directly from OkHttp into Android's [PackageInstaller] staging session so we
-     * never touch `app.cacheDir` (avoids `cache/updates/*.apk: ENOENT` if cache storage is missing
+     * never touch `app.cacheDir` (avoids `ENOENT` if the cache updates folder is missing
      * or evicted mid-update) and halves temporary disk usage.
      */
     private suspend fun streamInstall(context: Context, release: UpdateChecker.Release) = withContext(Dispatchers.IO) {
