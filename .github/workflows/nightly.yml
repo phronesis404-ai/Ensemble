@@ -53,6 +53,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
 
       - uses: actions/setup-java@v6
         with:
@@ -74,6 +75,7 @@ jobs:
           VERSION="1.0.15-nightly.${RUN_NUM}"
           VERSION_CODE="$((100014 + RUN_NUM))"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
           echo "TAG=v${VERSION}" >> "$GITHUB_ENV"
           ./gradlew :app:assembleDebug \
             -PappVersionName="$VERSION" \
@@ -116,24 +118,17 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           REPO: ${{ github.repository }}
         run: |
-          SHORT_SHA="${SHA:0:8}"
-          cat > release-notes.md <<EOF
-          Automated **nightly debug pre-release** built from \`${SHORT_SHA}\` on **${REPO}**.
-
-          ### Included changes
-          - In-app update checking and project links point directly to GitHub Releases on \`${REPO}\` (\`UpdateChecker.kt\`, \`AboutSheet.kt\`, \`build.gradle.kts\`).
-          - Nightly pre-release channel detection (\`-nightly\`) matches \`Ensemble-Nightly-<version>-<ABI>.apk\`.
-          - Built on top of Ensemble source snapshot \`91408e4c\` (including the Zeek DJ queue replacement fix).
-
-          ### Which APK to install
-          - **\`ARMv8\`** — most modern 64-bit Android phones
-          - **\`ARMv7\`** — older 32-bit Android devices
-          - **\`universal\`** — works on both architectures (larger file)
-
-          > Signed with the standard Android debug key (package ID \`app.ensemble.dev\`). Intended for testing; if you previously installed an APK signed with a different key, uninstall it first.
-
-          _Ensemble is not affiliated with or endorsed by Revera or Spotify._
-          EOF
+          set -euo pipefail
+          python3 ../tools/release_notes.py \
+            --tag "$TAG" \
+            --repo "$REPO" \
+            --sha "$SHA" \
+            --version-code "$VERSION_CODE" \
+            --sign-mode debug \
+            --channel nightly \
+            --changelog ../CHANGELOG.md \
+            --out release-notes.md
+          cat release-notes.md
 
       - name: Publish GitHub nightly pre-release
         env:
