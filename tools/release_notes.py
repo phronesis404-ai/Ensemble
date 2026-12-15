@@ -38,12 +38,19 @@ def parse_tag(tag: str) -> tuple[int, int, int, int, int] | None:
 
 
 def extract_changelog_section(changelog_text: str, version: str) -> str:
-    """Extract markdown body under `## <version>` up to the next `## ` heading."""
+    """Extract markdown body under `## <version>` up to the next `## ` heading.
+
+    Stops at `## Upstream Revera Changelog` so Ensemble 1.x version numbers never collide
+    with archived upstream Revera sections.
+    """
     target = version.removeprefix("v")
     lines = changelog_text.splitlines()
     start = None
     for i, line in enumerate(lines):
-        if line.strip() in (f"## {target}", f"## v{target}"):
+        stripped = line.strip()
+        if stripped.startswith("## Upstream Revera Changelog"):
+            break
+        if stripped in (f"## {target}", f"## v{target}"):
             start = i + 1
             break
     if start is None:
@@ -173,9 +180,9 @@ def build_notes(
     else:
         sign_note = (
             "Signed with the standard Android debug key (package ID `app.ensemble.dev`), "
-            "because release signing secrets (`ENSEMBLE21_*`) are not configured yet. "
-            "If you previously installed an APK signed with a different key or a higher "
-            "versionCode, uninstall it first."
+            "because persistent release signing secrets (`ENSEMBLE_KEYSTORE_*`) are not "
+            "configured yet. If you previously installed an APK signed with a different key "
+            "or a higher versionCode, uninstall it first."
         )
 
     parts = [
