@@ -1,11 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 package com.music.spotui.zeek
 
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.Graph
 import kotlinx.coroutines.CancellationException
@@ -338,24 +336,25 @@ object ZeekTempoPrefs {
     private const val FILE = "zeek_tempo_prefs"
     private fun sp() = Graph.app.getSharedPreferences(FILE, android.content.Context.MODE_PRIVATE)
 
-    var enabled by mutableStateOf(sp().getBoolean("enabled", true))
-        private set
-    var range by mutableIntStateOf(sp().getInt("range", TempoRange.NORMAL.ordinal))
-        private set
-    var halfDouble by mutableStateOf(sp().getBoolean("half_double", true))
-        private set
-    var sonoVaultKey by mutableStateOf(sp().getString("sonovault_key", "").orEmpty())
-        private set
+    private val enabledState = mutableStateOf(sp().getBoolean("enabled", true))
+    private val rangeState = mutableIntStateOf(sp().getInt("range", TempoRange.NORMAL.ordinal))
+    private val halfDoubleState = mutableStateOf(sp().getBoolean("half_double", true))
+    private val sonoVaultKeyState = mutableStateOf(sp().getString("sonovault_key", "").orEmpty())
+
+    val enabled: Boolean get() = enabledState.value
+    val range: Int get() = rangeState.intValue
+    val halfDouble: Boolean get() = halfDoubleState.value
+    val sonoVaultKey: String get() = sonoVaultKeyState.value
 
     val tempoRange: TempoRange get() = TempoRange.entries.getOrElse(range) { TempoRange.NORMAL }
 
-    fun setEnabled(value: Boolean) { enabled = value; sp().edit().putBoolean("enabled", value).apply() }
-    fun setRange(value: TempoRange) { range = value.ordinal; sp().edit().putInt("range", value.ordinal).apply() }
-    fun setHalfDouble(value: Boolean) { halfDouble = value; sp().edit().putBoolean("half_double", value).apply() }
+    fun setEnabled(value: Boolean) { enabledState.value = value; sp().edit().putBoolean("enabled", value).apply() }
+    fun setRange(value: TempoRange) { rangeState.intValue = value.ordinal; sp().edit().putInt("range", value.ordinal).apply() }
+    fun setHalfDouble(value: Boolean) { halfDoubleState.value = value; sp().edit().putBoolean("half_double", value).apply() }
     fun setSonoVaultKey(value: String) {
         val cleaned = value.trim()
-        val changed = cleaned != sonoVaultKey
-        sonoVaultKey = cleaned
+        val changed = cleaned != sonoVaultKeyState.value
+        sonoVaultKeyState.value = cleaned
         sp().edit().putString("sonovault_key", cleaned).apply()
         if (changed && cleaned.isNotEmpty()) ZeekTempo.clearNegativeCache()
     }
