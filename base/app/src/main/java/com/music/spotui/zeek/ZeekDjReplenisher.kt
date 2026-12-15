@@ -34,8 +34,11 @@ object ZeekDjReplenisher {
                 snapshotFlow { Triple(SongPlayer.engineQueue.value, ZeekSetStore.active.value, LocalPlayer.active.value) }
                     .collect { (queue, active, localActive) ->
                         if (active && !localActive) {
+                            val currentId = queue.current?.spotifyTrackId.orEmpty()
                             val upcoming = queue.queued.size + queue.nextUp.size
-                            if (upcoming < ZeekSetStore.MAX_SET_SIZE) refillLock.withLock { refill(context.applicationContext) }
+                            if (upcoming < ZeekSetStore.MAX_SET_SIZE && ZeekSetStore.shouldRefillForTrack(currentId)) {
+                                refillLock.withLock { refill(context.applicationContext) }
+                            }
                         }
                     }
             }
@@ -50,6 +53,7 @@ object ZeekDjReplenisher {
         val current = initial.current ?: return
         val currentId = current.spotifyTrackId
         if (!currentId.matches(SPOTIFY_ID)) return
+        if (!ZeekSetStore.shouldRefillForTrack(currentId)) return
         val queuedIds = (initial.queued + initial.nextUp).mapTo(hashSetOf()) { it.song.spotifyTrackId }
         val recentIds = ListenHistory.all().takeLast(120).mapNotNull { listen ->
             val key = listen.key
@@ -113,7 +117,7 @@ object ZeekDjReplenisher {
         val before = (SongPlayer.engineQueue.value.queued + SongPlayer.engineQueue.value.nextUp)
             .mapTo(hashSetOf()) { it.song.spotifyTrackId }
         if (suggestions.spotifyTrackId in before) return
-        ZeekSetStore.rememberTrack(suggestions.spotifyTrackId)
+        ZeekSetStore.registerQueueTracks(listOf(suggestions.spotifyTrackId))
         SongPlayer.queueSongs(listOf(suggestions), next = false, replaceExisting = false) { inserted ->
             if (inserted <= 0) return@queueSongs
             app.myspoti.host.android.MyspotiRuntime.scope.launch {

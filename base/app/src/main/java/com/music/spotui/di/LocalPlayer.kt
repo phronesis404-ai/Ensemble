@@ -1861,6 +1861,14 @@ object LocalPlayer {
         publish()
     }
 
+    /** Clears the active playlist/album source label when entering standalone DJ Mode. */
+    fun clearContext() {
+        listName = ""
+        listUri = ""
+        radioName = ""
+        radioSongs.clear()
+    }
+
     fun remove(index: Int) {
         val p = exo ?: return
         if (index !in tracks.indices || index == p.currentMediaItemIndex) return
