@@ -9,6 +9,33 @@ enum class VoiceEngineType(val displayLabel: String) {
     SYSTEM_FALLBACK("System Offline"),
 }
 
+/** Delivery tone & energy preset applied to both spoken phrasing and prosody tuning. */
+enum class VoiceStyle(
+    val displayName: String,
+    val description: String,
+    val rateMultiplier: Float,
+    val pitchMultiplier: Float,
+) {
+    NEUTRAL(
+        displayName = "Neutral",
+        description = "Calm, steady, understated delivery.",
+        rateMultiplier = 0.88f,
+        pitchMultiplier = 0.90f,
+    ),
+    BALANCED(
+        displayName = "Balanced",
+        description = "Natural conversational radio-host flow.",
+        rateMultiplier = 1.00f,
+        pitchMultiplier = 1.00f,
+    ),
+    ENERGETIC(
+        displayName = "Energetic",
+        description = "Upbeat, faster, punchier DJ energy.",
+        rateMultiplier = 1.18f,
+        pitchMultiplier = 1.12f,
+    ),
+}
+
 /** How often Zeek is allowed to jump in with short commentary. */
 enum class CommentaryFrequency(
     val displayName: String,

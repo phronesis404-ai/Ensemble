@@ -155,12 +155,28 @@ class ZeekSpeechController private constructor(
 
     fun setRate(rate: Float) {
         repository.setRate(rate)
-        systemEngine.applyTuning(repository.rate.value, repository.pitch.value)
+        val style = repository.style.value
+        systemEngine.applyTuning(
+            repository.rate.value * style.rateMultiplier,
+            repository.pitch.value * style.pitchMultiplier,
+        )
     }
 
     fun setPitch(pitch: Float) {
         repository.setPitch(pitch)
-        systemEngine.applyTuning(repository.rate.value, repository.pitch.value)
+        val style = repository.style.value
+        systemEngine.applyTuning(
+            repository.rate.value * style.rateMultiplier,
+            repository.pitch.value * style.pitchMultiplier,
+        )
+    }
+
+    fun setStyle(style: VoiceStyle) {
+        repository.setStyle(style)
+        systemEngine.applyTuning(
+            repository.rate.value * style.rateMultiplier,
+            repository.pitch.value * style.pitchMultiplier,
+        )
     }
 
     fun setFrequency(frequency: CommentaryFrequency) = repository.setFrequency(frequency)
@@ -171,7 +187,7 @@ class ZeekSpeechController private constructor(
             isUserInteracting = context.isUserInteracting ||
                 policy.shouldSuppressForInteraction(lastUserInteractionAtMs, context.nowMs),
         )
-        val line = policy.decide(effectiveCtx, repository.frequency.value) ?: return
+        val line = policy.decide(effectiveCtx, repository.frequency.value, repository.style.value) ?: return
         enqueueLine(line, resolveActiveVoiceDescriptor())
     }
 
@@ -273,8 +289,9 @@ class ZeekSpeechController private constructor(
         piperEngine.stop()
         audioOutput.stop()
 
-        val rate = repository.rate.value
-        val pitch = repository.pitch.value
+        val style = repository.style.value
+        val rate = (repository.rate.value * style.rateMultiplier).coerceIn(VoiceRepository.MIN_RATE, VoiceRepository.MAX_RATE)
+        val pitch = (repository.pitch.value * style.pitchMultiplier).coerceIn(VoiceRepository.MIN_PITCH, VoiceRepository.MAX_PITCH)
         currentSpeechJob = scope.launch {
             val startedAt = System.currentTimeMillis()
             _status.update {

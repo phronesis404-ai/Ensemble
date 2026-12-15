@@ -124,6 +124,7 @@ fun ZeekVoiceStudioSheet(
     val selectedProfileId by controller.repository.selectedProfileId.collectAsState()
     val rate by controller.repository.rate.collectAsState()
     val pitch by controller.repository.pitch.collectAsState()
+    val voiceStyle by controller.repository.style.collectAsState()
     val frequency by controller.repository.frequency.collectAsState()
     val status by controller.status.collectAsState()
     val modelProgress by controller.modelManager.progress.collectAsState()
@@ -291,6 +292,34 @@ fun ZeekVoiceStudioSheet(
                             Text(err, color = VsWarn, fontSize = 11.sp)
                         }
 
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Voice style", color = VsMuted, fontSize = 12.sp)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                app.ensemble.zeekvoice.VoiceStyle.entries.forEach { preset ->
+                                    val selected = preset == voiceStyle
+                                    Surface(
+                                        color = if (selected) VsAccent else VsRaised,
+                                        shape = CircleShape,
+                                        border = BorderStroke(1.dp, if (selected) VsAccentLight.copy(alpha = 0.55f) else VsBorder),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(CircleShape)
+                                            .clickable { controller.setStyle(preset) },
+                                    ) {
+                                        Text(
+                                            preset.displayName,
+                                            color = if (selected) Color.White else VsText,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                            modifier = Modifier.padding(vertical = 8.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            Text(voiceStyle.description, color = VsMuted, fontSize = 11.sp)
+                        }
+
                         Column {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Text("Pace", color = VsMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
@@ -337,7 +366,7 @@ fun ZeekVoiceStudioSheet(
 
             item(key = "frequency") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("COMMENTARY FREQUENCY", color = VsMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                    Text("HOW OFTEN ZEEK SPEAKS", color = VsMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CommentaryFrequency.entries.forEach { freq ->
                             val selected = freq == frequency

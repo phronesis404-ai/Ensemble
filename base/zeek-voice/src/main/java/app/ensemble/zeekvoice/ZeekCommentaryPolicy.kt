@@ -17,9 +17,13 @@ class ZeekCommentaryPolicy(
     private var seedCounter: Int = 0
 
     @Synchronized
-    fun decide(context: CommentaryContext, frequency: CommentaryFrequency): String? {
+    fun decide(
+        context: CommentaryContext,
+        frequency: CommentaryFrequency,
+        style: VoiceStyle = VoiceStyle.BALANCED,
+    ): String? {
         if (context.trigger == CommentaryTrigger.TEST_PREVIEW) {
-            return pickLine(context)?.let(::formatForSpeech)
+            return pickLine(context, style)?.let(::formatForSpeech)
         }
         if (frequency == CommentaryFrequency.OFF) return null
         if (context.isPaused || context.isSeeking || context.isUserInteracting) return null
@@ -39,7 +43,7 @@ class ZeekCommentaryPolicy(
             return null
         }
 
-        val raw = pickLine(context) ?: return null
+        val raw = pickLine(context, style) ?: return null
         val line = formatForSpeech(raw)
         if (line.isBlank()) return null
 
@@ -61,7 +65,7 @@ class ZeekCommentaryPolicy(
         tracksSinceLastIntro = 0
     }
 
-    private fun pickLine(ctx: CommentaryContext): String? {
+    private fun pickLine(ctx: CommentaryContext, style: VoiceStyle): String? {
         val title = cleanTrackTitle(ctx.trackTitle)
         val artist = cleanArtist(ctx.artistName)
         val vibe = ctx.vibeName.ifBlank { "this vibe" }
@@ -70,58 +74,112 @@ class ZeekCommentaryPolicy(
         val prevBpm = ctx.previousBpm
 
         val candidates = when (ctx.trigger) {
-            CommentaryTrigger.TEST_PREVIEW -> listOf(
-                if (title.isNotBlank()) "Hey, I'm Zeek. You're locked into $title. Let's keep the room moving."
-                else "Hey, I'm Zeek. Put something on and I'll build the flow from here.",
-                "Sounds good on my end. Ready when you want to switch the vibe.",
-                "Okay, we're switching things up. This next one has a little more energy.",
-            )
+            CommentaryTrigger.TEST_PREVIEW -> when (style) {
+                VoiceStyle.NEUTRAL -> listOf(
+                    if (title.isNotBlank()) "This is Zeek. Currently playing $title. Keeping the session calm and steady."
+                    else "This is Zeek. Put something on and I will keep the mix steady.",
+                    "Steady pacing active. Ready whenever you want to adjust the mood.",
+                )
+                VoiceStyle.ENERGETIC -> listOf(
+                    if (title.isNotBlank()) "Yo, it's Zeek! Locked into $title — let's turn the energy up and keep this set rolling!"
+                    else "Yo, it's Zeek! Drop a track and let's turn this session all the way up!",
+                    "Big vibe ahead! Just say the word and we're flipping the energy!",
+                )
+                VoiceStyle.BALANCED -> listOf(
+                    if (title.isNotBlank()) "Hey, I'm Zeek. You're locked into $title. Let's keep the room moving."
+                    else "Hey, I'm Zeek. Put something on and I'll build the flow from here.",
+                    "Sounds good on my end. Ready when you want to switch the vibe.",
+                    "Okay, we're switching things up. This next one has a little more energy.",
+                )
+            }
             CommentaryTrigger.TRACK_START -> buildList {
                 if (title.isNotBlank() && artist.isNotBlank()) {
-                    add("Dropping into $title by $artist. Let this one breathe.")
-                    add("Here's $title from $artist. Feels right in the pocket.")
-                    add("Letting $title by $artist carry the room for a bit.")
+                    when (style) {
+                        VoiceStyle.NEUTRAL -> {
+                            add("Now playing $title by $artist.")
+                            add("Up next is $title from $artist.")
+                        }
+                        VoiceStyle.ENERGETIC -> {
+                            add("Here we go! $title by $artist — let this one hit!")
+                            add("Don't sleep on this one: $title from $artist!")
+                        }
+                        VoiceStyle.BALANCED -> {
+                            add("Dropping into $title by $artist. Let this one breathe.")
+                            add("Here's $title from $artist. Feels right in the pocket.")
+                            add("Letting $title by $artist carry the room for a bit.")
+                        }
+                    }
                     if (bpm != null && prevBpm != null && bpm - prevBpm >= 8) {
-                        add("Stepping it up into $title by $artist, right around $bpm beats a minute.")
+                        add(
+                            if (style == VoiceStyle.ENERGETIC) "Bringing the tempo up! $title by $artist at $bpm beats a minute!"
+                            else "Stepping it up into $title by $artist, right around $bpm beats a minute.",
+                        )
                     } else if (bpm != null && prevBpm != null && prevBpm - bpm >= 8) {
                         add("Pulling the tempo back a notch for $title by $artist.")
                     } else if (bpm != null) {
                         add("Holding the groove around $bpm beats a minute with $title.")
                     }
                 } else {
-                    add("Let's ride with this next one.")
+                    add(if (style == VoiceStyle.ENERGETIC) "Let's roll into this next one!" else "Let's ride with this next one.")
                 }
             }
             CommentaryTrigger.VIBE_SHIFT -> buildList {
                 if (prevVibe.isNotBlank() && prevVibe != vibe) {
-                    add("Okay, shifting from $prevVibe into $vibe. Watch how this feels.")
-                    add("Let's pivot out of $prevVibe. Heading toward $vibe next.")
+                    add(
+                        when (style) {
+                            VoiceStyle.NEUTRAL -> "Moving from $prevVibe to $vibe."
+                            VoiceStyle.ENERGETIC -> "Flipping the switch from $prevVibe straight into $vibe!"
+                            VoiceStyle.BALANCED -> "Okay, shifting from $prevVibe into $vibe. Watch how this feels."
+                        },
+                    )
                 }
-                add("Alright, dialing into $vibe now. I've refreshed the next lane for you.")
-                add("Switching the mood to $vibe. Let's see where this takes us.")
-                add("Fresh direction loaded: $vibe.")
+                add(
+                    when (style) {
+                        VoiceStyle.NEUTRAL -> "Switched to $vibe. Next tracks updated."
+                        VoiceStyle.ENERGETIC -> "Yes! Locking into $vibe — fresh heat loaded up next!"
+                        VoiceStyle.BALANCED -> "Alright, dialing into $vibe now. I've refreshed the next lane for you."
+                    },
+                )
             }
             CommentaryTrigger.QUEUE_CHANGE -> buildList {
                 if (ctx.queueCount > 0) {
-                    add("Just lined up the next ${ctx.queueCount} picks to match where we're headed.")
+                    add(
+                        when (style) {
+                            VoiceStyle.NEUTRAL -> "Queued the next ${ctx.queueCount} tracks."
+                            VoiceStyle.ENERGETIC -> "Boom! Loaded ${ctx.queueCount} fresh picks right into the queue!"
+                            VoiceStyle.BALANCED -> "Just lined up the next ${ctx.queueCount} picks to match where we're headed."
+                        },
+                    )
                 }
-                add("Mixed up the run a little. There are a few fresh turns coming up.")
-                add("Queue's reset with a new angle. Let's keep it moving.")
+                add(
+                    if (style == VoiceStyle.ENERGETIC) "Shook up the mix! Some big turns coming right up!"
+                    else "Mixed up the run a little. There are a few fresh turns coming up.",
+                )
             }
-            CommentaryTrigger.TRACK_LIKED -> listOf(
-                "Noted. I'll pull more tracks with this energy.",
-                "Good pick. Keeping this lane open for the rest of the set.",
-                "Got it — leaning into that feel.",
-            )
-            CommentaryTrigger.TRACK_DISLIKED -> listOf(
-                "Fair enough. Steering away from that one.",
-                "Heard you. I'll keep the next picks fresh and out of that lane.",
-                "Got it, skipping that direction going forward.",
-            )
+            CommentaryTrigger.TRACK_LIKED -> when (style) {
+                VoiceStyle.NEUTRAL -> listOf("Noted. Keeping similar tracks in the queue.")
+                VoiceStyle.ENERGETIC -> listOf("Nice! More of that exact energy coming your way!", "Love that pick! Keeping this run fired up!")
+                VoiceStyle.BALANCED -> listOf(
+                    "Noted. I'll pull more tracks with this energy.",
+                    "Good pick. Keeping this lane open for the rest of the set.",
+                    "Got it — leaning into that feel.",
+                )
+            }
+            CommentaryTrigger.TRACK_DISLIKED -> when (style) {
+                VoiceStyle.NEUTRAL -> listOf("Noted. Moving away from that direction.")
+                VoiceStyle.ENERGETIC -> listOf("Say less! Steering right past that one!", "Got you — switching lanes fast!")
+                VoiceStyle.BALANCED -> listOf(
+                    "Fair enough. Steering away from that one.",
+                    "Heard you. I'll keep the next picks fresh and out of that lane.",
+                    "Got it, skipping that direction going forward.",
+                )
+            }
             CommentaryTrigger.DISCOVERY -> buildList {
                 if (artist.isNotBlank()) {
-                    add("Digging a little deeper here — $artist fits this run nicely.")
-                    add("Here's something off the usual path from $artist.")
+                    add(
+                        if (style == VoiceStyle.ENERGETIC) "Fresh discovery time! Wait till you hear this cut from $artist!"
+                        else "Digging a little deeper here — $artist fits this run nicely.",
+                    )
                 } else {
                     add("Throwing a fresh cut into the mix to keep things interesting.")
                 }

@@ -36,6 +36,9 @@ class VoiceRepository(context: Context) {
     private val _frequency = MutableStateFlow(CommentaryFrequency.MEDIUM)
     val frequency: StateFlow<CommentaryFrequency> = _frequency.asStateFlow()
 
+    private val _style = MutableStateFlow(VoiceStyle.BALANCED)
+    val style: StateFlow<VoiceStyle> = _style.asStateFlow()
+
     init {
         migrateLegacyIfNeeded()
         _enabled.value = prefs.getBoolean(KEY_ENABLED, false)
@@ -48,6 +51,9 @@ class VoiceRepository(context: Context) {
         _frequency.value = prefs.getString(KEY_FREQUENCY, CommentaryFrequency.MEDIUM.name)
             ?.let { raw -> runCatching { CommentaryFrequency.valueOf(raw) }.getOrNull() }
             ?: CommentaryFrequency.MEDIUM
+        _style.value = prefs.getString(KEY_STYLE, VoiceStyle.BALANCED.name)
+            ?.let { raw -> runCatching { VoiceStyle.valueOf(raw) }.getOrNull() }
+            ?: VoiceStyle.BALANCED
     }
 
     private fun migrateLegacyIfNeeded() {
@@ -120,6 +126,11 @@ class VoiceRepository(context: Context) {
         prefs.edit().putString(KEY_FREQUENCY, value.name).apply()
     }
 
+    fun setStyle(value: VoiceStyle) {
+        _style.value = value
+        prefs.edit().putString(KEY_STYLE, value.name).apply()
+    }
+
     fun exportJson(): JSONObject = JSONObject().apply {
         put("enabled", _enabled.value)
         put("voiceId", _selectedVoiceId.value)
@@ -127,6 +138,7 @@ class VoiceRepository(context: Context) {
         put("rate", _rate.value.toDouble())
         put("pitch", _pitch.value.toDouble())
         put("frequency", _frequency.value.name)
+        put("style", _style.value.name)
     }
 
     fun importJson(json: JSONObject) {
@@ -144,6 +156,9 @@ class VoiceRepository(context: Context) {
         json.optString("frequency", "").takeIf(String::isNotBlank)?.let { raw ->
             runCatching { CommentaryFrequency.valueOf(raw) }.getOrNull()?.let(::setFrequency)
         }
+        json.optString("style", "").takeIf(String::isNotBlank)?.let { raw ->
+            runCatching { VoiceStyle.valueOf(raw) }.getOrNull()?.let(::setStyle)
+        }
     }
 
     companion object {
@@ -157,6 +172,7 @@ class VoiceRepository(context: Context) {
         private const val KEY_RATE = "speech_rate"
         private const val KEY_PITCH = "speech_pitch"
         private const val KEY_FREQUENCY = "commentary_frequency"
+        private const val KEY_STYLE = "voice_style"
         const val DEFAULT_RATE = 1.0f
         const val DEFAULT_PITCH = 1.0f
         const val MIN_RATE = 0.50f

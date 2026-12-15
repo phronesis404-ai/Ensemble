@@ -52,4 +52,17 @@ class ZeekCommentaryPolicyTest {
         assertEquals("Starboy featuring Daft Punk", ZeekCommentaryPolicy.cleanTrackTitle("Starboy feat. Daft Punk"))
         assertEquals("Switching the mood to Chill.", ZeekCommentaryPolicy.formatForSpeech("Switching the mood to Chill"))
     }
+
+    @Test fun voiceStylesProduceDistinctScriptsAndProsodyMultipliers() {
+        val ctx = CommentaryContext(CommentaryTrigger.TEST_PREVIEW, trackTitle = "Starboy")
+        val neutral = ZeekCommentaryPolicy().decide(ctx, CommentaryFrequency.MEDIUM, VoiceStyle.NEUTRAL)
+        val balanced = ZeekCommentaryPolicy().decide(ctx, CommentaryFrequency.MEDIUM, VoiceStyle.BALANCED)
+        val energetic = ZeekCommentaryPolicy().decide(ctx, CommentaryFrequency.MEDIUM, VoiceStyle.ENERGETIC)
+        assertNotEquals(neutral, energetic)
+        assertNotEquals(balanced, energetic)
+        assertTrue(VoiceStyle.NEUTRAL.rateMultiplier < VoiceStyle.BALANCED.rateMultiplier)
+        assertTrue(VoiceStyle.ENERGETIC.rateMultiplier > VoiceStyle.BALANCED.rateMultiplier)
+        assertTrue(VoiceStyle.NEUTRAL.pitchMultiplier < VoiceStyle.BALANCED.pitchMultiplier)
+        assertTrue(VoiceStyle.ENERGETIC.pitchMultiplier > VoiceStyle.BALANCED.pitchMultiplier)
+    }
 }
