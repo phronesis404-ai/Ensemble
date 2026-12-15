@@ -105,20 +105,24 @@ jobs:
               echo "Unexpected package ID in $apk; expected app.ensemble.dev" >&2
               exit 1
             }
-            python3 - "$apk" <<'PY'
-            import sys, zipfile
-            apk = sys.argv[1]
-            with zipfile.ZipFile(apk) as zf:
-                names = set(zf.namelist())
-            for req, label in [
-                ("lib/arm64-v8a/libonnxruntime.so", "AutoMix requires it"),
-                ("lib/arm64-v8a/libsherpa-onnx-jni.so", "Zeek offline AI voices require it"),
-            ]:
-                if req not in names:
-                    print(f"::error title=verify_apk::Missing {req} in {apk} ({label})")
-                    sys.exit(1)
-            print("Verified both libonnxruntime.so and libsherpa-onnx-jni.so in", apk)
-            PY
+            python3 -c '
+import sys, zipfile
+apk = sys.argv[1]
+with zipfile.ZipFile(apk) as zf:
+    names = set(zf.namelist())
+for req, label in [
+    ("lib/arm64-v8a/libonnxruntime.so", "AutoMix requires it"),
+    ("lib/arm64-v8a/libsherpa-onnx-jni.so", "Zeek offline AI voices require it"),
+    ("lib/armeabi-v7a/libsherpa-onnx-jni.so", "ARMv7 Zeek offline AI voices require it"),
+]:
+    if req not in names:
+        print(f"::error title=verify_apk::Missing {req} in {apk} ({label})")
+        sys.exit(1)
+if "lib/x86/libonnxruntime.so" in names:
+    print(f"::error title=verify_apk::Unexpected lib/x86/libonnxruntime.so leaked into {apk}")
+    sys.exit(1)
+print("::notice title=verify_apk_libs::Verified libonnxruntime.so + libsherpa-onnx-jni.so (arm64-v8a & armeabi-v7a) in " + apk)
+' "$apk"
             tmp_so="$(mktemp)"
             unzip -p "$apk" 'lib/arm64-v8a/libsherpa-onnx-jni.so' > "$tmp_so"
             if command -v readelf >/dev/null 2>&1; then
