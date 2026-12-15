@@ -32,6 +32,7 @@ object VoiceCatalog {
             modelFileName = "model.onnx",
             voicesFileName = "voices.bin",
             tokensFileName = "tokens.txt",
+            recommendedPhoneRam = "8 GB+ phone RAM",
         ),
         VoiceModelSpec(
             id = MODEL_KOKORO_INT8,
@@ -51,6 +52,7 @@ object VoiceCatalog {
             voicesFileName = "voices.bin",
             tokensFileName = "tokens.txt",
             qualityWarning = "Some ARM devices report INT8 audio pops or high-pitch hiss; FP32 is recommended if you have storage.",
+            recommendedPhoneRam = "6 GB+ phone RAM",
         ),
         VoiceModelSpec(
             id = MODEL_PIPER_EN_US_AMY,
@@ -69,6 +71,7 @@ object VoiceCatalog {
             modelFileName = "en_US-amy-medium.onnx",
             voicesFileName = "",
             tokensFileName = "tokens.txt",
+            recommendedPhoneRam = "3–4 GB+ phone RAM",
         ),
         VoiceModelSpec(
             id = MODEL_PIPER_EN_US_LESSAC,
@@ -87,6 +90,7 @@ object VoiceCatalog {
             modelFileName = "en_US-lessac-medium.onnx",
             voicesFileName = "",
             tokensFileName = "tokens.txt",
+            recommendedPhoneRam = "3–4 GB+ phone RAM",
         ),
         VoiceModelSpec(
             id = MODEL_POCKET_CLONE,
@@ -103,6 +107,7 @@ object VoiceCatalog {
             fileFormat = "tar.bz2",
             quantizationNote = "English-only reference-audio cloning. Trim leading silence before creating a profile.",
             qualityWarning = "Experimental: upstream encoder bundles may crop early reference audio until updated exports ship.",
+            recommendedPhoneRam = "8 GB+ phone RAM",
         ),
     )
 

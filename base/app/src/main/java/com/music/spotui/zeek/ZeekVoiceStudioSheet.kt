@@ -8,6 +8,7 @@ import android.text.format.Formatter
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,6 +16,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,6 +38,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.OfflinePin
@@ -46,6 +50,7 @@ import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -139,6 +144,10 @@ fun ZeekVoiceStudioSheet(
     var recordError by remember { mutableStateOf<String?>(null) }
     var showAllSystemVoices by remember { mutableStateOf(false) }
     var systemVoiceFilter by remember { mutableStateOf("All") }
+    var expandSystemCategory by remember { mutableStateOf(false) }
+    var expandKokoroCategory by remember { mutableStateOf(false) }
+    var expandPiperCategory by remember { mutableStateOf(false) }
+    var expandCustomCategory by remember { mutableStateOf(false) }
 
     LaunchedEffect(modelProgress, profiles) {
         storageBytes = controller.modelManager.totalStorageBytes() + controller.profileStore.storageBytes()
@@ -390,59 +399,7 @@ fun ZeekVoiceStudioSheet(
                 }
             }
 
-            item(key = "system-header") {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "DEVICE OFFLINE VOICES · ACTIVE NOW",
-                        color = VsOk,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.2.sp,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = {
-                        try { context.startActivity(controller.installSystemVoiceDataIntent()) }
-                        catch (_: ActivityNotFoundException) {
-                            Toast.makeText(context, "No device voice installer found", Toast.LENGTH_SHORT).show()
-                        }
-                    }) {
-                        Text("Install OS voices", color = VsAccentLight, fontSize = 12.sp)
-                    }
-                }
-            }
-            if (systemVoices.isEmpty()) {
-                item(key = "sys-empty") {
-                    Text(
-                        "Loading offline voices from Android… If none appear, tap 'Install OS voices'.",
-                        color = VsMuted,
-                        fontSize = 12.sp,
-                    )
-                }
-            } else {
-                item(key = "sys-filters") {
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        listOf("All", "English", "High quality", "Other").forEach { chip ->
-                            val picked = systemVoiceFilter == chip
-                            Surface(
-                                color = if (picked) VsAccent else VsRaised,
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, if (picked) VsAccentLight.copy(alpha = 0.5f) else VsBorder),
-                                modifier = Modifier.clip(CircleShape).clickable { systemVoiceFilter = chip },
-                            ) {
-                                Text(
-                                    chip,
-                                    color = if (picked) Color.White else VsText,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                )
-                            }
-                        }
-                    }
-                }
+            item(key = "category-system") {
                 val filteredSysVoices = systemVoices.filter { v ->
                     when (systemVoiceFilter) {
                         "English" -> v.languageTag.startsWith("en", ignoreCase = true)
@@ -452,45 +409,118 @@ fun ZeekVoiceStudioSheet(
                     }
                 }
                 val visibleSysVoices = if (showAllSystemVoices) filteredSysVoices else filteredSysVoices.take(12)
-                if (visibleSysVoices.isEmpty()) {
-                    item(key = "sys-filter-empty") {
-                        Text("No offline voices match \"$systemVoiceFilter\".", color = VsMuted, fontSize = 12.sp)
-                    }
-                }
-                items(visibleSysVoices, key = { it.id }) { voice ->
-                    VoiceRowCard(
-                        voice = voice,
-                        selected = activeVoice.id == voice.id,
-                        modelSizeLabel = voice.accentTag ?: "Built-in",
-                        progress = ModelProgress(voice.id, ModelInstallStatus.INSTALLED),
-                        runtimeAvailable = true,
-                        onSelect = {
-                            if (controller.selectVoice(voice)) {
-                                Toast.makeText(context, "Zeek voice set to ${voice.name}", Toast.LENGTH_SHORT).show()
+                val sysActive = activeVoice.engine == VoiceEngineType.SYSTEM_FALLBACK
+                CollapsibleCategoryCard(
+                    title = "Device Offline Voices",
+                    ramBadge = "Any phone (3 GB+ RAM)",
+                    summary = if (systemVoices.isEmpty()) {
+                        "Loading offline OS voices…"
+                    } else {
+                        "${systemVoices.size} built-in voices · Instant, no download"
+                    },
+                    statusBadge = if (sysActive) "Active" else null,
+                    statusColor = VsOk,
+                    highlighted = sysActive,
+                    expanded = expandSystemCategory,
+                    onToggle = { expandSystemCategory = !expandSystemCategory },
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Uses voices already installed on Android.",
+                            color = VsMuted,
+                            fontSize = 11.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = {
+                            try { context.startActivity(controller.installSystemVoiceDataIntent()) }
+                            catch (_: ActivityNotFoundException) {
+                                Toast.makeText(context, "No device voice installer found", Toast.LENGTH_SHORT).show()
                             }
-                        },
-                        onPreview = { controller.previewVoice(voice) },
-                        onDownload = {},
-                        onCancel = {},
-                        onDelete = {},
-                    )
-                }
-                if (filteredSysVoices.size > 12) {
-                    item(key = "sys-toggle") {
-                        TextButton(onClick = { showAllSystemVoices = !showAllSystemVoices }) {
-                            Text(
-                                if (showAllSystemVoices) "Show fewer device voices" else "Show all ${filteredSysVoices.size} device voices",
-                                color = VsAccentLight,
-                                fontSize = 12.sp,
-                            )
+                        }) {
+                            Text("Install OS voices", color = VsAccentLight, fontSize = 12.sp)
+                        }
+                    }
+                    if (systemVoices.isEmpty()) {
+                        Text(
+                            "Loading offline voices from Android… If none appear, tap 'Install OS voices'.",
+                            color = VsMuted,
+                            fontSize = 12.sp,
+                        )
+                    } else {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf("All", "English", "High quality", "Other").forEach { chip ->
+                                val picked = systemVoiceFilter == chip
+                                Surface(
+                                    color = if (picked) VsAccent else VsRaised,
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, if (picked) VsAccentLight.copy(alpha = 0.5f) else VsBorder),
+                                    modifier = Modifier.clip(CircleShape).clickable { systemVoiceFilter = chip },
+                                ) {
+                                    Text(
+                                        chip,
+                                        color = if (picked) Color.White else VsText,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                        }
+                        if (visibleSysVoices.isEmpty()) {
+                            Text("No offline voices match \"$systemVoiceFilter\".", color = VsMuted, fontSize = 12.sp)
+                        } else {
+                            visibleSysVoices.forEach { voice ->
+                                VoiceRowCard(
+                                    voice = voice,
+                                    selected = activeVoice.id == voice.id,
+                                    modelSizeLabel = voice.accentTag ?: "Built-in",
+                                    progress = ModelProgress(voice.id, ModelInstallStatus.INSTALLED),
+                                    runtimeAvailable = true,
+                                    onSelect = {
+                                        if (controller.selectVoice(voice)) {
+                                            Toast.makeText(context, "Zeek voice set to ${voice.name}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    onPreview = { controller.previewVoice(voice) },
+                                    onDownload = {},
+                                    onCancel = {},
+                                    onDelete = {},
+                                )
+                            }
+                        }
+                        if (filteredSysVoices.size > 12) {
+                            TextButton(onClick = { showAllSystemVoices = !showAllSystemVoices }) {
+                                Text(
+                                    if (showAllSystemVoices) "Show fewer device voices" else "Show all ${filteredSysVoices.size} device voices",
+                                    color = VsAccentLight,
+                                    fontSize = 12.sp,
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            item(key = "kokoro-header") {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("NATURAL AI VOICE PACKS (KOKORO-82M)", color = VsMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+            item(key = "category-kokoro") {
+                val kokoroActive = activeVoice.engine == VoiceEngineType.KOKORO
+                val kokoroInstalled = kokoroPacks.count { modelProgress[it.first.id]?.status == ModelInstallStatus.INSTALLED }
+                CollapsibleCategoryCard(
+                    title = "Natural AI Voices (Kokoro-82M)",
+                    ramBadge = "6 GB+ (INT8) · 8 GB+ (FP32)",
+                    summary = categoryPackSummary(kokoroPacks, modelProgress),
+                    statusBadge = when {
+                        kokoroActive -> "Active"
+                        kokoroInstalled > 0 -> "$kokoroInstalled installed"
+                        else -> null
+                    },
+                    statusColor = VsOk,
+                    highlighted = kokoroActive,
+                    expanded = expandKokoroCategory,
+                    onToggle = { expandKokoroCategory = !expandKokoroCategory },
+                ) {
                     Text(
                         if (!status.sherpaRuntimeBundled) {
                             "Each pack is a single download that unlocks all voices inside it. Requires the sherpa-onnx native runtime build to select/preview."
@@ -500,192 +530,242 @@ fun ZeekVoiceStudioSheet(
                         color = if (!status.sherpaRuntimeBundled) VsWarn else VsMuted,
                         fontSize = 11.sp,
                     )
-                }
-            }
-            items(kokoroPacks, key = { it.first.id }) { (spec, packVoices) ->
-                VoicePackCard(
-                    spec = spec,
-                    voices = packVoices,
-                    activeVoiceId = activeVoice.id,
-                    progress = modelProgress[spec.id],
-                    runtimeAvailable = status.sherpaRuntimeBundled,
-                    onSelectVoice = { voice ->
-                        if (!controller.selectVoice(voice)) {
-                            Toast.makeText(context, "${voice.name} needs the sherpa-onnx runtime build — use Device Offline Voices above.", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    onPreviewVoice = { voice ->
-                        if (!controller.previewVoice(voice)) {
-                            Toast.makeText(context, "Preview unavailable until sherpa-onnx runtime is bundled.", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    onDownload = { controller.modelManager.download(spec) },
-                    onCancel = { controller.modelManager.cancel(spec.id) },
-                    onDelete = { scope.launch { controller.modelManager.remove(spec.id) } },
-                )
-            }
-
-            item(key = "piper-header") {
-                Text("LIGHTWEIGHT FALLBACK (PIPER)", color = VsMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-            }
-            items(piperPacks, key = { it.first.id }) { (spec, packVoices) ->
-                VoicePackCard(
-                    spec = spec,
-                    voices = packVoices,
-                    activeVoiceId = activeVoice.id,
-                    progress = modelProgress[spec.id],
-                    runtimeAvailable = status.sherpaRuntimeBundled,
-                    onSelectVoice = { voice ->
-                        if (!controller.selectVoice(voice)) {
-                            Toast.makeText(context, "${voice.name} needs the sherpa-onnx runtime build — use Device Offline Voices above.", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    onPreviewVoice = { voice ->
-                        if (!controller.previewVoice(voice)) {
-                            Toast.makeText(context, "Preview unavailable until sherpa-onnx runtime is bundled.", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    onDownload = { controller.modelManager.download(spec) },
-                    onCancel = { controller.modelManager.cancel(spec.id) },
-                    onDelete = { scope.launch { controller.modelManager.remove(spec.id) } },
-                )
-            }
-
-            item(key = "custom-header") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("CUSTOM VOICES (LOCAL ONLY)", color = VsMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                    Surface(
-                        color = VsCard,
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, VsBorder),
-                    ) {
-                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                "Experimental Pocket TTS voice profiles run locally (English only). Only record or import a voice you own or have permission to use.",
-                                color = VsMuted,
-                                fontSize = 12.sp,
-                                lineHeight = 16.sp,
-                            )
-                            pocketModel?.let { spec ->
-                                val mp = modelProgress[spec.id]
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        "${spec.displayName} · ${Formatter.formatShortFileSize(context, spec.archiveBytes)}",
-                                        color = VsText,
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    when (mp?.status) {
-                                        ModelInstallStatus.INSTALLED -> Text("Installed", color = VsOk, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                        ModelInstallStatus.DOWNLOADING -> TextButton(onClick = { controller.modelManager.cancel(spec.id) }) { Text("Cancel", color = VsWarn, fontSize = 11.sp) }
-                                        else -> TextButton(onClick = { controller.modelManager.download(spec) }) { Text("Get model", color = VsAccentLight, fontSize = 11.sp) }
-                                    }
+                    kokoroPacks.forEach { (spec, packVoices) ->
+                        VoicePackCard(
+                            spec = spec,
+                            voices = packVoices,
+                            activeVoiceId = activeVoice.id,
+                            progress = modelProgress[spec.id],
+                            runtimeAvailable = status.sherpaRuntimeBundled,
+                            onSelectVoice = { voice ->
+                                if (!controller.selectVoice(voice)) {
+                                    Toast.makeText(
+                                        context,
+                                        controller.status.value.lastError ?: "Download ${voice.name}'s offline model first.",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
                                 }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = {
-                                        if (recording) {
-                                            controller.recorder.stopRecording()
-                                        } else {
-                                            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                                            if (granted) {
-                                                recordError = null
-                                                if (!controller.recorder.startRecording()) recordError = "Microphone unavailable right now."
-                                            } else {
-                                                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                            }
-                                        }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = if (recording) Color(0xFFDC2626) else VsRaised),
-                                    shape = CircleShape,
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Icon(if (recording) Icons.Rounded.Stop else Icons.Rounded.Mic, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (recording) "Stop (${recordDurationMs / 1000}s)" else "Record sample", color = Color.White, fontSize = 12.sp)
+                            },
+                            onPreviewVoice = { voice ->
+                                if (!controller.previewVoice(voice)) {
+                                    Toast.makeText(
+                                        context,
+                                        controller.status.value.lastError ?: "Download ${voice.name}'s model first to preview it.",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
                                 }
-                                OutlinedButton(
-                                    onClick = { wavPicker.launch(arrayOf("audio/wav", "audio/x-wav", "audio/*")) },
-                                    shape = CircleShape,
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = VsAccentLight, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Import WAV", color = VsText, fontSize = 12.sp)
-                                }
-                            }
-                            recordError?.let { Text(it, color = VsWarn, fontSize = 11.sp) }
-
-                            if (draftWav != null) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(onClick = { scope.launch { controller.recorder.previewDraft() } }, shape = CircleShape) {
-                                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = VsAccentLight, modifier = Modifier.size(16.dp))
-                                        Text("Preview (${"%.1f".format(recordDurationMs / 1000f)}s)", color = VsText, fontSize = 12.sp)
-                                    }
-                                    TextButton(onClick = controller.recorder::clearDraft) { Text("Discard", color = VsMuted, fontSize = 12.sp) }
-                                }
-                                OutlinedTextField(
-                                    value = customName,
-                                    onValueChange = { customName = it.take(36) },
-                                    label = { Text("Profile name", color = VsMuted) },
-                                    singleLine = true,
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedTextColor = VsText,
-                                        unfocusedTextColor = VsText,
-                                        focusedBorderColor = VsAccent,
-                                        unfocusedBorderColor = VsBorder,
-                                        cursorColor = VsAccentLight,
-                                    ),
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                Button(
-                                    onClick = {
-                                        val wav = draftWav ?: return@Button
-                                        val profile = controller.profileStore.createProfile(
-                                            displayName = customName.ifBlank { "My Zeek Voice" },
-                                            sourceWav = wav,
-                                            durationMs = recordDurationMs,
-                                        )
-                                        controller.selectCustomProfile(profile)
-                                        controller.recorder.clearDraft()
-                                        customName = ""
-                                        Toast.makeText(
-                                            context,
-                                            if (status.sherpaRuntimeBundled) "Saved & selected '${profile.displayName}'"
-                                            else "Saved '${profile.displayName}' locally (activates once Pocket runtime is bundled)",
-                                            Toast.LENGTH_LONG,
-                                        ).show()
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = VsAccent),
-                                    shape = CircleShape,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text("Save local voice profile", fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
+                            },
+                            onDownload = { controller.modelManager.download(spec) },
+                            onCancel = { controller.modelManager.cancel(spec.id) },
+                            onDelete = { scope.launch { controller.modelManager.remove(spec.id) } },
+                        )
                     }
                 }
             }
 
-            items(profiles, key = { "prof_${it.id}" }) { profile ->
-                CustomProfileRow(
-                    profile = profile,
-                    selected = status.sherpaRuntimeBundled && selectedProfileId == profile.id,
-                    onSelect = {
-                        if (status.sherpaRuntimeBundled) {
-                            controller.selectCustomProfile(profile)
-                        } else {
-                            Toast.makeText(context, "Saved locally — Pocket TTS runtime isn't bundled in this build yet.", Toast.LENGTH_SHORT).show()
+            item(key = "category-piper") {
+                val piperActive = activeVoice.engine == VoiceEngineType.PIPER
+                val piperInstalled = piperPacks.count { modelProgress[it.first.id]?.status == ModelInstallStatus.INSTALLED }
+                CollapsibleCategoryCard(
+                    title = "Lightweight Fallback (Piper)",
+                    ramBadge = "3–4 GB+ phone RAM",
+                    summary = categoryPackSummary(piperPacks, modelProgress),
+                    statusBadge = when {
+                        piperActive -> "Active"
+                        piperInstalled > 0 -> "$piperInstalled installed"
+                        else -> null
+                    },
+                    statusColor = VsOk,
+                    highlighted = piperActive,
+                    expanded = expandPiperCategory,
+                    onToggle = { expandPiperCategory = !expandPiperCategory },
+                ) {
+                    Text(
+                        "Compact offline voices tuned for lower-RAM and ARMv7 devices.",
+                        color = VsMuted,
+                        fontSize = 11.sp,
+                    )
+                    piperPacks.forEach { (spec, packVoices) ->
+                        VoicePackCard(
+                            spec = spec,
+                            voices = packVoices,
+                            activeVoiceId = activeVoice.id,
+                            progress = modelProgress[spec.id],
+                            runtimeAvailable = status.sherpaRuntimeBundled,
+                            onSelectVoice = { voice ->
+                                if (!controller.selectVoice(voice)) {
+                                    Toast.makeText(
+                                        context,
+                                        controller.status.value.lastError ?: "Download ${voice.name}'s offline model first.",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                            onPreviewVoice = { voice ->
+                                if (!controller.previewVoice(voice)) {
+                                    Toast.makeText(
+                                        context,
+                                        controller.status.value.lastError ?: "Download ${voice.name}'s model first to preview it.",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                            onDownload = { controller.modelManager.download(spec) },
+                            onCancel = { controller.modelManager.cancel(spec.id) },
+                            onDelete = { scope.launch { controller.modelManager.remove(spec.id) } },
+                        )
+                    }
+                }
+            }
+
+            item(key = "category-custom") {
+                val pocketProgress = pocketModel?.let { modelProgress[it.id] }
+                val pocketSummary = when (pocketProgress?.status) {
+                    ModelInstallStatus.DOWNLOADING -> "Downloading ${(pocketProgress.fraction * 100).toInt()}%…"
+                    ModelInstallStatus.VERIFYING -> "Verifying checksum…"
+                    ModelInstallStatus.EXTRACTING -> "Unpacking offline files…"
+                    ModelInstallStatus.INSTALLED -> if (profiles.isNotEmpty()) "${profiles.size} saved · Model installed" else "Model installed · Record or import WAV"
+                    else -> if (profiles.isNotEmpty()) "${profiles.size} saved · Local voice cloning" else "Record or import a local WAV sample"
+                }
+                CollapsibleCategoryCard(
+                    title = "Custom Voices (Local Only)",
+                    ramBadge = pocketModel?.recommendedPhoneRam?.ifBlank { "8 GB+ phone RAM" } ?: "8 GB+ phone RAM",
+                    summary = pocketSummary,
+                    statusBadge = if (profiles.isNotEmpty()) "${profiles.size} saved" else "Experimental",
+                    statusColor = if (profiles.isNotEmpty()) VsOk else VsWarn,
+                    highlighted = false,
+                    expanded = expandCustomCategory,
+                    onToggle = { expandCustomCategory = !expandCustomCategory },
+                ) {
+                    Text(
+                        "Experimental Pocket TTS voice profiles run locally (English only). Only record or import a voice you own or have permission to use.",
+                        color = VsMuted,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                    )
+                    pocketModel?.let { spec ->
+                        val mp = modelProgress[spec.id]
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "${spec.displayName} · ${Formatter.formatShortFileSize(context, spec.archiveBytes)}",
+                                    color = VsText,
+                                    fontSize = 12.sp,
+                                )
+                                if (spec.recommendedPhoneRam.isNotBlank()) {
+                                    Text(
+                                        "Recommended: ${spec.recommendedPhoneRam}",
+                                        color = VsAccentLight,
+                                        fontSize = 10.sp,
+                                    )
+                                }
+                            }
+                            when (mp?.status) {
+                                ModelInstallStatus.INSTALLED -> Text("Installed", color = VsOk, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                ModelInstallStatus.DOWNLOADING -> TextButton(onClick = { controller.modelManager.cancel(spec.id) }) { Text("Cancel", color = VsWarn, fontSize = 11.sp) }
+                                else -> TextButton(onClick = { controller.modelManager.download(spec) }) { Text("Get model", color = VsAccentLight, fontSize = 11.sp) }
+                            }
                         }
-                    },
-                    onPreview = { scope.launch { controller.recorder.previewWav(java.io.File(profile.wavPath)) } },
-                    onDelete = {
-                        controller.profileStore.deleteProfile(profile.id)
-                        controller.repository.clearCustomProfileIfSelected(profile.id)
-                    },
-                )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                if (recording) {
+                                    controller.recorder.stopRecording()
+                                } else {
+                                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        recordError = null
+                                        if (!controller.recorder.startRecording()) recordError = "Microphone unavailable right now."
+                                    } else {
+                                        micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = if (recording) Color(0xFFDC2626) else VsRaised),
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(if (recording) Icons.Rounded.Stop else Icons.Rounded.Mic, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (recording) "Stop (${recordDurationMs / 1000}s)" else "Record sample", color = Color.White, fontSize = 12.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { wavPicker.launch(arrayOf("audio/wav", "audio/x-wav", "audio/*")) },
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = VsAccentLight, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Import WAV", color = VsText, fontSize = 12.sp)
+                        }
+                    }
+                    recordError?.let { Text(it, color = VsWarn, fontSize = 11.sp) }
+
+                    if (draftWav != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { scope.launch { controller.recorder.previewDraft() } }, shape = CircleShape) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = VsAccentLight, modifier = Modifier.size(16.dp))
+                                Text("Preview (${"%.1f".format(recordDurationMs / 1000f)}s)", color = VsText, fontSize = 12.sp)
+                            }
+                            TextButton(onClick = controller.recorder::clearDraft) { Text("Discard", color = VsMuted, fontSize = 12.sp) }
+                        }
+                        OutlinedTextField(
+                            value = customName,
+                            onValueChange = { customName = it.take(36) },
+                            label = { Text("Profile name", color = VsMuted) },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = VsText,
+                                unfocusedTextColor = VsText,
+                                focusedBorderColor = VsAccent,
+                                unfocusedBorderColor = VsBorder,
+                                cursorColor = VsAccentLight,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Button(
+                            onClick = {
+                                val wav = draftWav ?: return@Button
+                                val profile = controller.profileStore.createProfile(
+                                    displayName = customName.ifBlank { "My Zeek Voice" },
+                                    sourceWav = wav,
+                                    durationMs = recordDurationMs,
+                                )
+                                controller.selectCustomProfile(profile)
+                                controller.recorder.clearDraft()
+                                customName = ""
+                                Toast.makeText(
+                                    context,
+                                    "Saved '${profile.displayName}' locally (Pocket TTS playback is still gated off)",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = VsAccent),
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Save local voice profile", fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    if (profiles.isNotEmpty()) {
+                        profiles.forEach { profile ->
+                            CustomProfileRow(
+                                profile = profile,
+                                selected = status.sherpaRuntimeBundled && selectedProfileId == profile.id,
+                                onSelect = {
+                                    Toast.makeText(context, "Saved locally — Pocket TTS playback isn't enabled in this build yet.", Toast.LENGTH_SHORT).show()
+                                },
+                                onPreview = { scope.launch { controller.recorder.previewWav(java.io.File(profile.wavPath)) } },
+                                onDelete = {
+                                    controller.profileStore.deleteProfile(profile.id)
+                                    controller.repository.clearCustomProfileIfSelected(profile.id)
+                                },
+                            )
+                        }
+                    }
+                }
             }
 
             item(key = "storage-footer") {
@@ -709,6 +789,111 @@ fun ZeekVoiceStudioSheet(
                     }) {
                         Text("Clear unused", color = VsAccentLight, fontSize = 12.sp)
                     }
+                }
+            }
+        }
+    }
+}
+
+private fun categoryPackSummary(
+    packs: List<Pair<app.ensemble.zeekvoice.VoiceModelSpec, List<VoiceDescriptor>>>,
+    modelProgress: Map<String, ModelProgress>,
+): String {
+    val active = packs.firstNotNullOfOrNull { (spec, _) ->
+        val p = modelProgress[spec.id]
+        when (p?.status) {
+            ModelInstallStatus.DOWNLOADING -> "Downloading ${(p.fraction * 100).toInt()}%…"
+            ModelInstallStatus.VERIFYING -> "Verifying ${spec.displayName}…"
+            ModelInstallStatus.EXTRACTING -> "Unpacking ${spec.displayName}…"
+            else -> null
+        }
+    }
+    if (active != null) return active
+    val totalVoices = packs.sumOf { it.second.size }
+    val installedPacks = packs.count { modelProgress[it.first.id]?.status == ModelInstallStatus.INSTALLED }
+    return if (installedPacks > 0) {
+        "$installedPacks of ${packs.size} packs installed · $totalVoices voices"
+    } else {
+        "${packs.size} packs · $totalVoices voices"
+    }
+}
+
+@Composable
+private fun CollapsibleCategoryCard(
+    title: String,
+    ramBadge: String,
+    summary: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    highlighted: Boolean = false,
+    statusBadge: String? = null,
+    statusColor: Color = VsOk,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Surface(
+        color = VsCard,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, if (highlighted) VsAccent.copy(alpha = 0.75f) else VsBorder),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(title, color = VsText, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        if (!statusBadge.isNullOrBlank()) {
+                            Surface(
+                                color = statusColor.copy(alpha = 0.16f),
+                                shape = CircleShape,
+                            ) {
+                                Text(
+                                    statusBadge,
+                                    color = statusColor,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                    Text(summary, color = VsMuted, fontSize = 11.sp)
+                    Surface(
+                        color = VsRaised,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, VsBorder),
+                    ) {
+                        Text(
+                            "Recommended: $ramBadge",
+                            color = VsAccentLight,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+                Icon(
+                    if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                    tint = VsAccentLight,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = VsBorder.copy(alpha = 0.65f))
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        content = content,
+                    )
                 }
             }
         }
@@ -751,6 +936,9 @@ private fun VoicePackCard(
                     }
                     val unlockText = if (voices.size > 1) "1 download unlocks ${voices.size} voices" else "1 voice"
                     Text("$packSizeLabel · $unlockText", color = VsAccentLight, fontSize = 11.sp)
+                    if (spec.recommendedPhoneRam.isNotBlank()) {
+                        Text("Recommended: ${spec.recommendedPhoneRam}", color = VsOk, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    }
                     Text(spec.license, color = VsMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 when {

@@ -24,6 +24,7 @@ class VoiceCatalogAndSafetyTest {
             assertEquals("Expected 64-char SHA-256 for ${model.id}", 64, model.sha256?.length)
             assertTrue(model.archiveUrl.startsWith("https://"))
             assertTrue(model.archiveBytes > 10_000_000L)
+            assertTrue("Expected recommendedPhoneRam for ${model.id}", model.recommendedPhoneRam.isNotBlank())
         }
     }
 

@@ -139,6 +139,7 @@ data class VoiceModelSpec(
     val tokensFileName: String = "tokens.txt",
     val lexiconFileName: String = "",
     val qualityWarning: String? = null,
+    val recommendedPhoneRam: String = "",
 )
 
 /** User-facing voice entry decoupled from underlying model filenames. */
