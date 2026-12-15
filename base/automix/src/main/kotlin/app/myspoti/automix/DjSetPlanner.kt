@@ -95,6 +95,27 @@ private fun DjVibe.genreFit(genres: Set<String>, progress: Double): Double? {
     return listOfNotNull(energyFit, explicitMoodFit).maxOrNull()
 }
 
+/**
+ * Optional user-defined vibe curve for [DjSetPlanner.rankNext].
+ * [discoveryBias] shifts familiarity vs novelty: negative leans familiar, positive leans obscure.
+ */
+data class DjVibeSpec(
+    val id: String,
+    val displayName: String,
+    val startEnergy: Double,
+    val targetEnergy: Double,
+    val startBpm: Double,
+    val targetBpm: Double,
+    val discoveryBias: Double = 0.0,
+    val focusGenres: Set<String> = emptySet(),
+) {
+    val isGradual: Boolean
+        get() = abs(targetEnergy - startEnergy) >= 0.15 || abs(targetBpm - startBpm) >= 12.0
+
+    fun energyAt(progress: Double): Double = interpolate(startEnergy.coerceIn(0.0, 1.0), targetEnergy.coerceIn(0.0, 1.0), progress)
+    fun bpmAt(progress: Double): Double = interpolate(startBpm.coerceIn(60.0, 200.0), targetBpm.coerceIn(60.0, 200.0), progress)
+}
+
 /** Spotify's Web Player audio is not available to the local analyzer; its tracks remain handoffs. */
 enum class DjTrackSource { LOCAL_AUDIO, SPOTIFY_STREAM }
 
@@ -194,10 +215,15 @@ object DjSetPlanner {
         mixItUp: Boolean = false,
         modeProgress: Double = 1.0,
         allowHalfDouble: Boolean = true,
+        customVibe: DjVibeSpec? = null,
+        discoveryBias: Double = 0.0,
     ): List<DjRecommendation> {
-        val targetEnergy = vibe.energyAt(modeProgress)
-        val targetBpm = vibe.bpmAt(modeProgress)
-        val isGradual = vibe.settledVibe != null
+        val targetEnergy = customVibe?.energyAt(modeProgress) ?: vibe.energyAt(modeProgress)
+        val targetBpm = customVibe?.bpmAt(modeProgress) ?: vibe.bpmAt(modeProgress)
+        val labelName = (customVibe?.displayName ?: vibe.displayName).lowercase()
+        val isGradual = customVibe?.isGradual ?: (vibe.settledVibe != null)
+        val effectiveBias = ((customVibe?.discoveryBias ?: 0.0) + discoveryBias).coerceIn(-0.6, 0.6)
+        val focusGenres = customVibe?.focusGenres?.map { it.trim().lowercase() }?.filter(String::isNotBlank)?.toSet().orEmpty()
         val history = (recentEnergy + listOfNotNull(current?.energy))
             .filter { it.isFinite() }.map { it.coerceIn(0.0, 1.0) }.takeLast(HISTORY_WINDOW)
         val referenceEnergy = history.lastOrNull() ?: current?.energy
@@ -216,9 +242,9 @@ object DjSetPlanner {
                 val targetFit = (1.0 - abs(energy - targetEnergy)).coerceIn(0.0, 1.0)
                 parts += targetFit to if (isGradual) 0.44 else 0.35
                 reasons += when {
-                    abs(energy - targetEnergy) < 0.14 -> "fits the ${vibe.displayName.lowercase()} energy"
-                    referenceEnergy != null && abs(energy - targetEnergy) < abs(referenceEnergy - targetEnergy) -> "moves toward the ${vibe.displayName.lowercase()} energy"
-                    else -> "keeps the set near the ${vibe.displayName.lowercase()} energy"
+                    abs(energy - targetEnergy) < 0.14 -> "fits the $labelName energy"
+                    referenceEnergy != null && abs(energy - targetEnergy) < abs(referenceEnergy - targetEnergy) -> "moves toward the $labelName energy"
+                    else -> "keeps the set near the $labelName energy"
                 }
                 if (recentMean != null) {
                     val smoothness = (1.0 - abs(energy - recentMean)).coerceIn(0.0, 1.0)
@@ -258,11 +284,11 @@ object DjSetPlanner {
                 }
                 reasons += when {
                     priorBpm != null && isGradual && abs(bpm - targetBpm) < abs(priorBpm - targetBpm) ->
-                        "moves toward the ${vibe.displayName.lowercase()} tempo (${bpm.toInt()} BPM, $evidence)"
+                        "moves toward the $labelName tempo (${bpm.toInt()} BPM, $evidence)"
                     priorBpm != null && continuity >= 0.78 ->
                         "tempo sits close to the current track (${bpm.toInt()} BPM, $evidence)"
                     else ->
-                        "tempo suits the ${vibe.displayName.lowercase()} set (${bpm.toInt()} BPM, $evidence)"
+                        "tempo suits the $labelName set (${bpm.toInt()} BPM, $evidence)"
                 }
             }
 
@@ -274,8 +300,11 @@ object DjSetPlanner {
             }
 
             candidate.artistAffinity?.let { affinity ->
-                parts += affinity to if (mixItUp) 0.04 else 0.10
-                if (affinity >= 0.65) reasons += "artist connection"
+                val adjustedAffinity = if (effectiveBias > 0.0) 1.0 - affinity * effectiveBias.coerceAtMost(1.0) else affinity
+                val affinityWeight = ((if (mixItUp) 0.04 else 0.10) * (1.0 - effectiveBias * 0.6)).coerceIn(0.02, 0.18)
+                parts += adjustedAffinity.coerceIn(0.0, 1.0) to affinityWeight
+                if (effectiveBias >= 0.25 && affinity < 0.45) reasons += "deeper cut discovery"
+                else if (affinity >= 0.65) reasons += "artist connection"
             }
             val currentArtists = current?.artistIds.orEmpty()
             if (currentArtists.isNotEmpty() && candidate.artistIds.isNotEmpty()) {
@@ -286,11 +315,17 @@ object DjSetPlanner {
             val candidateGenres = candidate.genres.map { it.lowercase() }.toSet()
             vibe.genreFit(candidateGenres, modeProgress)?.let { fit ->
                 parts += fit to 0.18
-                reasons += "artist genre hints suit the ${vibe.displayName.lowercase()} mood"
+                reasons += "artist genre hints suit the $labelName mood"
+            }
+            if (focusGenres.isNotEmpty() && candidateGenres.isNotEmpty()) {
+                val focusHit = candidateGenres.any { cg -> focusGenres.any { fg -> cg.contains(fg) || fg.contains(cg) } }
+                parts += (if (focusHit) 1.0 else 0.15) to 0.22
+                if (focusHit) reasons += "matches focus genre"
             }
             if (currentGenres.isNotEmpty() && candidateGenres.isNotEmpty()) {
                 val overlap = currentGenres.intersect(candidateGenres).size.toDouble() / currentGenres.union(candidateGenres).size
-                parts += overlap to if (mixItUp) 0.03 else 0.10
+                val overlapWeight = ((if (mixItUp) 0.03 else 0.10) * (1.0 - effectiveBias * 0.5)).coerceIn(0.02, 0.16)
+                parts += overlap to overlapWeight
                 if (overlap >= 0.5) reasons += "shares a genre with what's playing"
             }
 
@@ -304,9 +339,10 @@ object DjSetPlanner {
             // weights so Spotify candidates can still rank on metadata or listener feedback.
             val weight = parts.sumOf { it.second }
             val baseScore = if (weight > 0.0) parts.sumOf { it.first * it.second } / weight else UNKNOWN_FEATURE_SCORE
+            val recentPenaltyScale = (1.0 + effectiveBias * 0.5).coerceIn(0.5, 1.5)
             val recentArtistPenalty = when {
-                candidate.artistIds.intersect(recentArtistIds).isNotEmpty() -> if (mixItUp) 0.24 else 0.14
-                candidate.artistIds.intersect(olderArtistIds).isNotEmpty() -> OLDER_ARTIST_PENALTY
+                candidate.artistIds.intersect(recentArtistIds).isNotEmpty() -> (if (mixItUp) 0.24 else 0.14) * recentPenaltyScale
+                candidate.artistIds.intersect(olderArtistIds).isNotEmpty() -> OLDER_ARTIST_PENALTY * recentPenaltyScale
                 else -> 0.0
             }
             val albumPenalty = if (currentAlbum.isNotEmpty() && candidate.album.trim().lowercase() == currentAlbum) {

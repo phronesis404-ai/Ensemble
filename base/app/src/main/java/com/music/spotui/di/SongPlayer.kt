@@ -2176,6 +2176,7 @@ object SongPlayer {
     /** [by]: who asked, for the diagnostic (the app's screens, the media session, an extension...). */
     fun play(by: String = "user") {
         AppLog.d("play asked by $by")
+        app.ensemble.zeekvoice.ZeekSpeechController.peek()?.notifyUserControlInteraction()
         if (by != BY_CALL) callPause.userActed()
         userActed()
         if (routing) return // the song asked for starts by itself
@@ -2246,6 +2247,7 @@ object SongPlayer {
     }
 
     fun pause(by: String = "user") {
+        app.ensemble.zeekvoice.ZeekSpeechController.peek()?.notifyUserControlInteraction()
         if (by != BY_CALL) callPause.userActed()
         AppLog.d("pause asked by $by")
         userActed()
@@ -2905,6 +2907,7 @@ object SongPlayer {
     private fun seekHeld(uri: String) = uri == seekUri && SystemClock.elapsedRealtime() < seekUntil
 
     fun seekTo(ms: Long) {
+        app.ensemble.zeekvoice.ZeekSpeechController.peek()?.notifyUserControlInteraction()
         invalidateHandoff()
         if (LocalPlayer.active.value) { LocalPlayer.seekTo(ms); return }
         cancelBurst()

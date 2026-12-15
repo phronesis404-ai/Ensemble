@@ -21,7 +21,9 @@ object ZeekSetStore {
     val active = mutableStateOf(false)
     val standaloneContext = mutableStateOf(false)
     val vibe = mutableStateOf(DjVibe.CHILL)
+    val discoveryBias = mutableStateOf(0.0)
     val feedback = mutableStateOf(ZeekFeedback())
+    val reasonTags = androidx.compose.runtime.mutableStateMapOf<String, List<String>>()
     var contextTrackId: String = ""
         private set
     var seedTrackId: String = ""
@@ -207,6 +209,25 @@ object ZeekSetStore {
 
     @Synchronized
     fun resetDiscoveryRound() { discoveryRound = 0 }
+
+    @Synchronized
+    fun setDiscoveryBias(bias: Double) {
+        discoveryBias.value = bias.coerceIn(-0.5, 0.5)
+    }
+
+    @Synchronized
+    fun setReasonTags(trackId: String, tags: List<String>) {
+        if (trackId.isNotBlank() && tags.isNotEmpty()) {
+            reasonTags[trackId] = tags.take(2)
+        }
+    }
+
+    fun reasonTagsFor(trackId: String): List<String> = reasonTags[trackId].orEmpty()
+
+    @Synchronized
+    fun clearReasonTags() {
+        reasonTags.clear()
+    }
 
     /** Keep the stored DJ candidate order aligned when the user drags rows in the queue. */
     @Synchronized

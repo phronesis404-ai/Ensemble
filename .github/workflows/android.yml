@@ -39,7 +39,7 @@ jobs:
       - name: Unit tests
         run: |
           set +e
-          ./gradlew :app:testDebugUnitTest :host-android:testDebugUnitTest :extensions:test :api-spotify:test :host-cdp:test > "$RUNNER_TEMP/zeek-tests.log" 2>&1
+          ./gradlew :app:testDebugUnitTest :zeek-voice:testDebugUnitTest :host-android:testDebugUnitTest :extensions:test :api-spotify:test :host-cdp:test > "$RUNNER_TEMP/zeek-tests.log" 2>&1
           status=$?
           set -e
           if [ "$status" -ne 0 ]; then

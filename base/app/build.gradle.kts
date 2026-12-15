@@ -181,6 +181,8 @@ dependencies {
     implementation(project(":catalog"))
     // Passing the setup to another of the user's devices by QR code, over the local network.
     implementation(project(":pass"))
+    // Zeek Voice Studio: local/offline speech synthesis, model management, commentary policy, custom voice recording.
+    implementation(project(":zeek-voice"))
     // The queue's drag and drop (Apache-2.0): the row carried stays in the list, auto-scroll at the edges.
     implementation("sh.calvin.reorderable:reorderable:3.1.0")
     // Jam: scan the invite QR code (Google code scanner, no camera permission).

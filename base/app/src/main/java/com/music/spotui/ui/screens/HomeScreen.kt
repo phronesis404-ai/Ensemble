@@ -384,17 +384,41 @@ private fun HomeShortcutGrid(navController: NavController, items: List<HomeItem>
                                 contentDescription = "",
                             )
                         }
-                        Text(
-                            text = item.name,
-                            color = AppText,
-                            fontSize = 12.sp,
-                            lineHeight = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            // Two balanced lines ("Daily / Mix 2") rather than a lone "2" under the rest.
-                            style = androidx.compose.ui.text.TextStyle(lineBreak = androidx.compose.ui.text.style.LineBreak.Heading),
-                            modifier = Modifier.padding(8.dp, 4.dp),
-                        )
+                        if (item is HomeItem.Zeek) {
+                            Column(modifier = Modifier.padding(8.dp, 4.dp)) {
+                                Text(
+                                    text = item.name,
+                                    color = AppText,
+                                    fontSize = 12.sp,
+                                    lineHeight = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                                if (com.music.spotui.zeek.ZeekTimeAware.enabled.value) {
+                                    Text(
+                                        text = com.music.spotui.zeek.ZeekTimeAware.shortLabel(),
+                                        color = AppMuted,
+                                        fontSize = 10.sp,
+                                        lineHeight = 11.sp,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = item.name,
+                                color = AppText,
+                                fontSize = 12.sp,
+                                lineHeight = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                // Two balanced lines ("Daily / Mix 2") rather than a lone "2" under the rest.
+                                style = androidx.compose.ui.text.TextStyle(lineBreak = androidx.compose.ui.text.style.LineBreak.Heading),
+                                modifier = Modifier.padding(8.dp, 4.dp),
+                            )
+                        }
                     }
                 }
                 repeat(cols - rowItems.size) { Spacer(modifier = Modifier.weight(1f)) }

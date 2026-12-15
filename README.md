@@ -46,7 +46,9 @@
 
 ## Why Ensemble?
 
-- **🎧 Zeek DJ** — Build and steer a live 8-track queue right inside the player with six mood modes (`Chill`, `Workout`, `Ascend`, `Descend`, `Night drive`, `Party`). Likes and dislikes persist on-device, disliked tracks stay blocked, `Ascend`/`Descend` follow smooth BPM ramps and swap automatically into `Workout`/`Chill`, and optional offline voice commentary keeps the session flowing.
+- **🎧 Zeek DJ 2.0** — Build and steer a live 8-track queue right inside the player with six mood modes (`Chill`, `Workout`, `Ascend`, `Descend`, `Night drive`, `Party`) plus your own **Custom Vibe Builder** (start/target BPM & energy curves, discovery bias, focus genres). See compact **"Why this track?"** reason pills, steer live toward more familiar or obscure picks, save any Zeek set straight to a Spotify playlist, share a 1080×1920 session recap card with its BPM flow arc, and link Sleep Timer wind-down to `Descend`.
+- **🎙️ Zeek Voice Studio (`:zeek-voice`)** — Optional offline DJ commentary with a dedicated Voice Studio sheet, conversational radio-host timing (anti-repeat, cooldowns, pause/seek suppression), independent music ducking, and app-private resumable model storage (zero models bundled in the APK). Supports Kokoro-82M / Piper catalogs via a runtime-safe `sherpa-onnx` bridge decoupled from AutoMix's ONNX Runtime `1.32.0`, offline Android system TTS fallback, and local custom voice recording/import (permission asked only on tap; own/permitted voices only).
+- **🧩 Daily-driver launch hooks & Backup** — Upgraded resizable Now Playing widget (with `ZK` quick launch), compact 2×1 Zeek DJ widget, Android Quick Settings tile, launcher app shortcuts (`Start Zeek DJ`, `Liked Songs`, `Search`), toggleable time-aware Zeek Home hint, and local JSON Backup & Restore (excludes passwords, tokens, and media).
 - **🪟 Two polished looks** — Switch anytime between **Immersive** (Liquid Glass tab bar & mini-player, album-tinted backdrops, ported from [BitChord](https://github.com/kushagrasinghx/BitChord)) and **Classic**.
 - **⚡ Signed auto-updates** — Get update prompts right inside the app with release notes for every build and install updates in place without uninstalling (from `v1.0.4+`).
 - **🎵 Full Spotify library & playback** — Home, Search, Browse, New releases, folders, playlists, podcasts & audiobooks, Spotify Connect, Jam, and Android Auto.
@@ -122,7 +124,8 @@ cd base
 
 | Module | Role |
 |---|---|
-| `:app` | Compose UI (Immersive & Classic), Zeek DJ screens/replenisher, Android TV UI |
+| `:app` | Compose UI (Immersive & Classic), Zeek DJ screens/replenisher, widgets/QS tile/shortcuts, Android TV UI |
+| `:zeek-voice` | Offline Zeek Voice Studio (`VoiceRepository`, resumable SHA-256 `VoiceModelManager`, `sherpa-onnx` bridge + system fallback, `ZeekCommentaryPolicy`, `VoiceAudioOutput`, local sample recorder) |
 | `:automix` | Pure Kotlin beat analysis, `DjSetPlanner` / `DjVibe` mood curves, cue planning |
 | `:api` / `:api-spotify` / `:api-ytmusic` / `:api-web` | Shared contracts, Spotify Web Player API, YouTube Music, web bridge |
 | `:host-android` / `:host-cdp` | Playback service, media session, Android Auto, desktop test harness |

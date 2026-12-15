@@ -23,6 +23,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 object ZeekDjReplenisher {
     private val refillLock = Mutex()
     @Volatile private var started = false
+    @Volatile private var lastAnnouncedTrackId = ""
+    @Volatile private var lastAnnouncedBpm: Int? = null
 
     fun start(context: Context) {
         ZeekSetStore.init(context)
@@ -34,8 +36,26 @@ object ZeekDjReplenisher {
                 snapshotFlow { Triple(SongPlayer.engineQueue.value, ZeekSetStore.active.value, LocalPlayer.active.value) }
                     .collect { (queue, active, localActive) ->
                         if (active && !localActive) {
-                            val currentId = queue.current?.spotifyTrackId.orEmpty()
+                            val currentSong = queue.current
+                            val currentId = currentSong?.spotifyTrackId.orEmpty()
                             ZeekSetStore.recordPlayedTrackForArc(currentId)
+                            if (currentId.isNotBlank() && currentId != lastAnnouncedTrackId && currentSong != null) {
+                                val nextBpm = ZeekTempo.known[currentId]?.bpm?.toInt()
+                                val prevBpm = lastAnnouncedBpm
+                                lastAnnouncedTrackId = currentId
+                                lastAnnouncedBpm = nextBpm
+                                app.ensemble.zeekvoice.ZeekSpeechController.peek()?.speakEvent(
+                                    app.ensemble.zeekvoice.CommentaryContext(
+                                        trigger = app.ensemble.zeekvoice.CommentaryTrigger.TRACK_START,
+                                        trackTitle = currentSong.title,
+                                        artistName = currentSong.singer,
+                                        vibeName = CustomVibeStore.activeCustomVibe()?.displayName ?: ZeekSetStore.vibe.value.displayName,
+                                        bpm = nextBpm,
+                                        previousBpm = prevBpm,
+                                        isPaused = !SongPlayer.isPlaying(),
+                                    ),
+                                )
+                            }
                             val upcoming = queue.queued.size + queue.nextUp.size
                             if (upcoming < ZeekSetStore.MAX_SET_SIZE && ZeekSetStore.shouldRefillForTrack(currentId)) {
                                 refillLock.withLock { refill(context.applicationContext) }
@@ -116,7 +136,7 @@ object ZeekDjReplenisher {
                             externalBpmSource = currentTempo?.source?.takeIf { useExternalTempo },
                             album = current.album,
                         )
-                        val next = DjSetPlanner.rankNext(
+                        val rankedRec = DjSetPlanner.rankNext(
                             current = currentCandidate,
                             candidates = djPool(candidates.map { it.second }, currentCandidate, queuedArtistUse),
                             vibe = ZeekSetStore.vibe.value,
@@ -128,7 +148,13 @@ object ZeekDjReplenisher {
                             mixItUp = false,
                             modeProgress = ZeekSetStore.arcProgressForAppend(upcoming),
                             allowHalfDouble = allowHalfDouble,
-                        ).firstOrNull()?.track?.id
+                            customVibe = CustomVibeStore.activeCustomVibe(),
+                            discoveryBias = ZeekSetStore.discoveryBias.value,
+                        ).firstOrNull()
+                        val next = rankedRec?.track?.id
+                        if (rankedRec != null && next != null) {
+                            ZeekSetStore.setReasonTags(next, compactReasonTags(rankedRec.reasons))
+                        }
                         val selected = candidates.firstOrNull { it.second.id == next }?.first
                         if (selected != null) return@withContext selected
                     }

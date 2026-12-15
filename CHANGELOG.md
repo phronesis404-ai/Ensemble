@@ -2,6 +2,31 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.2.0
+
+The full pre-launch feature release combining the DJ back-button fix, **Zeek Voice Studio**, **Zeek DJ 2.0**, and **daily-driver launch hooks**. From here forward, progressing `1.2.x` releases focus on bug fixes and tuning.
+
+- **Fixed DJ page back-button trap:** `MyNavHost` now always keeps **Home** at the bottom of the back stack (even when resuming an active DJ session or launching from a shortcut/tile/widget), and both `ZeekScreen` and `ImmersiveZeekScreen` use `BackHandler` + safe `Home` fallback so pressing Back never exits the app or forces clearing app data.
+- **Zeek Voice Studio (`:zeek-voice` module):**
+  - Dedicated Voice Studio sheet with voice browsing, previews, speech pace/pitch controls, commentary frequency (`Off`, `Light`, `Balanced`, `Talkative`), and app-private model storage (`filesDir/zeek-voice/`, preserved across cache clears & updates).
+  - Resumable model downloader with SHA-256 verification and ZipSlip-safe `.tar.bz2`/`.tar.gz`/`.zip` extraction for Kokoro-82M (FP32 recommended + flagged INT8 option), Piper lightweight fallback, and experimental Pocket TTS.
+  - Runtime-safe `sherpa-onnx` bridge decoupled from AutoMix's `onnxruntime-android:1.32.0` so Beat This analysis never crashes from duplicate `libonnxruntime.so` conflicts; falls back cleanly to offline Android system voices until an aligned native runtime build is enabled.
+  - Conversational radio-host `ZeekCommentaryPolicy` (anti-repeat history, cooldowns, pause/seek/control-tap suppression) + app-scoped `ZeekSpeechController` (stays alive after leaving the Zeek screen) + `VoiceAudioOutput` with `AudioFocus` and independent `LocalPlayer` ducking.
+  - Local custom voice recording (`RECORD_AUDIO` requested only on tap), WAV import, leading/trailing silence trimming, preview playback, and profile management.
+- **Zeek DJ 2.0:**
+  - **Custom Vibe Builder** (`DjVibeSpec`: custom start/target BPM & energy curves, discovery bias, focus genres).
+  - **Save Zeek Set as Playlist** (one tap to save the active set to Spotify).
+  - **"Why this track?"** compact reason tags on upcoming rows, live steering (**More familiar**, **More obscure**, **Reset curve**), and **Taste History Manager** (view/remove individual likes & dislikes).
+  - **Zeek-linked Sleep Wind-Down** option inside the Sleep Timer sheet (switches active DJ mode to `Descend` with a gentle sign-off).
+- **Daily-Driver Polish & Launch Hooks:**
+  - Upgraded **Now Playing Widget** (resizable + quick `ZK` launch button) and new compact **Zeek DJ Widget** (2×1).
+  - Android **Quick Settings Tile** for Zeek DJ (`ZeekTileService`).
+  - Launcher long-press **App Shortcuts** (`Start Zeek DJ`, `Liked Songs`, `Search`).
+  - **Shareable Zeek Session Card** (1080×1920 PNG recap with BPM flow arc sparkline and top tracks).
+  - **Backup & Restore (JSON)** in Settings for custom vibes, taste history, Voice Studio settings, Zeek preferences, and radio favorites (zero passwords or tokens).
+  - **Time-aware Zeek Home chip** (local-clock subtitle, toggleable).
+- **Repo Hygiene:** Added structured GitHub bug report & feature request issue templates linking Discord.
+
 ## 1.0.7
 
 - **In-app auto-updater fix**: stream downloaded APKs directly into Android's `PackageInstaller` session instead of writing a temporary file to `cache/updates/myspoti-*.apk` first. Fixes `open failed: ENOENT (No such file or directory)` when `cacheDir` is missing or evicted during updates, cuts temporary storage in half, and removes the stale `myspoti` filename.

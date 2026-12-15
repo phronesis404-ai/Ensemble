@@ -375,19 +375,43 @@ private fun ShortcutGrid(navController: NavController, items: List<HomeItem>, pl
                                 border = false,
                             )
                         }
-                        Text(
-                            text = item.name,
-                            style = Immersive.Subhead.copy(
-                                color = if (playing) Immersive.Accent else Immersive.Text,
-                                fontWeight = FontWeight.SemiBold,
-                                lineHeight = 17.sp,
-                                // Two balanced lines rather than a lone word under the rest.
-                                lineBreak = androidx.compose.ui.text.style.LineBreak.Heading,
-                            ),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 10.dp).weight(1f),
-                        )
+                        if (item is HomeItem.Zeek) {
+                            Column(modifier = Modifier.padding(horizontal = 10.dp).weight(1f)) {
+                                Text(
+                                    text = item.name,
+                                    style = Immersive.Subhead.copy(
+                                        color = if (playing) Immersive.Accent else Immersive.Text,
+                                        fontWeight = FontWeight.SemiBold,
+                                        lineHeight = 16.sp,
+                                        lineBreak = androidx.compose.ui.text.style.LineBreak.Heading,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (com.music.spotui.zeek.ZeekTimeAware.enabled.value) {
+                                    Text(
+                                        text = com.music.spotui.zeek.ZeekTimeAware.shortLabel(),
+                                        style = Immersive.Caption.copy(color = Immersive.TextSecondary),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = item.name,
+                                style = Immersive.Subhead.copy(
+                                    color = if (playing) Immersive.Accent else Immersive.Text,
+                                    fontWeight = FontWeight.SemiBold,
+                                    lineHeight = 17.sp,
+                                    // Two balanced lines rather than a lone word under the rest.
+                                    lineBreak = androidx.compose.ui.text.style.LineBreak.Heading,
+                                ),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp).weight(1f),
+                            )
+                        }
                     }
                 }
                 repeat(cols - rowItems.size) { Box(Modifier.weight(1f)) }

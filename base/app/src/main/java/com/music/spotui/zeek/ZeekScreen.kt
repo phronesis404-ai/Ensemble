@@ -2,6 +2,7 @@
 package com.music.spotui.zeek
 
 import android.content.ActivityNotFoundException
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -9,6 +10,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,14 +33,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.runtime.collectAsState
+import app.myspoti.automix.DjVibeSpec
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -161,14 +170,27 @@ fun ZeekScreen(navController: NavController) {
     var showVibePicker by remember { mutableStateOf(false) }
     var showTempoDialog by remember { mutableStateOf(false) }
     var showVoiceDialog by remember { mutableStateOf(false) }
-    val selectedVoice by vm.selectedVoice
-    val voiceRate by vm.voiceRate
+    var showCustomVibeBuilder by remember { mutableStateOf(false) }
+    var editingCustomVibe by remember { mutableStateOf<DjVibeSpec?>(null) }
+    var showTasteManager by remember { mutableStateOf(false) }
+    val customVibes by CustomVibeStore.vibes.collectAsState()
+    val activeCustomId by CustomVibeStore.activeCustomId.collectAsState()
+    val activeVibeLabel = customVibes.firstOrNull { it.id == activeCustomId }?.displayName ?: vibe.displayName
+    val pendingStartDj by AppLaunchBridge.pendingStartDj.collectAsState()
     val likedCurrent = current.id.isNotBlank() && current.id in feedback.likedTracks
     val dislikedCurrent = current.id.isNotBlank() && current.id in feedback.dislikedTracks
+
+    BackHandler { AppLaunchBridge.exitZeekSafely(navController) }
 
     val npTitle by Graph.currentSongState.title
     val npArtist by Graph.currentSongState.singer
     LaunchedEffect(SongPlayer.currentTrackId, npTitle, npArtist) { vm.loadIfNeeded(context) }
+    LaunchedEffect(pendingStartDj, current.id, loading) {
+        if (pendingStartDj && current.id.isNotBlank() && !loading) {
+            AppLaunchBridge.pendingStartDj.value = false
+            if (!djActive) vm.startDjMode(context)
+        }
+    }
 
     if (showTempoDialog) {
         ZeekTempoDialog(
@@ -178,11 +200,27 @@ fun ZeekScreen(navController: NavController) {
     }
 
     if (showVoiceDialog) {
-        ZeekVoiceDialog(
-            vm = vm,
-            selectedVoice = selectedVoice,
-            voiceRate = voiceRate,
+        ZeekVoiceStudioSheet(
+            currentTrackTitle = current.title,
             onDismiss = { showVoiceDialog = false },
+        )
+    }
+
+    if (showCustomVibeBuilder) {
+        CustomVibeBuilderDialog(
+            initial = editingCustomVibe,
+            onDismiss = { showCustomVibeBuilder = false; editingCustomVibe = null },
+            onSave = { saved -> vm.chooseCustomVibe(saved, context) },
+            onDelete = { id -> vm.deleteCustomVibe(id) },
+        )
+    }
+
+    if (showTasteManager) {
+        ZeekTasteManagerDialog(
+            feedback = feedback,
+            onRemove = vm::removeFeedbackTrack,
+            onClearAll = vm::resetFeedback,
+            onDismiss = { showTasteManager = false },
         )
     }
 
@@ -202,7 +240,7 @@ fun ZeekScreen(navController: NavController) {
                     )
                     Spacer(Modifier.height(10.dp))
                     DjVibe.zeekModes.forEach { option ->
-                        val selected = option == vibe
+                        val selected = activeCustomId == null && option == vibe
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -233,6 +271,55 @@ fun ZeekScreen(navController: NavController) {
                             )
                         }
                     }
+                    if (customVibes.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text("Custom vibes", fontSize = 11.sp, color = DjAccentLight, fontWeight = FontWeight.Bold)
+                        customVibes.forEach { spec ->
+                            val selected = activeCustomId == spec.id
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (selected) DjAccentSoft else Color.Transparent)
+                                    .clickable {
+                                        vm.chooseCustomVibe(spec, context)
+                                        showVibePicker = false
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(
+                                    selected = selected,
+                                    onClick = {
+                                        vm.chooseCustomVibe(spec, context)
+                                        showVibePicker = false
+                                    },
+                                    colors = RadioButtonDefaults.colors(selectedColor = DjAccent, unselectedColor = DjMuted),
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(spec.displayName, color = if (selected) DjText else DjMuted, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                                    Text("${spec.startBpm.toInt()}→${spec.targetBpm.toInt()} BPM", color = DjMuted, fontSize = 10.sp)
+                                }
+                                TextButton(onClick = {
+                                    showVibePicker = false
+                                    editingCustomVibe = spec
+                                    showCustomVibeBuilder = true
+                                }) { Text("Edit", color = DjAccentLight, fontSize = 11.sp) }
+                            }
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            showVibePicker = false
+                            editingCustomVibe = null
+                            showCustomVibeBuilder = true
+                        },
+                        modifier = Modifier.padding(top = 4.dp),
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, tint = DjAccentLight, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Create custom vibe", color = DjAccentLight, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             },
             confirmButton = {
@@ -262,7 +349,7 @@ fun ZeekScreen(navController: NavController) {
                     .padding(horizontal = 8.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = { navController.popBackStack() }) {
+                IconButton(onClick = { AppLaunchBridge.exitZeekSafely(navController) }) {
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = stringResource(R.string.zeek_back),
@@ -401,7 +488,7 @@ fun ZeekScreen(navController: NavController) {
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Text(
-                                    "Vibe · ${vibe.displayName}",
+                                    "Vibe · $activeVibeLabel",
                                     color = DjAccentLight,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -445,12 +532,27 @@ fun ZeekScreen(navController: NavController) {
                             ) {
                                 Icon(
                                     Icons.Rounded.RecordVoiceOver,
-                                    contentDescription = stringResource(R.string.zeek_voice),
+                                    contentDescription = stringResource(R.string.zeek_voice_studio),
                                     tint = if (vm.voiceEnabled.value) DjAccentLight else DjMuted,
                                     modifier = Modifier.size(15.dp),
                                 )
                             }
                         }
+                    }
+                }
+
+                item(key = "steering-actions") {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ZeekMiniPill("More familiar", null) { vm.steerDiscovery(-0.25, context) }
+                        ZeekMiniPill("More obscure", null) { vm.steerDiscovery(0.25, context) }
+                        ZeekMiniPill("Reset curve", null) { vm.resetCurve(context) }
+                        ZeekMiniPill(stringResource(R.string.zeek_save_playlist), Icons.Rounded.PlaylistAdd) { vm.saveSetAsPlaylist(context) }
+                        ZeekMiniPill(stringResource(R.string.zeek_share_session), Icons.Rounded.Share) { vm.shareSessionCard(context) }
+                        ZeekMiniPill("Taste", Icons.Rounded.Tune) { showTasteManager = true }
                     }
                 }
 
@@ -743,7 +845,40 @@ private fun UpcomingTrackRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val tags = ZeekSetStore.reasonTagsFor(item.song.spotifyTrackId)
+                if (tags.isNotEmpty()) {
+                    Text(
+                        tags.joinToString(" · "),
+                        color = DjAccentLight.copy(alpha = 0.85f),
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun ZeekMiniPill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    onClick: () -> Unit,
+) {
+    Surface(
+        color = DjSurface,
+        shape = RoundedCornerShape(50),
+        border = BorderStroke(0.5.dp, DjBorder),
+        modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onClick),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (icon != null) Icon(icon, contentDescription = null, tint = DjAccentLight, modifier = Modifier.size(14.dp))
+            Text(label, color = DjText, fontSize = 11.sp, fontWeight = FontWeight.Medium)
         }
     }
 }
@@ -925,80 +1060,5 @@ private fun ZeekTempoDialog(onDismiss: () -> Unit, onChanged: () -> Unit) {
                 onDismiss()
             }) { Text("Done", color = DjAccentLight, fontWeight = FontWeight.Bold) }
         },
-    )
-}
-
-@Composable
-private fun ZeekVoiceDialog(vm: ZeekViewModel, selectedVoice: String, voiceRate: Float, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = DjSurface,
-        titleContentColor = DjText,
-        textContentColor = DjMuted,
-        title = { Text("Zeek’s voice", fontWeight = FontWeight.Bold) },
-        text = {
-            Column {
-                Row(
-                    Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.zeek_voice), color = DjText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                        Text(stringResource(R.string.zeek_voice_desc), color = DjMuted, fontSize = 11.sp)
-                    }
-                    Switch(
-                        checked = vm.voiceEnabled.value,
-                        onCheckedChange = vm::setVoice,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = DjAccent,
-                            uncheckedThumbColor = DjMuted,
-                            uncheckedTrackColor = DjRaised,
-                        ),
-                    )
-                }
-                Text(stringResource(R.string.zeek_voice_data_desc), style = MaterialTheme.typography.bodySmall, color = DjMuted)
-                Spacer(Modifier.height(10.dp))
-                vm.voiceNames.take(5).forEach { voice ->
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { vm.selectVoice(voice.name) }.padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = selectedVoice == voice.name,
-                            onClick = { vm.selectVoice(voice.name) },
-                            colors = RadioButtonDefaults.colors(selectedColor = DjAccent, unselectedColor = DjMuted),
-                        )
-                        Column {
-                            Text(voice.localeLabel, fontWeight = FontWeight.SemiBold, color = DjText)
-                            Text("Installed · offline · quality ${voice.quality}", style = MaterialTheme.typography.labelSmall, color = DjMuted)
-                        }
-                    }
-                }
-                Text(
-                    "Speech pace (${"%.2f".format(voiceRate)}x)",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = DjText,
-                    modifier = Modifier.padding(top = 10.dp),
-                )
-                Slider(
-                    value = voiceRate,
-                    onValueChange = vm::setVoiceRate,
-                    valueRange = 0.75f..1.25f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = DjAccentLight,
-                        activeTrackColor = DjAccent,
-                        inactiveTrackColor = DjBorder,
-                    ),
-                )
-                TextButton(onClick = {
-                    try { context.startActivity(vm.speaker.installVoiceDataIntent()) }
-                    catch (_: ActivityNotFoundException) { /* Device has no system voice-data installer. */ }
-                }) { Text(stringResource(R.string.zeek_voice_data), color = DjAccentLight) }
-                TextButton(onClick = vm::testVoice) { Text(stringResource(R.string.zeek_voice_say), color = DjAccentLight) }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done", color = DjAccentLight, fontWeight = FontWeight.Bold) } },
     )
 }

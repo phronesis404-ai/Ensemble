@@ -899,6 +899,11 @@ internal fun StoragePage(back: () -> Unit) {
                 )
             }
         }
+        immersiveGroup("backup", header = "Zeek & Backup") {
+            row {
+                com.music.spotui.ui.components.BackupAndVoiceSettingsRows()
+            }
+        }
         if (com.music.spotui.data.offline.OfflineStore.tracks.isNotEmpty()) immersiveGroup("remove") {
             row {
                 ImmersiveGroupRow(

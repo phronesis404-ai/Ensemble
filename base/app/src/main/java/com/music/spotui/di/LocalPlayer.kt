@@ -1675,8 +1675,20 @@ object LocalPlayer {
         if (p.playbackState == Player.STATE_IDLE && p.mediaItemCount > 0) { log("resume after an error: preparing again"); p.prepare() }
         p.play()
     }
+    @Volatile private var baseGain: Float = 1f
+    @Volatile private var voiceDuckGain: Float = 1f
+
     /** The sleep timer's fade: the player's volume (a crossfade owns it while it runs, the fade then goes on after it). */
-    fun setGain(gain: Float) { if (outgoing == null && mix == null) exo?.volume = gain }
+    fun setGain(gain: Float) {
+        baseGain = gain.coerceIn(0f, 1f)
+        if (outgoing == null && mix == null) exo?.volume = (baseGain * voiceDuckGain).coerceIn(0f, 1f)
+    }
+
+    /** Temporary music ducking while Zeek speaks; independent of sleep timer and crossfade state. */
+    fun setVoiceDuckGain(gain: Float) {
+        voiceDuckGain = gain.coerceIn(0.15f, 1f)
+        exo?.volume = (baseGain * voiceDuckGain).coerceIn(0f, 1f)
+    }
     fun pause() { if (CastPlayback.active) CastPlayback.pause() else exo?.pause() }
     private var lastNextAtMs = 0L
     fun next() {

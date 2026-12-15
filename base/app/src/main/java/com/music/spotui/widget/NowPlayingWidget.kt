@@ -84,6 +84,14 @@ class NowPlayingWidget : AppWidgetProvider() {
                 setOnClickPendingIntent(R.id.widget_previous, action(context, ACTION_PREVIOUS, 1))
                 setOnClickPendingIntent(R.id.widget_play, action(context, ACTION_TOGGLE, 2))
                 setOnClickPendingIntent(R.id.widget_next, action(context, ACTION_NEXT, 3))
+                val zeekIntent = android.content.Intent(context, app.myspoti.MainActivity::class.java).apply {
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    putExtra(com.music.spotui.zeek.AppLaunchBridge.EXTRA_DEST, com.music.spotui.zeek.AppLaunchBridge.DEST_ZEEK)
+                }
+                setOnClickPendingIntent(
+                    R.id.widget_zeek,
+                    PendingIntent.getActivity(context, 5, zeekIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT),
+                )
                 val open = context.packageManager.getLaunchIntentForPackage(context.packageName)
                 if (open != null) setOnClickPendingIntent(R.id.widget_root,
                     PendingIntent.getActivity(context, 4, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))

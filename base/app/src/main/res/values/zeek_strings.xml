@@ -34,4 +34,18 @@
     <string name="zeek_bpm_verified">%1$d BPM · verified</string>
     <string name="zeek_bpm_unavailable">BPM unavailable for this stream</string>
     <string name="zeek_key_unknown">Key not available</string>
+    <string name="zeek_widget_description">Launch Zeek DJ with your active or time-of-day vibe.</string>
+    <string name="shortcut_zeek_short">Zeek DJ</string>
+    <string name="shortcut_zeek_long">Start Zeek DJ</string>
+    <string name="shortcut_liked_short">Liked Songs</string>
+    <string name="shortcut_liked_long">Open Liked Songs</string>
+    <string name="shortcut_search_short">Search</string>
+    <string name="shortcut_search_long">Search music</string>
+    <string name="zeek_save_playlist">Save set</string>
+    <string name="zeek_share_session">Share card</string>
+    <string name="zeek_wind_down_toggle">Wind down with Zeek (ease tempo down)</string>
+    <string name="zeek_voice_studio">Voice Studio</string>
+    <string name="zeek_backup_export">Export backup (JSON)</string>
+    <string name="zeek_backup_import">Restore backup (JSON)</string>
+    <string name="zeek_backup_detail">Custom vibes, Zeek taste history, Voice Studio preferences, and radio favorites. No passwords or tokens.</string>
 </resources>
