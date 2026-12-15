@@ -188,7 +188,7 @@ object VoiceCatalog {
             languageTag = "it",
             languageLabel = "Italian",
             engine = VoiceEngineType.KOKORO,
-            speakerId = 44, // im_nicola
+            speakerId = 36, // im_nicola
             modelId = MODEL_KOKORO_FP32,
             license = "Apache-2.0",
             accentTag = "Measured",
@@ -200,7 +200,7 @@ object VoiceCatalog {
             languageTag = "pt-BR",
             languageLabel = "Portuguese (BR)",
             engine = VoiceEngineType.KOKORO,
-            speakerId = 45, // pf_dora
+            speakerId = 42, // pf_dora
             modelId = MODEL_KOKORO_FP32,
             license = "Apache-2.0",
             accentTag = "Upbeat",

@@ -68,4 +68,30 @@ class VoiceCatalogAndSafetyTest {
             tmp.delete()
         }
     }
+
+    @Test fun kokoroLangMappingAndSpeakerIdsMatchUpstreamV10() {
+        assertEquals("en-us", SherpaOnnxVoiceEngine.DEFAULT_KOKORO_LANG)
+        assertEquals("en-gb", SherpaOnnxVoiceEngine.kokoroLangFor("en-GB"))
+        assertEquals("en-gb", SherpaOnnxVoiceEngine.kokoroLangFor("en_gb"))
+        assertEquals("en-us", SherpaOnnxVoiceEngine.kokoroLangFor("en-US"))
+        assertEquals("en-us", SherpaOnnxVoiceEngine.kokoroLangFor("es"))
+        assertEquals("en-us", SherpaOnnxVoiceEngine.kokoroLangFor("pt-BR"))
+
+        assertEquals(3, VoiceCatalog.voiceById("kokoro:maya")?.speakerId)
+        assertEquals(16, VoiceCatalog.voiceById("kokoro:noah")?.speakerId)
+        assertEquals(21, VoiceCatalog.voiceById("kokoro:clara")?.speakerId)
+        assertEquals(26, VoiceCatalog.voiceById("kokoro:liam")?.speakerId)
+        assertEquals(28, VoiceCatalog.voiceById("kokoro:sofia")?.speakerId)
+        assertEquals(30, VoiceCatalog.voiceById("kokoro:elena")?.speakerId)
+        assertEquals(36, VoiceCatalog.voiceById("kokoro:marco")?.speakerId)
+        assertEquals(42, VoiceCatalog.voiceById("kokoro:ana")?.speakerId)
+        assertEquals(2, VoiceCatalog.voiceById("kokoro-int8:bella")?.speakerId)
+        assertEquals(11, VoiceCatalog.voiceById("kokoro-int8:adam")?.speakerId)
+
+        val kokoroVoices = VoiceCatalog.voices.filter { it.engine == VoiceEngineType.KOKORO }
+        kokoroVoices.groupBy { it.modelId }.values.forEach { group ->
+            assertEquals(group.size, group.map { it.speakerId }.toSet().size)
+            assertTrue(group.all { it.speakerId in 0..53 })
+        }
+    }
 }
