@@ -108,11 +108,12 @@ private fun accentName(a: Accent) = when (a) {
 }
 
 private fun iconMark(a: Accent) = when (a) {
-    Accent.GREEN -> R.drawable.ic_launcher_foreground
-    Accent.BLUE -> R.drawable.ic_launcher_foreground_blue
-    Accent.PURPLE -> R.drawable.ic_launcher_foreground_purple
-    Accent.PINK -> R.drawable.ic_launcher_foreground_pink
-    Accent.ORANGE -> R.drawable.ic_launcher_foreground_orange
+    // painterResource cannot inflate the bitmap-wrapper XMLs used by Android's adaptive launcher icons.
+    Accent.GREEN -> R.drawable.ensemble_mark_green
+    Accent.BLUE -> R.drawable.ensemble_mark_blue
+    Accent.PURPLE -> R.drawable.ensemble_mark_purple
+    Accent.PINK -> R.drawable.ensemble_mark_pink
+    Accent.ORANGE -> R.drawable.ensemble_mark_orange
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
