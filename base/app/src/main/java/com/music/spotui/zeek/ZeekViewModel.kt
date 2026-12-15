@@ -151,10 +151,18 @@ class ZeekViewModel : ViewModel() {
 
     fun chooseVibe(next: DjVibe, context: Context) {
         if (vibe.value == next) return
+        val priorTrackId = current.value.id
+        val playing = syncCurrent()
         val keepDjRunning = ZeekSetStore.active.value
-        ZeekSetStore.setVibe(next)
-        rerank()
-        if (keepDjRunning && suggestions.isNotEmpty()) ZeekSetActions.replaceQueue(context)
+        ZeekSetStore.setVibe(next, startTrackId = playing.id)
+        if (keepDjRunning) ZeekSetStore.clearExternalTrack()
+        val needsFreshPool = loading.value || latestCandidates.isEmpty() || suggestions.isEmpty() || playing.id != priorTrackId
+        if (needsFreshPool) {
+            refresh(mixItUp = false, requeueInContext = context.takeIf { keepDjRunning })
+        } else {
+            rerank()
+            if (keepDjRunning && suggestions.isNotEmpty()) ZeekSetActions.replaceQueue(context)
+        }
     }
 
     fun startDjMode(context: Context) {

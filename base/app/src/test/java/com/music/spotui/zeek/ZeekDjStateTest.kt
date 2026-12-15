@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 package com.music.spotui.zeek
 
+import app.myspoti.automix.DjVibe
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.SongPlayer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -45,5 +47,20 @@ class ZeekDjStateTest {
         assertEquals(4, rows.size)
         assertEquals(4, rows.map { it.key }.distinct().size)
         assertEquals(listOf(true, true, true, false), rows.map { it.queued })
+    }
+
+    @Test fun arcProgressAdvancesBehindQueuedTracksAndCapsAtOne() {
+        assertEquals(0.25, ZeekSetStore.arcProgressForAppend(playedInArc = 0, upcoming = 1, maxSetSize = 8), 0.0001)
+        assertEquals(0.50, ZeekSetStore.arcProgressForAppend(playedInArc = 2, upcoming = 1, maxSetSize = 8), 0.0001)
+        assertEquals(1.0, ZeekSetStore.arcProgressForAppend(playedInArc = 1, upcoming = 7, maxSetSize = 8), 0.0001)
+        assertEquals(1.0, ZeekSetStore.arcProgressForAppend(playedInArc = 9, upcoming = 0, maxSetSize = 8), 0.0001)
+    }
+
+    @Test fun settledVibeSwapsOnlyAfterFullRampCompletes() {
+        assertNull(ZeekSetStore.settledVibeIfComplete(DjVibe.ASCEND, playedInArc = 0, maxSetSize = 8))
+        assertNull(ZeekSetStore.settledVibeIfComplete(DjVibe.ASCEND, playedInArc = 7, maxSetSize = 8))
+        assertEquals(DjVibe.WORKOUT, ZeekSetStore.settledVibeIfComplete(DjVibe.ASCEND, playedInArc = 8, maxSetSize = 8))
+        assertEquals(DjVibe.CHILL, ZeekSetStore.settledVibeIfComplete(DjVibe.DESCEND, playedInArc = 8, maxSetSize = 8))
+        assertNull(ZeekSetStore.settledVibeIfComplete(DjVibe.PARTY, playedInArc = 12, maxSetSize = 8))
     }
 }

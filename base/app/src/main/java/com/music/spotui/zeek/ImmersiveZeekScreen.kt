@@ -4,9 +4,7 @@ package com.music.spotui.zeek
 import android.content.ActivityNotFoundException
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -75,6 +72,7 @@ import app.myspoti.engine.R
 import com.music.spotui.di.Graph
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.ui.immersive.Immersive
+import com.music.spotui.ui.immersive.components.ImmersiveButton
 import com.music.spotui.ui.immersive.components.ImmersiveCircleButton
 import com.music.spotui.ui.immersive.components.ImmersiveCover
 import com.music.spotui.ui.immersive.components.immersiveClickable
@@ -87,7 +85,6 @@ import com.music.spotui.ui.immersive.sheets.ImmersiveAlertDialog
 import com.music.spotui.ui.immersive.shell.ImmersiveLargeTitle
 import com.music.spotui.ui.immersive.shell.ImmersiveTopBar
 import com.music.spotui.ui.immersive.shell.immersiveChromeScroll
-import com.music.spotui.ui.immersive.shell.immersiveGlassSurface
 import com.music.spotui.ui.immersive.shell.immersiveHazeSource
 import com.music.spotui.ui.immersive.shell.immersiveTopContentPadding
 import com.music.spotui.di.Haptics
@@ -95,10 +92,7 @@ import sh.calvin.reorderable.ReorderableItem
 
 /**
  * Zeek in the Immersive look: the Apple Music language (a large title over a glass top bar, a big
- * cover, pill chips, flat rows and inset groups) with the controls that float over the page on
- * glass. Whether that glass is Liquid Glass or the plain frost is not decided here: every glass
- * surface goes through `immersiveGlassSurface`, which follows Settings > Display > Liquid Glass
- * (and "Remove animations", and the Android version), exactly as the tab bar and the mini player do.
+ * cover, an inline Start / Turn off DJ Mode button, pill chips, flat rows and inset groups).
  *
  * Behaviour is the Classic screen's: the same view model, the same queue drag (`rememberDjQueueDrag`).
  */
@@ -112,8 +106,8 @@ fun ImmersiveZeekScreen(navController: NavController) {
     val djActive by ZeekSetStore.active
     val context = LocalContext.current
     val listState = rememberLazyListState()
-    // Room under the list for the tab bar, the mini player and the floating DJ control.
-    val bottomPadding = Immersive.BottomChrome + FloatingControlRoom
+    // Room under the list for the tab bar and the mini player.
+    val bottomPadding = Immersive.BottomChrome
     val drag = rememberDjQueueDrag(listState, bottomPadding, djActive)
 
     val npTitle by Graph.currentSongState.title
@@ -151,6 +145,23 @@ fun ImmersiveZeekScreen(navController: NavController) {
                     onDislike = { vm.rateCurrent(liked = false, context = context) },
                     onMix = { vm.mixItUp(context) },
                     onLike = { vm.rateCurrent(liked = true, context = context) },
+                )
+            }
+
+            item(key = "dj-toggle", contentType = "dj-toggle") {
+                val enabled = !loading && (djActive || (hasTrack && vm.suggestions.isNotEmpty()))
+                ImmersiveButton(
+                    text = if (djActive) "Turn off DJ Mode" else "Start DJ Mode",
+                    onClick = { Haptics.click(); if (djActive) vm.stopDjMode() else vm.startDjMode(context) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Immersive.Gutter)
+                        .padding(top = 4.dp, bottom = 8.dp)
+                        .alpha(if (enabled) 1f else 0.45f),
+                    icon = if (djActive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                    filled = !djActive,
+                    shape = CircleShape,
+                    enabled = enabled,
                 )
             }
 
@@ -301,14 +312,6 @@ fun ImmersiveZeekScreen(navController: NavController) {
             onBack = { navController.popBackStack() },
         )
 
-        // The one control that floats over the page. It is drawn outside the recorded list, so it
-        // samples it: Liquid Glass when the switch is on, the frosted fill when it is off.
-        DjGlassButton(
-            djActive = djActive,
-            enabled = !loading && (djActive || (hasTrack && vm.suggestions.isNotEmpty())),
-            onClick = { if (djActive) vm.stopDjMode() else vm.startDjMode(context) },
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = Immersive.BottomChrome),
-        )
     }
 
     if (showKeyDialog) {
@@ -423,9 +426,6 @@ fun ImmersiveZeekScreen(navController: NavController) {
         )
     }
 }
-
-/** Space the list keeps clear above the tab bar and mini player for the floating DJ control. */
-private val FloatingControlRoom = 84.dp
 
 @Composable
 private fun NowPlayingHero(
@@ -609,46 +609,5 @@ private fun UpNextRow(
                 modifier = Modifier.size(22.dp),
             )
         }
-    }
-}
-
-/**
- * Start / Turn off DJ Mode as a capsule of glass floating over the list. `immersiveGlassSurface`
- * picks the look: Liquid Glass (lens, rim, live blur) while the switch in Settings > Display is on
- * and the phone allows it, the frosted fill otherwise. Its press source drives the glass's own
- * squeeze, as on the tab bar.
- */
-@Composable
-private fun DjGlassButton(djActive: Boolean, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val press = remember { MutableInteractionSource() }
-    val tint = if (djActive) Immersive.Text else Immersive.Accent
-    Row(
-        modifier = modifier
-            .padding(horizontal = Immersive.Gutter + 12.dp)
-            .fillMaxWidth()
-            .height(54.dp)
-            .alpha(if (enabled) 1f else 0.5f)
-            .immersiveGlassSurface(CircleShape, interactionSource = press)
-            .clickable(
-                interactionSource = press,
-                indication = null,
-                enabled = enabled,
-                role = Role.Button,
-                onClick = { Haptics.click(); onClick() },
-            ),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            if (djActive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(22.dp),
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            if (djActive) "Turn off DJ Mode" else "Start DJ Mode",
-            style = Immersive.BodyStrong.copy(color = tint, fontWeight = FontWeight.SemiBold),
-        )
     }
 }

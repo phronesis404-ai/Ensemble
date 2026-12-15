@@ -32,7 +32,9 @@ object ZeekSetStore {
     private var prefs: android.content.SharedPreferences? = null
     private val seenTrackIds = linkedSetOf<String>()
     private val djQueueTrackIds = linkedSetOf<String>()
+    private val arcTrackIds = linkedSetOf<String>()
     private val genreByTrack = linkedMapOf<String, Set<String>>()
+    private var arcStartTrackId = ""
     private var discoveryRound = 0
     private var sessionGeneration = 0L
 
@@ -45,6 +47,12 @@ object ZeekSetStore {
         active.value = savedActive
         standaloneContext.value = savedActive
         vibe.value = prefs?.getString(KEY_VIBE, null)?.let { runCatching { DjVibe.valueOf(it) }.getOrNull() } ?: DjVibe.CHILL
+        arcStartTrackId = prefs?.getString(KEY_ARC_START, "").orEmpty()
+        arcTrackIds.clear()
+        prefs?.getString(KEY_ARC_TRACKS, "").orEmpty()
+            .split(',')
+            .filter(String::isNotBlank)
+            .forEach(arcTrackIds::add)
     }
 
     @Synchronized
@@ -54,6 +62,8 @@ object ZeekSetStore {
             standaloneContext.value = false
             externalTrackId = ""
             djQueueTrackIds.clear()
+            clearArcLocked()
+            ZeekSetActions.clearPendingReplace()
         } else {
             standaloneContext.value = true
         }
@@ -65,8 +75,9 @@ object ZeekSetStore {
     fun generation(): Long = sessionGeneration
 
     @Synchronized
-    fun setVibe(selected: DjVibe) {
+    fun setVibe(selected: DjVibe, startTrackId: String = "") {
         vibe.value = selected
+        clearArcLocked(startTrackId = if (selected.settledVibe != null) startTrackId else "")
         prefs?.edit()?.putString(KEY_VIBE, selected.name)?.apply()
     }
 
@@ -80,11 +91,44 @@ object ZeekSetStore {
         seenTrackIds.clear()
         djQueueTrackIds.clear()
         genreByTrack.clear()
+        clearArcLocked(startTrackId = if (vibe.value.settledVibe != null) currentTrackId else "")
         rememberTrack(currentTrackId)
         initialTracks.forEach {
             rememberTrack(it.spotifyTrackId)
             if (it.spotifyTrackId.isNotBlank()) djQueueTrackIds.add(it.spotifyTrackId)
         }
+    }
+
+    private fun clearArcLocked(startTrackId: String = "") {
+        arcTrackIds.clear()
+        arcStartTrackId = startTrackId
+        prefs?.edit()?.remove(KEY_ARC_TRACKS)?.putString(KEY_ARC_START, startTrackId)?.apply()
+    }
+
+    /**
+     * Tracks playback progression through an Ascend or Descend ramp. Once [MAX_SET_SIZE] tracks
+     * after the starting song have played, automatically swaps [vibe] to [DjVibe.settledVibe]
+     * (Workout for Ascend, Chill for Descend) and returns it.
+     */
+    @Synchronized
+    fun recordPlayedTrackForArc(currentId: String): DjVibe? {
+        if (!active.value || currentId.isBlank()) return null
+        if (currentId == seedTrackId || currentId == arcStartTrackId) return null
+        if (vibe.value.settledVibe == null) return null
+        if (!isInDjQueue(currentId)) return null
+        if (arcTrackIds.add(currentId)) {
+            prefs?.edit()?.putString(KEY_ARC_TRACKS, arcTrackIds.joinToString(","))?.apply()
+        }
+        val next = settledVibeIfComplete(vibe.value, arcTrackIds.size, MAX_SET_SIZE) ?: return null
+        setVibe(next)
+        return next
+    }
+
+    /** Progress (0.1..1.0) for the next track appended behind [upcoming] queued songs. */
+    @Synchronized
+    fun arcProgressForAppend(upcoming: Int): Double {
+        if (vibe.value.settledVibe == null) return 1.0
+        return arcProgressForAppend(arcTrackIds.size, upcoming, MAX_SET_SIZE)
     }
 
     @Synchronized
@@ -185,11 +229,21 @@ object ZeekSetStore {
         inDjQueue: Boolean,
     ): Boolean = djActive && currentId.isNotBlank() && (externalId.isBlank() || inDjQueue)
 
+    /** Pure rule: ramp progress (0.1..1.0) for a track appended behind [upcoming] queued songs. */
+    internal fun arcProgressForAppend(playedInArc: Int, upcoming: Int, maxSetSize: Int): Double =
+        ((playedInArc.coerceAtLeast(0) + upcoming.coerceAtLeast(0) + 1).toDouble() / maxSetSize.coerceAtLeast(1)).coerceIn(0.1, 1.0)
+
+    /** Pure rule: once [playedInArc] reaches [maxSetSize], return the steady mode to swap to. */
+    internal fun settledVibeIfComplete(currentVibe: DjVibe, playedInArc: Int, maxSetSize: Int): DjVibe? =
+        if (playedInArc >= maxSetSize.coerceAtLeast(1)) currentVibe.settledVibe else null
+
     const val MAX_SET_SIZE = 8
     private const val MAX_SEEN_TRACKS = 256
     private const val PREFS = "zeek_dj_session"
     private const val KEY_ACTIVE = "active"
     private const val KEY_VIBE = "vibe"
+    private const val KEY_ARC_START = "arc_start"
+    private const val KEY_ARC_TRACKS = "arc_tracks"
 }
 
 /** Queue the selected set in one confirmed operation; subsequent replenishment only appends tracks. */
@@ -197,6 +251,11 @@ object ZeekSetActions {
     private const val CONFIRM_TIMEOUT_MS = 15_000L
     private val spotifyId = Regex("[A-Za-z0-9]{22}")
     private val queueInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val pendingReplaceContext = java.util.concurrent.atomic.AtomicReference<Context?>(null)
+
+    fun clearPendingReplace() {
+        pendingReplaceContext.set(null)
+    }
 
     fun replaceQueue(context: Context) {
         val appContext = context.applicationContext
@@ -213,7 +272,11 @@ object ZeekSetActions {
             Toast.makeText(appContext, R.string.zeek_set_not_ready, Toast.LENGTH_SHORT).show()
             return
         }
-        if (!queueInFlight.compareAndSet(false, true)) return
+        if (!queueInFlight.compareAndSet(false, true)) {
+            // Preserve the latest vibe/queue change requested while an earlier write is in flight.
+            pendingReplaceContext.set(appContext)
+            return
+        }
 
         // Enter standalone DJ context immediately so any prior playlist/album source clears right away.
         ZeekSetStore.standaloneContext.value = true
@@ -244,6 +307,10 @@ object ZeekSetActions {
                     Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
                 } finally {
                     queueInFlight.set(false)
+                    val pending = pendingReplaceContext.getAndSet(null)
+                    if (pending != null && ZeekSetStore.generation() == sessionGeneration) {
+                        replaceQueue(pending)
+                    }
                 }
             }
         }, replaceExisting = true)

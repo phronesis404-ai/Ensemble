@@ -2,6 +2,20 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.0.5
+
+- **Zeek Immersive DJ button placement**: moved the Start / Turn off DJ Mode button out of the floating bottom overlay so it sits inline directly below the Dislike / Mix It Up / Like row and above the vibe/mode pills, preventing it from covering queue rows and other content.
+- **Vibe switching rebuilds the queue**: switching vibes now syncs the active track, refreshes when the candidate pool is empty or stale, clears out-of-queue pause state, and coalesces rapid vibe taps so the live DJ queue always rebuilds for the newly chosen vibe.
+- **Ascend & Descend automatic mode handoff**: fixed queue refill progress tracking during Ascend/Descend ramps (previously stuck near 0.125) and automatically swaps the active vibe pill to **Workout** once Ascend completes or **Chill** once Descend completes after the 8-track ramp.
+- **Home screen launcher icon**: replaced the unscaled `<bitmap>` adaptive launcher foreground and monochrome XML wrappers with properly scaled `108dp` `<vector>` drawables inside the adaptive icon safe zone so the full Ensemble mark displays on home screens and themed/monochrome icons.
+
+## 1.0.4
+
+- **Persistent release signing & auto-updates**: switched GitHub Releases to signed R8-minified release APKs (`ENSEMBLE_KEYSTORE_*`), enabling in-place auto-updates with zero uninstalls from `v1.0.4` onward (~65 MB ARMv8 vs ~161 MB debug).
+- **Hardened in-app updater**: moved downloads to an app-scoped coroutine, ignored duplicate taps while busy, rethrew `CancellationException`, raised the APK size limit to 350 MB, and added a foreground fallback when background installer launch is blocked.
+- **Discord link**: updated the community invite to `https://discord.gg/xJuu37Jtp`.
+- **Release notes guard**: prevented Ensemble `1.0.4+` release notes from colliding with archived upstream Revera sections.
+
 ## 1.0.3
 
 - **Startup update-dialog crash fix**: load the `ensemble_mark_*.png` raster icons directly instead of the adaptive launcher `<bitmap>` wrapper XMLs (`ic_launcher_foreground*.xml`) in `UpdateDialog`, `AboutSheet`, and `SupporterSheet`. Previously, Jetpack Compose's `painterResource` crashed immediately when `v1.0.1` opened the update dialog for `v1.0.2` (~1s after launch) or when opening About / Supporter sheets.
