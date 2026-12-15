@@ -74,11 +74,22 @@ class SystemFallbackVoiceEngine(
         val tts = engine ?: return emptyList()
         val raw = runCatching { tts.voices }.getOrNull().orEmpty()
             .filterNot { it.isNetworkConnectionRequired }
-            .distinctBy { it.name }
         if (raw.isEmpty()) return emptyList()
 
+        // Drop alias/duplicate entries (e.g. `en-AU-language` alongside concrete `en-au-x-*-local` voices,
+        // or `-local`/`-embedded` casing variants) and keep the highest-quality instance per key.
+        val dedupedByKey = raw
+            .groupBy { canonicalVoiceKey(it.name) }
+            .values
+            .map { group -> group.maxBy { it.quality } }
+        val byLocale = dedupedByKey.groupBy { it.locale.toLanguageTag().lowercase(Locale.ROOT) }
+        val filtered = byLocale.values.flatMap { group ->
+            val concrete = group.filterNot { isGenericLocaleAlias(it.name) }
+            if (concrete.isNotEmpty()) concrete else group
+        }
+
         val deviceLocale = Locale.getDefault()
-        val sorted = raw.sortedWith(
+        val sorted = filtered.sortedWith(
             compareBy<Voice> { localeSortRank(it.locale, deviceLocale) }
                 .thenBy { it.locale.toLanguageTag() }
                 .thenByDescending { it.quality }
@@ -247,8 +258,23 @@ class SystemFallbackVoiceEngine(
 
         private fun parseShortVoiceCode(rawName: String): String? {
             // Google TTS pattern: en-us-x-sfg-local -> "sfg"
-            val match = Regex("-x-([a-z0-9]{2,5})-(?:local|network)").find(rawName.lowercase(Locale.ROOT))
+            val match = Regex("-x-([a-z0-9]{2,5})-(?:local|network|embedded)").find(rawName.lowercase(Locale.ROOT))
             return match?.groupValues?.getOrNull(1)?.uppercase(Locale.ROOT)
+        }
+
+        /** Normalizes case and strips `-local`/`-embedded`/`-legacy` suffixes so duplicate OS voice entries collapse. */
+        fun canonicalVoiceKey(rawName: String): String = rawName
+            .trim()
+            .lowercase(Locale.ROOT)
+            .replace('_', '-')
+            .replace(Regex("-(local|embedded|legacy)$"), "")
+
+        /** Detects generic OS default aliases such as `en-AU-language` or `en-AU-default` that duplicate a named voice. */
+        fun isGenericLocaleAlias(rawName: String): Boolean {
+            val clean = canonicalVoiceKey(rawName)
+            return clean.endsWith("-language") ||
+                clean.endsWith("-default") ||
+                Regex("^[a-z]{2,3}(-[a-z]{2,4})?$").matches(clean)
         }
     }
 }

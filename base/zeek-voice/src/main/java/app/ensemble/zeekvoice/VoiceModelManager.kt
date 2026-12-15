@@ -156,7 +156,11 @@ class VoiceModelManager(
         stagingRoot.mkdirs()
         modelsRoot.mkdirs()
         val part = partFile(spec.id)
-        val existingBytes = part.takeIf { it.isFile }?.length() ?: 0L
+        var existingBytes = part.takeIf { it.isFile }?.length() ?: 0L
+        if (existingBytes >= spec.archiveBytes) {
+            part.delete()
+            existingBytes = 0L
+        }
 
         val reqBuilder = Request.Builder().url(spec.archiveUrl)
         if (existingBytes in 1L until spec.archiveBytes) {
@@ -164,13 +168,19 @@ class VoiceModelManager(
         }
 
         val expectedTotal: Long
-        client.newCall(reqBuilder.build()).execute().use { response ->
-            if (!response.isSuccessful && response.code != 206) {
-                throw IllegalStateException("Server returned HTTP ${response.code}")
+        var response = client.newCall(reqBuilder.build()).execute()
+        if (response.code == 416 && existingBytes > 0L) {
+            response.close()
+            part.delete()
+            response = client.newCall(Request.Builder().url(spec.archiveUrl).build()).execute()
+        }
+        response.use { res ->
+            if (!res.isSuccessful && res.code != 206) {
+                throw IllegalStateException("Server returned HTTP ${res.code}")
             }
-            val resumed = response.code == 206 && existingBytes > 0L
+            val resumed = res.code == 206 && existingBytes > 0L && part.exists()
             var downloaded = if (resumed) existingBytes else 0L
-            val contentLength = response.body.contentLength()
+            val contentLength = res.body.contentLength()
             expectedTotal = when {
                 resumed && contentLength > 0L -> existingBytes + contentLength
                 contentLength > 0L -> contentLength
@@ -182,7 +192,7 @@ class VoiceModelManager(
             update(spec.id, ModelInstallStatus.DOWNLOADING, downloaded, expectedTotal, null)
 
             FileOutputStream(part, resumed).use { out ->
-                response.body.byteStream().use { input ->
+                res.body.byteStream().use { input ->
                     val buffer = ByteArray(64 * 1024)
                     var lastEmit = 0L
                     while (true) {

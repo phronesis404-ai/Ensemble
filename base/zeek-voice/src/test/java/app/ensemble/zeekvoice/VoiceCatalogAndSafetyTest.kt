@@ -20,9 +20,20 @@ class VoiceCatalogAndSafetyTest {
                 assertNotNull("Missing model ${voice.modelId} for ${voice.id}", VoiceCatalog.modelById(voice.modelId))
             }
         }
-        val fp32 = VoiceCatalog.modelById(VoiceCatalog.MODEL_KOKORO_FP32)!!
-        assertEquals(64, fp32.sha256?.length)
-        assertTrue(fp32.archiveUrl.startsWith("https://"))
+        VoiceCatalog.models.forEach { model ->
+            assertEquals("Expected 64-char SHA-256 for ${model.id}", 64, model.sha256?.length)
+            assertTrue(model.archiveUrl.startsWith("https://"))
+            assertTrue(model.archiveBytes > 10_000_000L)
+        }
+    }
+
+    @Test fun systemVoiceDeduplicationCollapsesAliasesAndCaseVariants() {
+        assertEquals("en-au-x-aua", SystemFallbackVoiceEngine.canonicalVoiceKey("en-AU-x-aua-local"))
+        assertEquals("en-au-x-aua", SystemFallbackVoiceEngine.canonicalVoiceKey("en-au-x-aua-embedded"))
+        assertTrue(SystemFallbackVoiceEngine.isGenericLocaleAlias("en-AU-language"))
+        assertTrue(SystemFallbackVoiceEngine.isGenericLocaleAlias("en-au-default"))
+        assertTrue(SystemFallbackVoiceEngine.isGenericLocaleAlias("en-AU"))
+        assertEquals(false, SystemFallbackVoiceEngine.isGenericLocaleAlias("en-au-x-aua-local"))
     }
 
     @Test fun archiveNormalizationStripsRootAndBlocksTraversal() {
