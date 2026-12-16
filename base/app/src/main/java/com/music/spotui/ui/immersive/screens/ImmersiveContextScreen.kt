@@ -84,9 +84,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
@@ -501,9 +505,9 @@ private fun ImmersiveContextContent(
     val refreshing by vm.refreshing
     val isAlbum = p.type == "album"
     val isBrightAlbum = isAlbum && tint.luminance() > 0.45f
-    val albumTop = lerp(tint, Color.Black, if (isBrightAlbum) 0.42f else 0.20f)
-    val albumMid = lerp(tint, Color.Black, if (isBrightAlbum) 0.56f else 0.36f)
-    val albumLow = lerp(tint, Immersive.Page, if (isBrightAlbum) 0.80f else 0.62f)
+    val albumTop = lerp(tint, Color.Black, if (isBrightAlbum) 0.44f else 0.22f)
+    val albumMid = lerp(tint, Color.Black, if (isBrightAlbum) 0.56f else 0.34f)
+    val albumLow = lerp(tint, Immersive.Page, if (isBrightAlbum) 0.72f else 0.56f)
     val savedContext = SongPlayer.library[p.uri] ?: contextSaved
     val onSpotify = !com.music.spotui.data.catalog.CatalogRuntime.isCatalogUri(p.uri)
     val localVer = com.music.spotui.data.local.LocalLibraryBridge.version
@@ -534,8 +538,16 @@ private fun ImmersiveContextContent(
         if (isAlbum && albumKept && p.complete) OfflineCollections.sync(p)
     }
     val backdropModifier = if (isAlbum) {
+        // One continuous vertical wash running unbroken from behind the cover down through the
+        // action row, tracklist, and bottom bars so there is never a horizontal seam or black cut.
         Modifier.fillMaxSize().background(
-            Brush.verticalGradient(listOf(albumTop, albumMid, albumLow, Immersive.Page)),
+            Brush.verticalGradient(
+                0.00f to albumTop,
+                0.56f to albumTop,
+                0.76f to albumMid,
+                0.92f to albumLow,
+                1.00f to lerp(albumLow, Immersive.Page, 0.55f),
+            ),
         )
     } else {
         Modifier.fillMaxSize()
@@ -661,7 +673,7 @@ private fun ImmersiveContextContent(
             val (listed, keys) = drag.order?.takeIf { reordering }?.let { o -> o to o.map(PlaylistReorder::key) } ?: shown
             itemsIndexed(listed, key = { i, _ -> keys[i] }) { index, song ->
                 Column(if (reordering) movableRow(drag, song, Immersive.Raised) else Modifier) {
-                    ImmersiveSwipeToQueue(song) {
+                    ImmersiveSwipeToQueue(song, background = if (isAlbum) Color.Transparent else Immersive.Page) {
                         ImmersiveSongRow(
                             song = song,
                             playing = song.id == currentSongId && playing,
@@ -890,25 +902,39 @@ private fun AppleMusicAlbumHeader(
         Box(
             modifier = Modifier.fillMaxWidth().height(heroHeight),
         ) {
+            // Alpha-mask the bottom edge of the cover directly into transparency so the single
+            // continuous album wash underneath shows through seamlessly with zero horizontal seam.
             ImmersiveCover(
                 url = p.coverUri,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0.00f to Color.Black,
+                                0.48f to Color.Black,
+                                0.72f to Color.Black.copy(alpha = 0.58f),
+                                0.88f to Color.Black.copy(alpha = 0.16f),
+                                1.00f to Color.Transparent,
+                            ),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    },
                 shape = RectangleShape,
                 border = false,
                 placeholderIcon = Icons.Rounded.Album,
             )
-            // Seamless multi-stop dissolve from full-bleed cover into the album color wash.
+            // Subtle top darkening keeps the floating back / download / menu icons crisp on bright covers.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            0.00f to Color.Black.copy(alpha = 0.22f),
-                            0.18f to Color.Transparent,
-                            0.42f to Color.Transparent,
-                            0.64f to albumTop.copy(alpha = 0.56f),
-                            0.84f to albumTop.copy(alpha = 0.90f),
-                            1.00f to albumTop,
+                            0.00f to Color.Black.copy(alpha = 0.24f),
+                            0.20f to Color.Transparent,
+                            1.00f to Color.Transparent,
                         ),
                     ),
             )

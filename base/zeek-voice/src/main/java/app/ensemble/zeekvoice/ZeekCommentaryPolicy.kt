@@ -28,15 +28,22 @@ class ZeekCommentaryPolicy(
         if (frequency == CommentaryFrequency.OFF) return null
         if (context.isPaused || context.isSeeking || context.isUserInteracting) return null
 
+        // Never narrate likes, dislikes, or UI/queue/vibe clicks — Zeek stays quiet while steering.
+        if (context.trigger == CommentaryTrigger.TRACK_LIKED ||
+            context.trigger == CommentaryTrigger.TRACK_DISLIKED
+        ) return null
+        if ((context.trigger == CommentaryTrigger.QUEUE_CHANGE ||
+                context.trigger == CommentaryTrigger.VIBE_SHIFT ||
+                context.trigger == CommentaryTrigger.DISCOVERY) &&
+            !frequency.allowQueueChange
+        ) return null
+
         if (context.trigger == CommentaryTrigger.TRACK_START) {
             tracksSinceLastIntro++
             if (!frequency.allowTrackIntro) return null
-            if (tracksSinceLastIntro < frequency.trackIntroEveryN) return null
+            val minSongs = frequency.trackIntroEveryN.coerceIn(MIN_SONGS_BETWEEN_SPEECH, MAX_SONGS_BETWEEN_SPEECH)
+            if (tracksSinceLastIntro < minSongs) return null
         }
-        if (context.trigger == CommentaryTrigger.QUEUE_CHANGE && !frequency.allowQueueChange) return null
-        if ((context.trigger == CommentaryTrigger.TRACK_LIKED || context.trigger == CommentaryTrigger.TRACK_DISLIKED) &&
-            !frequency.allowLikeReaction
-        ) return null
 
         val bypassGap = context.trigger == CommentaryTrigger.SLEEP_WIND_DOWN
         if (!bypassGap && lastSpokeAtMs > 0L && (context.nowMs - lastSpokeAtMs) < frequency.minGapMs) {
@@ -209,6 +216,8 @@ class ZeekCommentaryPolicy(
     }
 
     companion object {
+        const val MIN_SONGS_BETWEEN_SPEECH = 3
+        const val MAX_SONGS_BETWEEN_SPEECH = 10
         private const val MAX_CHARS = 210
         private val clutterRegex = Regex("""\s*[\(\[][^\)\]]*(remaster|deluxe|bonus|radio edit|explicit|clean|version|feat\.?|ft\.?)[^\)\]]*[\)\]]""", RegexOption.IGNORE_CASE)
         private val featRegex = Regex("""\b(feat\.?|ft\.?)\s+""", RegexOption.IGNORE_CASE)

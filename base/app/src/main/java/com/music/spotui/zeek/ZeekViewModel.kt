@@ -77,6 +77,7 @@ class ZeekViewModel : ViewModel() {
     val vibe = ZeekSetStore.vibe
     val suggestions = mutableStateListOf<Suggestion>()
     val loading = mutableStateOf(false)
+    val statusLabel = mutableStateOf("")
     val queueStatuses = mutableStateMapOf<String, QueueStatus>()
     val feedback = mutableStateOf(ZeekFeedback())
     val voiceEnabled = mutableStateOf(false)
@@ -97,6 +98,7 @@ class ZeekViewModel : ViewModel() {
     private var discoveryJob: Job? = null
     private var discoveryGeneration = 0L
     private var rerankJob: Job? = null
+    private var steerJob: Job? = null
     private var rankGeneration = 0L
     private val queueLock = Any()
     private val queueInFlight = mutableSetOf<String>()
@@ -167,18 +169,17 @@ class ZeekViewModel : ViewModel() {
             lastTrackId = playing.id
             return
         }
-        if (playing.id == lastTrackId && suggestions.isNotEmpty()) return
+        if (playing.id == lastTrackId && (suggestions.isNotEmpty() || loading.value)) return
         lastTrackId = playing.id
         mixRound = 0
         // Reopening the interface refreshes its cards only; the app-wide queue replenisher owns
         // the live set, so navigation never replaces or interrupts the queue already in progress.
-        refresh(mixItUp = false)
+        refresh(mixItUp = false, statusText = "Finding tracks…")
     }
 
     fun chooseVibe(next: DjVibe, context: Context) {
         val hadCustom = CustomVibeStore.activeCustomId.value != null
         if (!hadCustom && vibe.value == next) return
-        val prevName = CustomVibeStore.activeCustomVibe()?.displayName ?: vibe.value.displayName
         CustomVibeStore.selectCustom(null)
         val priorTrackId = current.value.id
         val playing = syncCurrent()
@@ -186,19 +187,6 @@ class ZeekViewModel : ViewModel() {
         ZeekSetStore.setVibe(next, startTrackId = playing.id)
         if (keepDjRunning) ZeekSetStore.clearExternalTrack()
         val canKeepCards = latestCandidates.isNotEmpty() && playing.id == priorTrackId
-        if (canKeepCards) {
-            rerankAsync()
-        }
-        speechController.speakEvent(
-            CommentaryContext(
-                trigger = CommentaryTrigger.VIBE_SHIFT,
-                vibeName = next.displayName,
-                previousVibeName = prevName,
-                trackTitle = playing.title,
-                artistName = playing.artist,
-                isPaused = !SongPlayer.isPlaying(),
-            ),
-        )
         // Selecting any steady mode (other than Ascend/Descend ramp modes) always refetches a
         // fresh queue tailored to the new vibe, even before DJ Mode is actively playing.
         val needsFreshPool = ZeekSetStore.shouldRefetchForVibe(next) ||
@@ -211,30 +199,20 @@ class ZeekViewModel : ViewModel() {
                 vibeShift = true,
                 preserveExisting = canKeepCards,
                 debounceMs = VIBE_SHIFT_DEBOUNCE_MS,
+                fast = true,
+                statusText = "Switching to ${next.displayName}…",
             )
+        } else if (canKeepCards) {
+            rerankAsync()
         }
     }
 
     fun chooseCustomVibe(spec: DjVibeSpec, context: Context) {
-        val prevName = CustomVibeStore.activeCustomVibe()?.displayName ?: vibe.value.displayName
         CustomVibeStore.selectCustom(spec.id)
         val priorTrackId = current.value.id
         val playing = syncCurrent()
         val keepDjRunning = ZeekSetStore.active.value
         val canKeepCards = latestCandidates.isNotEmpty() && playing.id == priorTrackId
-        if (canKeepCards) {
-            rerankAsync()
-        }
-        speechController.speakEvent(
-            CommentaryContext(
-                trigger = CommentaryTrigger.VIBE_SHIFT,
-                vibeName = spec.displayName,
-                previousVibeName = prevName,
-                trackTitle = playing.title,
-                artistName = playing.artist,
-                isPaused = !SongPlayer.isPlaying(),
-            ),
-        )
         // Custom vibes always fetch a fresh queue slice for the vibe (not just reranking stale tracks).
         refresh(
             mixItUp = false,
@@ -242,6 +220,8 @@ class ZeekViewModel : ViewModel() {
             vibeShift = true,
             preserveExisting = canKeepCards,
             debounceMs = VIBE_SHIFT_DEBOUNCE_MS,
+            fast = true,
+            statusText = "Switching to ${spec.displayName}…",
         )
     }
 
@@ -260,9 +240,7 @@ class ZeekViewModel : ViewModel() {
             else -> "balanced mix"
         }
         Toast.makeText(context, "Zeek: $label", Toast.LENGTH_SHORT).show()
-        rerankAsync {
-            if (ZeekSetStore.active.value && suggestions.isNotEmpty()) ZeekSetActions.replaceQueue(context)
-        }
+        scheduleSteerRerank(context)
     }
 
     /** Resets live discovery steering and restarts any active vibe ramp from the current song. */
@@ -270,8 +248,17 @@ class ZeekViewModel : ViewModel() {
         ZeekSetStore.setDiscoveryBias(0.0)
         ZeekSetStore.setVibe(vibe.value, startTrackId = current.value.id)
         Toast.makeText(context, "Vibe curve reset", Toast.LENGTH_SHORT).show()
-        rerankAsync {
-            if (ZeekSetStore.active.value && suggestions.isNotEmpty()) ZeekSetActions.replaceQueue(context)
+        scheduleSteerRerank(context)
+    }
+
+    private fun scheduleSteerRerank(context: Context) {
+        val appContext = context.applicationContext
+        steerJob?.cancel()
+        steerJob = viewModelScope.launch {
+            delay(STEER_DEBOUNCE_MS)
+            rerankAsync {
+                if (ZeekSetStore.active.value && suggestions.isNotEmpty()) ZeekSetActions.replaceQueue(appContext)
+            }
         }
     }
 
@@ -359,16 +346,8 @@ class ZeekViewModel : ViewModel() {
         if (hasReadySet) {
             ZeekSetActions.replaceQueue(context)
         } else {
-            refresh(mixItUp = false, requeueInContext = context, fast = true)
+            refresh(mixItUp = false, requeueInContext = context, fast = true, statusText = "Building DJ set…")
         }
-        speechController.speakEvent(
-            CommentaryContext(
-                trigger = CommentaryTrigger.QUEUE_CHANGE,
-                vibeName = CustomVibeStore.activeCustomVibe()?.displayName ?: vibe.value.displayName,
-                queueCount = suggestions.size,
-                isPaused = !shouldResume && !SongPlayer.isPlaying(),
-            ),
-        )
     }
 
     fun stopDjMode() {
@@ -376,7 +355,9 @@ class ZeekViewModel : ViewModel() {
         rankGeneration++
         discoveryJob?.cancel()
         rerankJob?.cancel()
+        steerJob?.cancel()
         loading.value = false
+        statusLabel.value = ""
         ZeekSetStore.setActive(false)
         speechController.stop()
     }
@@ -385,14 +366,12 @@ class ZeekViewModel : ViewModel() {
     fun mixItUp(context: Context) {
         val keepDjRunning = ZeekSetStore.active.value
         ZeekSetStore.clearExternalTrack()
-        speechController.speakEvent(
-            CommentaryContext(
-                trigger = CommentaryTrigger.QUEUE_CHANGE,
-                vibeName = CustomVibeStore.activeCustomVibe()?.displayName ?: vibe.value.displayName,
-                isPaused = !SongPlayer.isPlaying(),
-            ),
+        refresh(
+            mixItUp = true,
+            requeueInContext = context.takeIf { keepDjRunning },
+            fast = true,
+            statusText = "Refreshing mix…",
         )
-        refresh(mixItUp = true, requeueInContext = context.takeIf { keepDjRunning })
     }
 
     /** Re-applies tempo matching preferences to the current candidate pool without wiping live playback unnecessarily. */
@@ -425,6 +404,7 @@ class ZeekViewModel : ViewModel() {
         preserveExisting: Boolean = false,
         debounceMs: Long = 0L,
         fast: Boolean = false,
+        statusText: String = "Finding tracks…",
     ) {
         val playing = syncCurrent()
         if (!isSpotifyId(playing.id)) {
@@ -434,6 +414,7 @@ class ZeekViewModel : ViewModel() {
                 discoveryJob?.cancel()
                 rerankJob?.cancel()
                 loading.value = true
+                statusLabel.value = statusText
                 discoveryJob = viewModelScope.launch {
                     val resolved = com.music.spotui.data.local.TrackIdentityResolver.resolve(
                         requeueInContext?.applicationContext ?: Graph.app,
@@ -442,11 +423,12 @@ class ZeekViewModel : ViewModel() {
                     if (myGen != discoveryGeneration) return@launch
                     if (resolved != null && LocalPlayer.current()?.id == local.id) {
                         LocalPlayer.refreshPublishedState()
-                        refresh(mixItUp, requeueInContext, vibeShift, preserveExisting, debounceMs = 0L, fast = fast)
+                        refresh(mixItUp, requeueInContext, vibeShift, preserveExisting, debounceMs = 0L, fast = fast, statusText = statusText)
                     } else {
                         suggestions.clear()
                         ZeekSetStore.replace(emptyList())
                         loading.value = false
+                        statusLabel.value = ""
                     }
                 }
                 return
@@ -458,6 +440,7 @@ class ZeekViewModel : ViewModel() {
             suggestions.clear()
             ZeekSetStore.replace(emptyList())
             loading.value = false
+            statusLabel.value = ""
             return
         }
         if (mixItUp || vibeShift) mixRound++
@@ -471,6 +454,7 @@ class ZeekViewModel : ViewModel() {
         val myDiscoveryGen = ++discoveryGeneration
         discoveryJob = viewModelScope.launch {
             loading.value = true
+            statusLabel.value = statusText
             try {
                 if (debounceMs > 0L) delay(debounceMs)
                 // Warm cached BPMs/features off Main before ranking or discovery.
@@ -557,18 +541,6 @@ class ZeekViewModel : ViewModel() {
                 suggestions.clear(); suggestions.addAll(ranked)
                 ZeekSetStore.replace(ranked.map { it.song }, forTrackId = playing.id)
                 feedbackStore.recordSuggested(ranked.map { it.song })
-                if (voiceEnabled.value && ranked.isNotEmpty()) {
-                    speechController.speakEvent(
-                        CommentaryContext(
-                            trigger = CommentaryTrigger.DISCOVERY,
-                            trackTitle = ranked.first().song.title,
-                            artistName = ranked.first().song.singer,
-                            vibeName = activeCustom?.displayName ?: activeVibe.displayName,
-                            bpm = ranked.first().candidate.tempo?.toInt(),
-                            isPaused = !SongPlayer.isPlaying(),
-                        ),
-                    )
-                }
                 if (requeueInContext != null && ranked.isNotEmpty()) ZeekSetActions.replaceQueue(requeueInContext)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -578,7 +550,10 @@ class ZeekViewModel : ViewModel() {
                     ZeekSetStore.replace(emptyList(), forTrackId = playing.id)
                 }
             } finally {
-                if (myDiscoveryGen == discoveryGeneration) loading.value = false
+                if (myDiscoveryGen == discoveryGeneration) {
+                    loading.value = false
+                    statusLabel.value = ""
+                }
             }
         }
     }
@@ -591,7 +566,6 @@ class ZeekViewModel : ViewModel() {
             else "local:${playing.title.trim().lowercase()}|${playing.artist.trim().lowercase()}"
         }
         if (trackId.isBlank()) return
-        val keepDjRunning = ZeekSetStore.active.value
         val prior = feedback.value
         val likedTracks = prior.likedTracks.toMutableSet()
         val dislikedTracks = prior.dislikedTracks.toMutableSet()
@@ -614,17 +588,9 @@ class ZeekViewModel : ViewModel() {
         feedbackStore.rateTrack(trackId, playing.artistIds, liked, currentGenres)
         feedback.value = ZeekFeedback(likedTracks, dislikedTracks, likedArtists, dislikedArtists, likedGenres, dislikedGenres)
         ZeekSetStore.feedback.value = feedback.value
-        speechController.speakEvent(
-            CommentaryContext(
-                trigger = if (liked) CommentaryTrigger.TRACK_LIKED else CommentaryTrigger.TRACK_DISLIKED,
-                trackTitle = playing.title,
-                artistName = playing.artist,
-                isPaused = !SongPlayer.isPlaying(),
-            ),
-        )
-        rerankAsync {
-            if (keepDjRunning && suggestions.isNotEmpty()) ZeekSetActions.replaceQueue(context)
-        }
+        // Silent, non-disruptive taste update: refresh upcoming recommendation cards without
+        // speaking or tearing down/rebuilding the live playing queue on every like/dislike tap.
+        rerankAsync()
     }
 
     fun removeFeedbackTrack(trackId: String, liked: Boolean) {
@@ -872,7 +838,8 @@ class ZeekViewModel : ViewModel() {
     private companion object {
         const val MAX_CANDIDATES = 60
         const val QUEUE_CONFIRM_MS = 5_000L
-        const val VIBE_SHIFT_DEBOUNCE_MS = 250L
+        const val VIBE_SHIFT_DEBOUNCE_MS = 450L
+        const val STEER_DEBOUNCE_MS = 350L
         const val FAST_TEMPO_CAP_MS = 1_800L
     }
 }

@@ -202,17 +202,6 @@ object YouRadioController {
                         store?.saveSession(session)
                     }
                     publishUiState()
-                    if (currentSong != null && !samePhysicalTrack) {
-                        app.ensemble.zeekvoice.ZeekSpeechController.peek()?.speakEvent(
-                            app.ensemble.zeekvoice.CommentaryContext(
-                                trigger = app.ensemble.zeekvoice.CommentaryTrigger.TRACK_START,
-                                trackTitle = currentSong.title,
-                                artistName = currentSong.singer,
-                                vibeName = stationManager.stationOf(session.activeStationType).name,
-                                isPaused = !SongPlayer.isPlaying(),
-                            ),
-                        )
-                    }
                 }
                 val liveUpcoming = engineQueue.queued.size + engineQueue.nextUp.size
                 val now = System.currentTimeMillis()
@@ -317,17 +306,6 @@ object YouRadioController {
         )
         if (shouldResume) {
             SongPlayer.play(by = "youradio start")
-        }
-        if (playImmediately) {
-            app.ensemble.zeekvoice.ZeekSpeechController.peek()?.speakEvent(
-                app.ensemble.zeekvoice.CommentaryContext(
-                    trigger = app.ensemble.zeekvoice.CommentaryTrigger.QUEUE_CHANGE,
-                    vibeName = station.name,
-                    trackTitle = SongPlayer.engineQueue.value.current?.title.orEmpty(),
-                    artistName = SongPlayer.engineQueue.value.current?.singer.orEmpty(),
-                    isPaused = !shouldResume && !SongPlayer.isPlaying(),
-                ),
-            )
         }
         val playFirst = shouldPlayFirstTrack(
             playImmediately = playImmediately,

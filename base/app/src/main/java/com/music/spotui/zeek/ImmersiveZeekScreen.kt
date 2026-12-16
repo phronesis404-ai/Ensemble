@@ -176,20 +176,36 @@ fun ImmersiveZeekScreen(navController: NavController) {
             }
 
             item(key = "dj-toggle", contentType = "dj-toggle") {
-                val enabled = !loading && (djActive || (hasTrack && vm.suggestions.isNotEmpty()))
-                ImmersiveButton(
-                    text = if (djActive) "Turn off DJ Mode" else "Start DJ Mode",
-                    onClick = { Haptics.click(); if (djActive) vm.stopDjMode() else vm.startDjMode(context) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = Immersive.Gutter)
-                        .padding(top = 4.dp, bottom = 8.dp)
-                        .alpha(if (enabled) 1f else 0.45f),
-                    icon = if (djActive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                    filled = !djActive,
-                    shape = CircleShape,
-                    enabled = enabled,
-                )
+                val building = ZeekSetActions.building.value
+                val queuing = ZeekSetActions.queuing.value
+                val busy = loading || building || queuing
+                val enabled = !busy && (djActive || hasTrack)
+                val label = when {
+                    queuing -> "Updating queue…"
+                    building -> "Building DJ set…"
+                    loading -> vm.statusLabel.value.ifBlank { "Finding tracks…" }
+                    djActive -> "Turn off DJ Mode"
+                    else -> "Start DJ Mode"
+                }
+                Column(Modifier.fillMaxWidth().padding(horizontal = Immersive.Gutter).padding(top = 4.dp, bottom = 8.dp)) {
+                    ImmersiveButton(
+                        text = label,
+                        onClick = { Haptics.click(); if (djActive) vm.stopDjMode() else vm.startDjMode(context) },
+                        modifier = Modifier.fillMaxWidth().alpha(if (enabled || busy) 1f else 0.45f),
+                        icon = if (djActive && !busy) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                        filled = !djActive,
+                        shape = CircleShape,
+                        enabled = enabled,
+                    )
+                    if (busy) {
+                        Spacer(Modifier.height(6.dp))
+                        androidx.compose.material3.LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().clip(CircleShape),
+                            color = Immersive.Accent,
+                            trackColor = Immersive.Raised,
+                        )
+                    }
+                }
             }
 
             item(key = "vibes", contentType = "vibes") {

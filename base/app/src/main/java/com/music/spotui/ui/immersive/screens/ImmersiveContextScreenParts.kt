@@ -84,8 +84,11 @@ internal fun rememberTrackTapper(): TrackTapper {
 
 /** [SwipeToQueue] drawn in the Immersive look's colours. */
 @Composable
-internal fun ImmersiveSwipeToQueue(song: SongsModel, content: @Composable () -> Unit) =
-    SwipeToQueue(song, strip = Immersive.Accent, iconTint = Color.White, background = Immersive.Page, content = content)
+internal fun ImmersiveSwipeToQueue(
+    song: SongsModel,
+    background: Color = Immersive.Page,
+    content: @Composable () -> Unit,
+) = SwipeToQueue(song, strip = Immersive.Accent, iconTint = Color.White, background = background, content = content)
 
 /**
  * "About" under an artist page: a title and a few lines of [text] that open on a tap, with a

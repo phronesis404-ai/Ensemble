@@ -25,26 +25,37 @@ class ZeekCommentaryPolicyTest {
         assertFalse(policy.shouldSuppressForInteraction(lastInteractionAtMs = 10_000L, nowMs = 20_000L))
     }
 
-    @Test fun enforcesMinGapAndDoesNotAnnounceEveryTrack() {
+    @Test fun enforcesThreeToTenSongCadenceAndMinGap() {
         val policy = ZeekCommentaryPolicy()
-        val first = policy.decide(CommentaryContext(CommentaryTrigger.VIBE_SHIFT, vibeName = "Night drive", nowMs = 100_000L), CommentaryFrequency.MEDIUM)
-        assertNotNull(first)
-        // Too soon after previous announcement
-        assertNull(policy.decide(CommentaryContext(CommentaryTrigger.VIBE_SHIFT, vibeName = "Party", nowMs = 120_000L), CommentaryFrequency.MEDIUM))
-        // After cooldown, track intro still waits for trackIntroEveryN == 4
-        assertNull(policy.decide(CommentaryContext(CommentaryTrigger.TRACK_START, trackTitle = "A", artistName = "B", nowMs = 200_000L), CommentaryFrequency.MEDIUM))
-        assertNull(policy.decide(CommentaryContext(CommentaryTrigger.TRACK_START, trackTitle = "C", artistName = "D", nowMs = 201_000L), CommentaryFrequency.MEDIUM))
-        assertNull(policy.decide(CommentaryContext(CommentaryTrigger.TRACK_START, trackTitle = "E", artistName = "F", nowMs = 202_000L), CommentaryFrequency.MEDIUM))
-        assertNotNull(policy.decide(CommentaryContext(CommentaryTrigger.TRACK_START, trackTitle = "G", artistName = "H", nowMs = 203_000L), CommentaryFrequency.MEDIUM))
+        // Regular (HIGH) waits at least 3 tracks before speaking.
+        assertNull(policy.decide(CommentaryContext(CommentaryTrigger.TRACK_START, trackTitle = "1", artistName = "A", nowMs = 100_000L), CommentaryFrequency.HIGH))
+        assertNull(policy.decide(CommentaryContext(CommentaryTrigger.TRACK_START, trackTitle = "2", artistName = "A", nowMs = 101_000L), CommentaryFrequency.HIGH))
+        val spoken = policy.decide(CommentaryContext(CommentaryTrigger.TRACK_START, trackTitle = "3", artistName = "A", nowMs = 102_000L), CommentaryFrequency.HIGH)
+        assertNotNull(spoken)
+        // Too soon after previous announcement even after 3 more tracks.
+        assertNull(policy.decide(CommentaryContext(CommentaryTrigger.TRACK_START, trackTitle = "4", artistName = "A", nowMs = 110_000L), CommentaryFrequency.HIGH))
+        assertNull(policy.decide(CommentaryContext(CommentaryTrigger.TRACK_START, trackTitle = "5", artistName = "A", nowMs = 120_000L), CommentaryFrequency.HIGH))
+        assertNull(policy.decide(CommentaryContext(CommentaryTrigger.TRACK_START, trackTitle = "6", artistName = "A", nowMs = 130_000L), CommentaryFrequency.HIGH))
+        // After cooldown (>= 180s) and >= 3 tracks, next line speaks without repeating back-to-back.
+        val next = policy.decide(CommentaryContext(CommentaryTrigger.TRACK_START, trackTitle = "7", artistName = "A", nowMs = 310_000L), CommentaryFrequency.HIGH)
+        assertNotNull(next)
+        assertNotEquals(spoken, next)
+
+        // Balanced (MEDIUM) waits 6 songs; Rare (LOW) waits 10 songs.
+        assertEquals(10, CommentaryFrequency.LOW.trackIntroEveryN)
+        assertEquals(6, CommentaryFrequency.MEDIUM.trackIntroEveryN)
+        assertEquals(3, CommentaryFrequency.HIGH.trackIntroEveryN)
     }
 
-    @Test fun avoidsRepeatingLinesBackToBack() {
+    @Test fun neverSpeaksOnLikesDislikesOrSteeringActions() {
         val policy = ZeekCommentaryPolicy()
-        val a = policy.decide(CommentaryContext(CommentaryTrigger.TRACK_LIKED, nowMs = 100_000L), CommentaryFrequency.HIGH)
-        val b = policy.decide(CommentaryContext(CommentaryTrigger.TRACK_LIKED, nowMs = 200_000L), CommentaryFrequency.HIGH)
-        assertNotNull(a)
-        assertNotNull(b)
-        assertNotEquals(a, b)
+        listOf(CommentaryFrequency.LOW, CommentaryFrequency.MEDIUM, CommentaryFrequency.HIGH).forEach { freq ->
+            assertNull(policy.decide(CommentaryContext(CommentaryTrigger.TRACK_LIKED, nowMs = 100_000L), freq))
+            assertNull(policy.decide(CommentaryContext(CommentaryTrigger.TRACK_DISLIKED, nowMs = 200_000L), freq))
+            assertNull(policy.decide(CommentaryContext(CommentaryTrigger.VIBE_SHIFT, vibeName = "Party", nowMs = 300_000L), freq))
+            assertNull(policy.decide(CommentaryContext(CommentaryTrigger.QUEUE_CHANGE, queueCount = 8, nowMs = 400_000L), freq))
+            assertNull(policy.decide(CommentaryContext(CommentaryTrigger.DISCOVERY, trackTitle = "X", nowMs = 500_000L), freq))
+        }
     }
 
     @Test fun stripsRemasterClutterAndEnsuresPunctuation() {

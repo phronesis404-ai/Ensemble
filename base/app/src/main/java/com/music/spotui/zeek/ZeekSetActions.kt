@@ -304,6 +304,7 @@ object ZeekSetActions {
     private val buildInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
     private val pendingReplaceContext = java.util.concurrent.atomic.AtomicReference<Context?>(null)
     val building = mutableStateOf(false)
+    val queuing = mutableStateOf(false)
 
     fun clearPendingReplace() {
         pendingReplaceContext.set(null)
@@ -525,11 +526,20 @@ object ZeekSetActions {
             Toast.makeText(appContext, R.string.zeek_set_not_ready, Toast.LENGTH_SHORT).show()
             return
         }
+        val expectedIds = set.mapTo(linkedSetOf()) { it.spotifyTrackId }
+        // Skip redundant queue writes when the exact same DJ set is already live and ordered.
+        val liveUpcomingIds = (SongPlayer.engineQueue.value.queued + SongPlayer.engineQueue.value.nextUp)
+            .map { it.song.spotifyTrackId }
+            .filter { it.matches(spotifyId) }
+        if (wasActive && liveUpcomingIds.take(set.size) == set.map { it.spotifyTrackId }) {
+            return
+        }
         if (!queueInFlight.compareAndSet(false, true)) {
             // Preserve the latest vibe/queue change requested while an earlier write is in flight.
             pendingReplaceContext.set(appContext)
             return
         }
+        queuing.value = true
 
         // Enter standalone DJ context immediately so any prior playlist/album source clears right away,
         // and promote Obsidian as the primary audio source for DJ Mode before queuing tracks.
@@ -537,7 +547,6 @@ object ZeekSetActions {
         ZeekSetStore.standaloneContext.value = true
         SongPlayer.clearPlaybackContext()
 
-        val expectedIds = set.mapTo(linkedSetOf()) { it.spotifyTrackId }
         val localExpectedIds = if (LocalPlayer.active.value) {
             set.filter { com.music.spotui.extensions.ExtensionAudio.queueTrack(it) != null }
                 .mapTo(linkedSetOf()) { it.spotifyTrackId }
@@ -571,6 +580,7 @@ object ZeekSetActions {
                         Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
                     }
                 } finally {
+                    queuing.value = false
                     queueInFlight.set(false)
                     val pending = pendingReplaceContext.getAndSet(null)
                     if (pending != null && ZeekSetStore.generation() == sessionGeneration) {

@@ -510,9 +510,19 @@ fun ZeekScreen(navController: NavController) {
                         modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                         verticalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
-                        val ctaEnabled = !loading && (djActive || (current.id.isNotBlank() && vm.suggestions.isNotEmpty()))
+                        val building = ZeekSetActions.building.value
+                        val queuing = ZeekSetActions.queuing.value
+                        val busy = loading || building || queuing
+                        val ctaEnabled = !busy && (djActive || current.id.isNotBlank())
+                        val busyText = when {
+                            queuing -> "Updating queue…"
+                            building -> "Building DJ set…"
+                            loading -> vm.statusLabel.value.ifBlank { "Finding tracks…" }
+                            else -> ""
+                        }
                         val ctaShape = RoundedCornerShape(26.dp)
                         val ctaBrush = when {
+                            busy -> Brush.horizontalGradient(listOf(Color(0xFF4B387A), Color(0xFF6B48B8)))
                             !ctaEnabled -> Brush.horizontalGradient(listOf(Color(0xFF1D1A24), Color(0xFF1D1A24)))
                             djActive -> Brush.horizontalGradient(listOf(DjRaised, DjRaised))
                             else -> Brush.horizontalGradient(listOf(Color(0xFF7B4DFF), DjAccent, Color(0xFFB56BFF)))
@@ -526,6 +536,7 @@ fun ZeekScreen(navController: NavController) {
                                 .border(
                                     width = if (djActive) 1.dp else 0.75.dp,
                                     color = when {
+                                        busy -> DjAccentLight.copy(alpha = 0.45f)
                                         !ctaEnabled -> Color.Transparent
                                         djActive -> DjBorder
                                         else -> Color.White.copy(alpha = 0.16f)
@@ -540,27 +551,39 @@ fun ZeekScreen(navController: NavController) {
                             horizontalArrangement = Arrangement.Center,
                         ) {
                             val contentTint = when {
+                                busy -> Color.White
                                 !ctaEnabled -> Color(0xFF6B6478)
                                 djActive -> DjText
                                 else -> Color.White
                             }
-                            Icon(
-                                if (djActive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                tint = contentTint,
-                                modifier = Modifier.size(21.dp),
-                            )
+                            if (busy) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            } else {
+                                Icon(
+                                    if (djActive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    tint = contentTint,
+                                    modifier = Modifier.size(21.dp),
+                                )
+                            }
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                if (djActive) "Turn Off DJ Mode" else "Start DJ Mode",
+                                when {
+                                    busy -> busyText
+                                    djActive -> "Turn Off DJ Mode"
+                                    else -> "Start DJ Mode"
+                                },
                                 color = contentTint,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.5.sp,
                             )
                         }
                         when {
-                            loading -> {
-                                Text("Zeek is finding tracks for this vibe…", color = DjMuted, fontSize = 12.sp)
+                            busy -> {
                                 LinearProgressIndicator(
                                     Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
                                     color = DjAccent,

@@ -657,7 +657,7 @@ fun QueueSheet(contextName: String, onDismiss: () -> Unit) {
                     showTimer = true
                 }
                 QueueAction(Icons.Filled.Equalizer, stringResource(R.string.zeek_queue_action), djActive, Modifier.weight(1f)) {
-                    com.music.spotui.zeek.ZeekSetActions.replaceQueue(Graph.app)
+                    com.music.spotui.zeek.ZeekSetActions.buildOrReplaceQueue(Graph.app)
                 }
             }
         }
