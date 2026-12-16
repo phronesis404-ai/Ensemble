@@ -66,7 +66,7 @@ class ZeekDjStateTest {
 
     @Test fun queuePauseGuardRepausesOnlyUnexpectedResumeDuringWindow() {
         assertTrue(
-            SongPlayer.shouldRepauseAfterQueueEdit(
+            com.music.spotui.di.QueuePauseGuard.shouldRepause(
                 guardUntilMs = 5_000L,
                 nowMs = 2_000L,
                 userIntendedPlay = false,
@@ -75,7 +75,7 @@ class ZeekDjStateTest {
             ),
         )
         assertFalse(
-            SongPlayer.shouldRepauseAfterQueueEdit(
+            com.music.spotui.di.QueuePauseGuard.shouldRepause(
                 guardUntilMs = 5_000L,
                 nowMs = 5_000L,
                 userIntendedPlay = false,
@@ -84,7 +84,7 @@ class ZeekDjStateTest {
             ),
         )
         assertFalse(
-            SongPlayer.shouldRepauseAfterQueueEdit(
+            com.music.spotui.di.QueuePauseGuard.shouldRepause(
                 guardUntilMs = 5_000L,
                 nowMs = 2_000L,
                 userIntendedPlay = true,
@@ -93,7 +93,7 @@ class ZeekDjStateTest {
             ),
         )
         assertFalse(
-            SongPlayer.shouldRepauseAfterQueueEdit(
+            com.music.spotui.di.QueuePauseGuard.shouldRepause(
                 guardUntilMs = 5_000L,
                 nowMs = 2_000L,
                 userIntendedPlay = false,
@@ -102,7 +102,7 @@ class ZeekDjStateTest {
             ),
         )
         assertFalse(
-            SongPlayer.shouldRepauseAfterQueueEdit(
+            com.music.spotui.di.QueuePauseGuard.shouldRepause(
                 guardUntilMs = 5_000L,
                 nowMs = 2_000L,
                 userIntendedPlay = false,

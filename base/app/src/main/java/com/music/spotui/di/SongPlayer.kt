@@ -167,18 +167,6 @@ object SongPlayer {
     }
     private fun intendPaused() { wantPausedUntil = SystemClock.elapsedRealtime() + 1500; wantPlayingUntil = 0; reconcileAfter(intentEnded, 1500) }
 
-    /**
-     * Pure rule: after a queue edit started while paused, re-pause if the engine unexpectedly flips
-     * to playing before the guard window expires and the user has not explicitly asked to play.
-     */
-    internal fun shouldRepauseAfterQueueEdit(
-        guardUntilMs: Long,
-        nowMs: Long,
-        userIntendedPlay: Boolean,
-        engineIsPaused: Boolean,
-        localActive: Boolean,
-    ): Boolean = !localActive && !engineIsPaused && !userIntendedPlay && nowMs < guardUntilMs
-
     private val mirrorPauseGuard = MirrorPauseGuard()
 
     /**
@@ -779,7 +767,7 @@ object SongPlayer {
             // The Web Player restored the last session paused: play what was tapped.
             if (s.isPaused) transport { api.player.resume() }
         }
-        if (shouldRepauseAfterQueueEdit(
+        if (QueuePauseGuard.shouldRepause(
                 guardUntilMs = queuePauseGuardUntil,
                 nowMs = SystemClock.elapsedRealtime(),
                 userIntendedPlay = engineIntended(),
@@ -2295,7 +2283,7 @@ object SongPlayer {
     }
 
     private const val BY_CALL = "phone call"
-    private const val QUEUE_PAUSE_GUARD_MS = 4_000L
+    private const val QUEUE_PAUSE_GUARD_MS = QueuePauseGuard.WINDOW_MS
     private val callPause = CallPause()
     // Read by the native player's thread. Do not change audio usage or request a call route.
     @Volatile internal var relaxCallFocus: Boolean = false
