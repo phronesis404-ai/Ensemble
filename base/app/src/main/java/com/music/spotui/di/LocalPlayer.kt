@@ -214,6 +214,9 @@ object LocalPlayer {
     private fun listenerFor(p: ExoPlayer): Player.Listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             if (exo === p && mix == null && p.playbackParameters.speed != rate()) tune(p)
+            // Ignore pure volume ticks (e.g. Zeek voice ducking ramping gain) so they don't flood
+            // state/queue/notification/widget updates on the main thread.
+            if (events.size() == 1 && events.contains(Player.EVENT_VOLUME_CHANGED)) return
             publish()
         }
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -536,6 +539,7 @@ object LocalPlayer {
         if (whole) { tracks.clear(); tracks.addAll(order); unshuffled = all.filterNot(isQueued) }
         listName = context ?: Graph.app.getString(app.myspoti.engine.R.string.local_files_title)
         listUri = contextUri
+        lastPublishedQueueKey = null
         active.value = true
         endFade()
         val p = player()
@@ -572,6 +576,7 @@ object LocalPlayer {
         exo?.let { it.stop(); it.clearMediaItems() }
         tracks.clear(); unshuffled = null
         queued.clear(); playingQueued = null; radioSongs.clear()
+        lastPublishedQueueKey = null
         SongPlayer.restoreEngineQueue()
     }
 
@@ -2344,6 +2349,7 @@ object LocalPlayer {
     internal fun castChanged() = publish()
 
     private var arranging = false
+    private var lastPublishedQueueKey: String? = null
 
     private fun publish() {
         if (!active.value || arranging) return
@@ -2353,8 +2359,17 @@ object LocalPlayer {
         exo?.currentMediaItemIndex?.let { cur -> for (i in 0..minOf(cur, tracks.lastIndex)) queued -= tracks[i] }
         if (CastPlayback.active) CastPlayback.follow(t, exo?.currentPosition ?: 0L)
         SongPlayer.onLocalState(t, playWhenReady(), position(), duration())
-        SongPlayer.onLocalQueue(t, upcoming(), queuedCount())
-        AccountSync.localQueueChanged()
+        val up = upcoming()
+        val qc = queuedCount()
+        val queueKey = buildString {
+            append(t.id).append('|').append(qc)
+            for ((idx, tr) in up) append('|').append(idx).append(':').append(tr.id)
+        }
+        if (queueKey != lastPublishedQueueKey) {
+            lastPublishedQueueKey = queueKey
+            SongPlayer.onLocalQueue(t, up, qc)
+            AccountSync.localQueueChanged()
+        }
         updateCue()
     }
 }

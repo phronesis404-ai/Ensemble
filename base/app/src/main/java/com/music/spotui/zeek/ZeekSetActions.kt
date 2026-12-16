@@ -232,6 +232,17 @@ object ZeekSetStore {
         reasonTags.clear()
     }
 
+    /** Atomically replaces all reason tags in one pass to avoid cascading recompositions. */
+    @Synchronized
+    fun replaceReasonTags(tags: Map<String, List<String>>) {
+        reasonTags.clear()
+        tags.forEach { (trackId, list) ->
+            if (trackId.isNotBlank() && list.isNotEmpty()) {
+                reasonTags[trackId] = list.take(2)
+            }
+        }
+    }
+
     /** Keep the stored DJ candidate order aligned when the user drags rows in the queue. */
     @Synchronized
     fun reorderTracks(orderedSongs: List<SongsModel>) {

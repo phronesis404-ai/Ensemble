@@ -92,22 +92,30 @@ object ZeekTempo {
 
     private const val POSITIVE_TTL_MS = 30L * 24 * 60 * 60_000
     private const val NEGATIVE_TTL_MS = 12L * 60 * 60_000
+    private const val RECCOBEATS_MISS_TTL_MS = 6L * 60 * 60_000
     private const val MAX_ENTRIES = 600
     private const val MAX_FEATURE_ENTRIES = 400
+    private const val MAX_MISS_ENTRIES = 600
     private const val BACKOFF_MS = 60_000L
     private const val PARALLEL = 8
-    private const val MAX_BATCH_LOOKUPS = 24
+    private const val MAX_FALLBACK_LOOKUPS = 24
     private const val RECCOBEATS_BATCH_SIZE = 40
 
     private val SPOTIFY_ID_REGEX = Regex("[A-Za-z0-9]{22}")
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val http by lazy {
         OkHttpClient.Builder()
-            .callTimeout(3_000, TimeUnit.MILLISECONDS)
-            .connectTimeout(2_000, TimeUnit.MILLISECONDS)
+            .callTimeout(6_000, TimeUnit.MILLISECONDS)
+            .connectTimeout(4_000, TimeUnit.MILLISECONDS)
+            .readTimeout(5_000, TimeUnit.MILLISECONDS)
             .followRedirects(true)
             .build()
     }
+
+    private data class BatchResult(
+        val features: Map<String, AudioFeatures>,
+        val ok: Boolean,
+    )
 
     private val lock = Any()
     private val cache = object : LinkedHashMap<String, Entry>(64, 0.75f, true) {
@@ -115,6 +123,9 @@ object ZeekTempo {
     }
     private val featuresCache = object : LinkedHashMap<String, FeatureEntry>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, FeatureEntry>?) = size > MAX_FEATURE_ENTRIES
+    }
+    private val reccoBeatsMissedAt = object : LinkedHashMap<String, Long>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > MAX_MISS_ENTRIES
     }
 
     /** Tempos found this run, by Spotify track id, so a queue row can show its BPM. */
@@ -128,7 +139,35 @@ object ZeekTempo {
     @Volatile private var getSongBpmBackoffUntil = 0L
     @Volatile private var sonoVaultBackoffUntil = 0L
 
-    /** Cached rich catalogue features for [trackId], if available and fresh. */
+    /** Loads the disk cache off the main thread before ranking or mood switching. */
+    suspend fun ensureLoadedAsync() {
+        if (loaded) return
+        val (warmFeatures, warmTempos) = withContext(Dispatchers.IO) {
+            ensureLoaded()
+            val now = System.currentTimeMillis()
+            synchronized(lock) {
+                val feats = LinkedHashMap<String, AudioFeatures>()
+                val tempos = LinkedHashMap<String, Tempo>()
+                featuresCache.entries.toList().takeLast(180).forEach { (id, entry) ->
+                    if (now - entry.at <= POSITIVE_TTL_MS) {
+                        feats[id] = entry.features
+                        entry.features.bpm?.takeIf { it > 0.0 }?.let { bpm ->
+                            tempos[id] = Tempo(bpm, entry.features.source)
+                        }
+                    }
+                }
+                feats to tempos
+            }
+        }
+        if (warmFeatures.isNotEmpty() || warmTempos.isNotEmpty()) {
+            withContext(Dispatchers.Main.immediate) {
+                warmFeatures.forEach { (id, f) -> if (!featuresKnown.containsKey(id)) featuresKnown[id] = f }
+                warmTempos.forEach { (id, t) -> if (!known.containsKey(id)) known[id] = t }
+            }
+        }
+    }
+
+    /** Cached rich catalogue features for [trackId], if available and fresh (never hits network). */
     fun cachedFeatures(trackId: String): AudioFeatures? {
         if (trackId.isBlank()) return null
         ensureLoaded()
@@ -142,39 +181,86 @@ object ZeekTempo {
         }
     }
 
+    /** Non-suspending cache lookup by Spotify track id or artist/title for consistent UI/share BPMs. */
+    fun cachedTempo(trackId: String, title: String = "", artist: String = ""): Tempo? {
+        if (trackId.isNotBlank()) {
+            known[trackId]?.let { return it }
+            cachedFeatures(trackId)?.let { f ->
+                val bpm = f.bpm
+                if (bpm != null && bpm > 0.0) return Tempo(bpm, f.source)
+            }
+        }
+        if (title.isNotBlank()) {
+            ensureLoaded()
+            cached(keyOf(artist, title))?.takeIf { it.bpm > 0.0 }?.let { return Tempo(it.bpm, it.source) }
+        }
+        return null
+    }
+
     /** The tempo of one track, or null when unknown, offline or the feature is off. */
-    suspend fun lookup(title: String, artist: String, trackId: String? = null): Tempo? {
+    suspend fun lookup(
+        title: String,
+        artist: String,
+        trackId: String? = null,
+        allowReccoBeats: Boolean = true,
+        persistImmediately: Boolean = true,
+    ): Tempo? {
         if (!ZeekTempoPrefs.enabled || title.isBlank()) return null
-        ensureLoaded()
+        ensureLoadedAsync()
         val key = keyOf(artist, title)
         val validTrackId = trackId?.takeIf { it.matches(SPOTIFY_ID_REGEX) }
 
-        // Check whether we already have a cached BPM (and fetch ReccoBeats features if missing).
+        // Check whether we already have a cached BPM (and fetch ReccoBeats features only if not already missed).
         val existing = cached(key)
         if (existing != null) {
             if (existing.bpm > 0.0) {
                 val tempo = Tempo(existing.bpm, existing.source)
                 if (validTrackId != null) {
                     recordKnown(mapOf(validTrackId to tempo))
-                    if (ZeekTempoPrefs.reccoBeatsEnabled && cachedFeatures(validTrackId) == null) {
-                        withContext(Dispatchers.IO) {
-                            fetchReccoBeatsBatch(listOf(validTrackId))[validTrackId]?.let { feats ->
-                                rememberFeatures(validTrackId, feats)
-                                recordFeatures(mapOf(validTrackId to feats))
-                                persistFeatures()
-                            }
+                    if (allowReccoBeats && ZeekTempoPrefs.reccoBeatsEnabled &&
+                        cachedFeatures(validTrackId) == null && !isReccoBeatsMissed(validTrackId)
+                    ) {
+                        val batch = withContext(Dispatchers.IO) { fetchReccoBeatsBatchResult(listOf(validTrackId)) }
+                        val feats = batch.features[validTrackId]
+                        if (feats != null) {
+                            rememberFeatures(validTrackId, feats)
+                            recordFeatures(mapOf(validTrackId to feats))
+                            if (persistImmediately) persistFeatures()
+                        } else if (batch.ok) {
+                            markReccoBeatsMissed(validTrackId)
                         }
                     }
                 }
                 return tempo
-            } else if (validTrackId == null || !ZeekTempoPrefs.reccoBeatsEnabled || cachedFeatures(validTrackId) != null) {
+            } else {
+                // Only bypass a negative cache entry if ReccoBeats hasn't checked this Spotify ID yet.
+                val canTryRecco = allowReccoBeats && validTrackId != null &&
+                    ZeekTempoPrefs.reccoBeatsEnabled && cachedFeatures(validTrackId) == null &&
+                    !isReccoBeatsMissed(validTrackId)
+                if (!canTryRecco) return null
+                val batch = withContext(Dispatchers.IO) { fetchReccoBeatsBatchResult(listOf(validTrackId)) }
+                val feats = batch.features[validTrackId]
+                if (feats != null) {
+                    rememberFeatures(validTrackId, feats)
+                    recordFeatures(mapOf(validTrackId to feats))
+                    val rbBpm = feats.bpm
+                    if (rbBpm != null && rbBpm > 0.0) {
+                        val tempo = Tempo(rbBpm, SOURCE_RECCOBEATS)
+                        remember(key, rbBpm, SOURCE_RECCOBEATS)
+                        recordKnown(mapOf(validTrackId to tempo))
+                        if (persistImmediately) { persist(); persistFeatures() }
+                        return tempo
+                    }
+                    if (persistImmediately) persistFeatures()
+                }
+                if (batch.ok) markReccoBeatsMissed(validTrackId)
                 return null
             }
         }
 
         val outcome = withContext(Dispatchers.IO) {
             try {
-                fetch(title, artist, validTrackId)
+                fetch(title, artist, validTrackId, allowReccoBeats = allowReccoBeats)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
@@ -184,20 +270,20 @@ object ZeekTempo {
         return when (outcome) {
             is Outcome.Found -> {
                 remember(key, outcome.tempo.bpm, outcome.tempo.source)
-                persist()
+                if (persistImmediately) persist()
                 if (validTrackId != null) {
                     recordKnown(mapOf(validTrackId to outcome.tempo))
                     outcome.features?.let { feats ->
                         rememberFeatures(validTrackId, feats)
                         recordFeatures(mapOf(validTrackId to feats))
-                        persistFeatures()
+                        if (persistImmediately) persistFeatures()
                     }
                 }
                 outcome.tempo
             }
             Outcome.Missing -> {
                 remember(key, 0.0, "")
-                persist()
+                if (persistImmediately) persist()
                 null
             }
             Outcome.Failed -> null
@@ -206,66 +292,104 @@ object ZeekTempo {
 
     /**
      * Tempos and optional rich audio features for a batch, by Spotify track id, within [budgetMs].
-     * Fires one keyless ReccoBeats batch request for missing Spotify IDs so up to 40 tracks get
-     * BPM + key + energy + valence + danceability in a single round-trip.
+     * Fires one keyless ReccoBeats batch request for up to 40 uncached Spotify IDs so BPM + key +
+     * energy + valence + danceability arrive in a single round-trip, then fills misses via
+     * Deezer → GetSongBPM → SonoVault without double-querying ReccoBeats.
      */
-    suspend fun lookupAll(songs: List<SongsModel>, budgetMs: Long = 6_000L): Map<String, Tempo> {
+    suspend fun lookupAll(songs: List<SongsModel>, budgetMs: Long = 8_000L): Map<String, Tempo> {
         if (!ZeekTempoPrefs.enabled || songs.isEmpty()) return emptyMap()
-        ensureLoaded()
+        ensureLoadedAsync()
         val found = ConcurrentHashMap<String, Tempo>()
         val foundFeatures = ConcurrentHashMap<String, AudioFeatures>()
-        val prioritized = songs.take(MAX_BATCH_LOOKUPS)
+        val batchSongs = songs.take(RECCOBEATS_BATCH_SIZE)
+        val attemptedReccoIds = java.util.Collections.synchronizedSet(HashSet<String>())
+        val dirtyEntries = java.util.concurrent.atomic.AtomicBoolean(false)
+        val dirtyFeatures = java.util.concurrent.atomic.AtomicBoolean(false)
 
         withTimeoutOrNull(budgetMs) {
-            // Step 1: One single keyless batch call to ReccoBeats for any uncached Spotify IDs.
+            // Step 1: One single keyless batch call to ReccoBeats for up to 40 uncached Spotify IDs.
             if (ZeekTempoPrefs.reccoBeatsEnabled) {
-                val needFeatures = prioritized
+                val needFeatures = batchSongs
                     .map { it.spotifyTrackId }
-                    .filter { it.matches(SPOTIFY_ID_REGEX) && cachedFeatures(it) == null }
+                    .filter { it.matches(SPOTIFY_ID_REGEX) && cachedFeatures(it) == null && !isReccoBeatsMissed(it) }
                     .distinct()
                     .take(RECCOBEATS_BATCH_SIZE)
                 if (needFeatures.isNotEmpty()) {
-                    val batch = withContext(Dispatchers.IO) { fetchReccoBeatsBatch(needFeatures) }
-                    if (batch.isNotEmpty()) {
-                        batch.forEach { (id, feats) ->
+                    val result = withContext(Dispatchers.IO) { fetchReccoBeatsBatchResult(needFeatures) }
+                    if (result.ok) {
+                        attemptedReccoIds.addAll(needFeatures)
+                        needFeatures.forEach { id ->
+                            val feats = result.features[id]
+                            if (feats == null || feats.bpm == null || feats.bpm <= 0.0) {
+                                markReccoBeatsMissed(id)
+                            }
+                        }
+                    }
+                    if (result.features.isNotEmpty()) {
+                        result.features.forEach { (id, feats) ->
                             rememberFeatures(id, feats)
                             foundFeatures[id] = feats
-                            val song = prioritized.firstOrNull { it.spotifyTrackId == id }
+                            dirtyFeatures.set(true)
+                            val song = batchSongs.firstOrNull { it.spotifyTrackId == id }
                             val bpm = feats.bpm
                             if (song != null && bpm != null && bpm > 0.0) {
                                 val tempo = Tempo(bpm, SOURCE_RECCOBEATS)
                                 found[id] = tempo
                                 remember(keyOf(leadArtist(song.singer), song.title), bpm, SOURCE_RECCOBEATS)
+                                dirtyEntries.set(true)
                             }
                         }
-                        persistFeatures()
-                        if (found.isNotEmpty()) persist()
                     }
                 }
             }
 
-            // Step 2: Check already-cached features & fill any tracks still missing BPM via Deezer → GetSongBPM → SonoVault.
+            // Step 2: Check already-cached features/tempos first so cached tracks cost zero network calls.
+            val needFallback = ArrayList<SongsModel>()
+            for (song in batchSongs) {
+                val id = song.spotifyTrackId.takeIf { it.matches(SPOTIFY_ID_REGEX) }
+                if (id != null && !found.containsKey(id)) {
+                    cachedFeatures(id)?.let { feats ->
+                        foundFeatures.putIfAbsent(id, feats)
+                        feats.bpm?.takeIf { it > 0.0 }?.let { bpm ->
+                            found[id] = Tempo(bpm, feats.source)
+                        }
+                    }
+                }
+                if (id != null && found.containsKey(id)) continue
+                cached(keyOf(leadArtist(song.singer), song.title))?.takeIf { it.bpm > 0.0 }?.let { e ->
+                    if (id != null) found[id] = Tempo(e.bpm, e.source)
+                    continue
+                }
+                needFallback += song
+            }
+
+            // Step 3: Fill remaining misses via Deezer → GetSongBPM → SonoVault (never double-query ReccoBeats).
             val gate = Semaphore(PARALLEL)
             coroutineScope {
-                prioritized.map { song ->
+                needFallback.take(MAX_FALLBACK_LOOKUPS).map { song ->
                     async {
                         val id = song.spotifyTrackId.takeIf { it.matches(SPOTIFY_ID_REGEX) }
-                        if (id != null && !found.containsKey(id)) {
-                            cachedFeatures(id)?.let { feats ->
-                                foundFeatures.putIfAbsent(id, feats)
-                                feats.bpm?.takeIf { it > 0.0 }?.let { bpm ->
-                                    found[id] = Tempo(bpm, feats.source)
-                                }
-                            }
-                        }
-                        if (id != null && found.containsKey(id)) return@async
+                        val skipRecco = id != null && id in attemptedReccoIds
                         val tempo = gate.withPermit {
-                            lookup(song.title, leadArtist(song.singer), trackId = id)
+                            lookup(
+                                title = song.title,
+                                artist = leadArtist(song.singer),
+                                trackId = id,
+                                allowReccoBeats = !skipRecco,
+                                persistImmediately = false,
+                            )
                         }
-                        if (tempo != null && id != null) found[id] = tempo
+                        if (tempo != null && id != null) {
+                            found[id] = tempo
+                            dirtyEntries.set(true)
+                        }
                     }
                 }.awaitAll()
             }
+        }
+        withContext(Dispatchers.IO) {
+            if (dirtyEntries.get()) persist()
+            if (dirtyFeatures.get()) persistFeatures()
         }
         if (found.isNotEmpty()) recordKnown(found)
         if (foundFeatures.isNotEmpty()) recordFeatures(foundFeatures)
@@ -301,6 +425,7 @@ object ZeekTempo {
      */
     internal fun clearNegativeCache() {
         val removed = synchronized(lock) {
+            reccoBeatsMissedAt.clear()
             val iterator = cache.entries.iterator()
             var changed = false
             while (iterator.hasNext()) {
@@ -314,79 +439,126 @@ object ZeekTempo {
         if (removed) persist()
     }
 
-    fun leadArtist(singer: String): String = singer.split(", ", " & ", " feat. ", " ft. ").first().trim()
+    private fun isReccoBeatsMissed(trackId: String): Boolean = synchronized(lock) {
+        val at = reccoBeatsMissedAt[trackId] ?: return false
+        if (System.currentTimeMillis() - at > RECCOBEATS_MISS_TTL_MS) {
+            reccoBeatsMissedAt.remove(trackId)
+            false
+        } else true
+    }
+
+    private fun markReccoBeatsMissed(trackId: String) = synchronized(lock) {
+        reccoBeatsMissedAt[trackId] = System.currentTimeMillis()
+    }
+
+    fun leadArtist(singer: String): String = singer.split(", ", " & ", " feat. ", " ft. ", " featuring ", "; ").first().trim()
 
     // ---- network ----------------------------------------------------------------------------
 
-    private fun fetch(title: String, artist: String, spotifyTrackId: String?): Outcome {
+    private fun fetch(
+        title: String,
+        artist: String,
+        spotifyTrackId: String?,
+        allowReccoBeats: Boolean = true,
+    ): Outcome {
         val clean = cleanTitle(title)
         var answered = false
+        var transientFailure = false
         var deezerId: Long? = null
         val queries = listOf(
             "artist:\"${artist.replace('"', ' ')}\" track:\"${clean.replace('"', ' ')}\"",
             "$artist $clean",
         )
+        var deezerAnswered = false
         for (query in queries) {
             val body = get("$DEEZER/search/track?q=${enc(query)}&limit=5") ?: continue
-            if (isDeezerError(body)) continue
+            if (isDeezerError(body)) {
+                transientFailure = true
+                continue
+            }
+            deezerAnswered = true
             answered = true
             deezerId = parseDeezerSearch(body).firstOrNull { matches(it, clean, artist) }?.id
             if (deezerId != null) break
         }
+        if (!deezerAnswered && queries.isNotEmpty()) transientFailure = true
+
         var bpm = 0.0
         if (deezerId != null) {
             val body = get("$DEEZER/track/$deezerId")
-            if (body != null && !isDeezerError(body)) bpm = parseDeezerBpm(body) ?: 0.0
+            if (body != null && !isDeezerError(body)) {
+                bpm = parseDeezerBpm(body) ?: 0.0
+            } else {
+                transientFailure = true
+            }
         }
         if (bpm > 0.0) return Outcome.Found(Tempo(bpm, SOURCE_DEEZER))
 
         // Fallback 1: ReccoBeats (free, keyless, full audio features by Spotify ID).
-        if (ZeekTempoPrefs.reccoBeatsEnabled && spotifyTrackId != null) {
-            fetchReccoBeatsSingle(spotifyTrackId)?.let { feats ->
+        if (allowReccoBeats && ZeekTempoPrefs.reccoBeatsEnabled && spotifyTrackId != null && !isReccoBeatsMissed(spotifyTrackId)) {
+            val rb = fetchReccoBeatsBatchResult(listOf(spotifyTrackId))
+            if (rb.ok) {
                 answered = true
-                val rbBpm = feats.bpm
-                if (rbBpm != null && rbBpm > 0.0) {
-                    return Outcome.Found(Tempo(rbBpm, SOURCE_RECCOBEATS), feats)
+                val feats = rb.features[spotifyTrackId]
+                if (feats != null) {
+                    val rbBpm = feats.bpm
+                    if (rbBpm != null && rbBpm > 0.0) {
+                        return Outcome.Found(Tempo(rbBpm, SOURCE_RECCOBEATS), feats)
+                    }
+                    rememberFeatures(spotifyTrackId, feats)
                 }
-                rememberFeatures(spotifyTrackId, feats)
+                markReccoBeatsMissed(spotifyTrackId)
+            } else {
+                transientFailure = true
             }
         }
 
         // Fallback 2: GetSongBPM (optional user-supplied API key; requires GetSongBPM.com credit).
-        fetchGetSongBpm(clean, artist)?.let { feats ->
-            answered = true
-            val gsBpm = feats.bpm
-            if (gsBpm != null && gsBpm > 0.0) {
-                return Outcome.Found(Tempo(gsBpm, SOURCE_GETSONGBPM), feats)
+        if (ZeekTempoPrefs.getSongBpmKey.trim().isNotEmpty()) {
+            val gs = fetchGetSongBpm(clean, artist)
+            if (gs != null) {
+                answered = true
+                val gsBpm = gs.bpm
+                if (gsBpm != null && gsBpm > 0.0) {
+                    return Outcome.Found(Tempo(gsBpm, SOURCE_GETSONGBPM), gs)
+                }
+            } else if (System.currentTimeMillis() < getSongBpmBackoffUntil) {
+                transientFailure = true
             }
         }
 
         // Fallback 3: SonoVault (optional user-supplied API key).
-        sonoVaultBpm(clean, artist)?.let { return Outcome.Found(Tempo(it, SOURCE_SONOVAULT)) }
+        if (ZeekTempoPrefs.sonoVaultKey.trim().isNotEmpty()) {
+            val sv = sonoVaultBpm(clean, artist)
+            if (sv != null) return Outcome.Found(Tempo(sv, SOURCE_SONOVAULT))
+            if (System.currentTimeMillis() < sonoVaultBackoffUntil) transientFailure = true
+        }
 
-        return if (answered) Outcome.Missing else Outcome.Failed
+        // Never negative-cache a miss if an applicable provider failed transiently (429/5xx/timeout).
+        return if (answered && !transientFailure) Outcome.Missing else Outcome.Failed
     }
 
-    private fun fetchReccoBeatsSingle(spotifyTrackId: String): AudioFeatures? =
-        fetchReccoBeatsBatch(listOf(spotifyTrackId))[spotifyTrackId]
-
-    private fun fetchReccoBeatsBatch(spotifyTrackIds: List<String>): Map<String, AudioFeatures> {
-        if (spotifyTrackIds.isEmpty() || System.currentTimeMillis() < reccoBeatsBackoffUntil) return emptyMap()
+    private fun fetchReccoBeatsBatchResult(spotifyTrackIds: List<String>): BatchResult {
+        if (spotifyTrackIds.isEmpty() || System.currentTimeMillis() < reccoBeatsBackoffUntil) {
+            return BatchResult(emptyMap(), ok = false)
+        }
         val ids = spotifyTrackIds.distinct().take(RECCOBEATS_BATCH_SIZE)
         val url = "$RECCOBEATS/audio-features?ids=${ids.joinToString(",")}"
         return try {
             http.newCall(Request.Builder().url(url).header("Accept", "application/json").build()).execute().use { response ->
                 if (response.code == 429) {
-                    reccoBeatsBackoffUntil = System.currentTimeMillis() + BACKOFF_MS
-                    return emptyMap()
+                    val retryAfterMs = response.header("Retry-After")?.trim()?.toLongOrNull()
+                        ?.coerceIn(5L, 120L)?.times(1000L) ?: BACKOFF_MS
+                    reccoBeatsBackoffUntil = System.currentTimeMillis() + retryAfterMs
+                    return BatchResult(emptyMap(), ok = false)
                 }
-                if (!response.isSuccessful) return emptyMap()
-                parseReccoBeatsBatch(response.body.string())
+                if (!response.isSuccessful) return BatchResult(emptyMap(), ok = false)
+                BatchResult(parseReccoBeatsBatch(response.body.string()), ok = true)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
-            emptyMap()
+            BatchResult(emptyMap(), ok = false)
         }
     }
 
@@ -627,30 +799,67 @@ object ZeekTempo {
     private fun unitField(raw: Double?): Double? =
         raw?.takeIf { it.isFinite() && it in 0.0..1.0 }
 
-    /** "Song (feat. X)" and "Song - 2011 Remastered Version" are the song for lookup purposes. */
+    /**
+     * Harmless edition/credit tags are stripped for lookup & matching, while tempo-changing
+     * versions (remix, live, acoustic, instrumental, karaoke, slowed, sped up) remain distinct.
+     */
     internal fun cleanTitle(title: String): String = title
         .replace(Regex("""\s*[(\[]\s*(feat|ft|with)\b.*?[)\]]""", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("""\s+-\s+(\d{4}\s+)?(remaster(ed)?|remastered version|single version|mono|stereo)\b.*$""", RegexOption.IGNORE_CASE), "")
+        .replace(
+            Regex(
+                """\s*[(\[]\s*(explicit|clean|radio\s+edit|single\s+version|album\s+version|original\s+mix|bonus\s+track|mono|stereo|\d{4}\s+remaster(?:ed)?(?:\s+version)?|remaster(?:ed)?(?:\s+version|\s+\d{4})?|from\s+["'“”]?[^)\]]+["'“”]?)\s*[)\]]""",
+                RegexOption.IGNORE_CASE,
+            ),
+            "",
+        )
+        .replace(
+            Regex(
+                """\s+-\s+(\d{4}\s+)?(remaster(ed)?(\s+version)?|single\s+version|album\s+version|radio\s+edit|original\s+mix|explicit|clean|bonus\s+track|mono|stereo|from\s+.*)\b.*$""",
+                RegexOption.IGNORE_CASE,
+            ),
+            "",
+        )
         .trim()
 
     internal fun normalize(value: String): String = Normalizer.normalize(value, Normalizer.Form.NFD)
         .replace(Regex("\\p{M}+"), "")
+        .replace('’', '\'')
+        .replace('‘', '\'')
+        .replace('“', '"')
+        .replace('”', '"')
         .lowercase()
         .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
         .trim()
 
+    private val VARIANT_TOKENS = listOf(
+        "remix",
+        "live",
+        "acoustic",
+        "instrumental",
+        "karaoke",
+        "sped up",
+        "slowed",
+        "acapella",
+        "a cappella",
+        "demo",
+    )
+
     internal fun matches(hit: DeezerHit, title: String, artist: String): Boolean {
+        val rawWanted = normalize(title)
+        val rawGot = normalize(hit.title)
         val wantedTitle = normalize(cleanTitle(title))
         val gotTitle = normalize(cleanTitle(hit.title))
         val titleOk = wantedTitle.isNotEmpty() && wantedTitle == gotTitle
-        // A remix or live recording is a different tempo: "Song" must not match "Song (Club Remix)".
-        val remixMismatch = (wantedTitle.contains("remix") != gotTitle.contains("remix")) ||
-            (wantedTitle.contains("live") != gotTitle.contains("live"))
+        // Different performance versions often have different tempos: check against the raw title too
+        // so stripping a tag can never accidentally pair a remix/live/slowed cut with the studio cut.
+        val variantMismatch = VARIANT_TOKENS.any { token ->
+            rawWanted.contains(token) != rawGot.contains(token)
+        }
         val wantedArtist = normalize(artist)
         val gotArtist = normalize(hit.artist)
         val artistOk = wantedArtist.isEmpty() || gotArtist.isEmpty() || wantedArtist == gotArtist ||
             gotArtist.contains(wantedArtist) || wantedArtist.contains(gotArtist)
-        return titleOk && !remixMismatch && artistOk
+        return titleOk && !variantMismatch && artistOk
     }
 
     private fun keyOf(artist: String, title: String) = "${normalize(artist)}|${normalize(cleanTitle(title))}"

@@ -34,6 +34,25 @@ class ZeekTempoTest {
     @Test fun featuringAndRemasterSuffixesDoNotChangeTheSong() {
         assertEquals("Blinding Lights", ZeekTempo.cleanTitle("Blinding Lights (feat. Someone)"))
         assertEquals("Heroes", ZeekTempo.cleanTitle("Heroes - 2017 Remastered Version"))
+        assertEquals("Starboy", ZeekTempo.cleanTitle("Starboy (Explicit)"))
+        assertEquals("Levitating", ZeekTempo.cleanTitle("Levitating [Radio Edit]"))
+        assertEquals("Stay", ZeekTempo.cleanTitle("Stay - Original Mix"))
+        assertEquals("Midnight", ZeekTempo.cleanTitle("Midnight (Bonus Track)"))
+        assertEquals("Shallow", ZeekTempo.cleanTitle("Shallow (From A Star Is Born)"))
+        assertEquals("Song (Acoustic)", ZeekTempo.cleanTitle("Song (Acoustic)"))
+    }
+
+    @Test fun harmlessEditionTagsAndSmartQuotesMatchButTempoVariantsDoNot() {
+        assertTrue(ZeekTempo.matches(ZeekTempo.DeezerHit(1, "Don’t Start Now (Radio Edit)", "Dua Lipa"), "Don't Start Now", "Dua Lipa"))
+        assertTrue(ZeekTempo.matches(ZeekTempo.DeezerHit(2, "Track - Album Version", "Artist"), "Track (Explicit)", "Artist"))
+        assertFalse(ZeekTempo.matches(ZeekTempo.DeezerHit(3, "Track (Acoustic)", "Artist"), "Track", "Artist"))
+        assertFalse(ZeekTempo.matches(ZeekTempo.DeezerHit(4, "Track (Slowed)", "Artist"), "Track", "Artist"))
+        assertFalse(ZeekTempo.matches(ZeekTempo.DeezerHit(5, "Track (Sped Up)", "Artist"), "Track", "Artist"))
+        assertFalse(ZeekTempo.matches(ZeekTempo.DeezerHit(6, "Track (Instrumental)", "Artist"), "Track", "Artist"))
+        assertFalse(ZeekTempo.matches(ZeekTempo.DeezerHit(7, "Track - Live", "Artist"), "Track", "Artist"))
+        assertTrue(ZeekTempo.matches(ZeekTempo.DeezerHit(8, "Track (Acoustic)", "Artist"), "Track (Acoustic)", "Artist"))
+        assertEquals("Artist A", ZeekTempo.leadArtist("Artist A featuring Artist B"))
+        assertEquals("Artist A", ZeekTempo.leadArtist("Artist A; Artist B"))
     }
 
     @Test fun aRemixIsNotTheOriginalTrack() {

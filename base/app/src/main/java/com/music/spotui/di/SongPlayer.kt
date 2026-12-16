@@ -4021,9 +4021,13 @@ object SongPlayer {
             trackListen("local:${t.id}", song, source, isPlaying)
             // An extension's stream or a download (it has a Spotify id): kept to come back to at launch.
             if (likeUri != null) {
-                val rest = LocalPlayer.upcoming().map { localSong(it.second) }.filter { it.spotifyTrackId.isNotBlank() }
+                val needQueueSnapshot = songChanged || lastTrackPrefs().getString("uri", "") != likeUri
+                val queueSnapshot = if (needQueueSnapshot) {
+                    val rest = LocalPlayer.upcoming().map { localSong(it.second) }.filter { it.spotifyTrackId.isNotBlank() }
+                    listOf(song) + rest
+                } else null
                 saveLastTrack(song.copy(coverUri = cover), likeUri, liked, LocalPlayer.contextUri, LocalPlayer.contextName,
-                    com.music.spotui.data.preferences.LastSession.SOURCE_LOCAL, listOf(song) + rest)
+                    com.music.spotui.data.preferences.LastSession.SOURCE_LOCAL, queueSnapshot)
             }
         }
     }
@@ -4092,7 +4096,8 @@ object SongPlayer {
                 return@post
             }
             val items = upcoming.map { (i, t) -> QueueItem(localSong(t), "local:${t.id}", i.toString(), LOCAL) }
-            _queue.value = EngineQueue(current = localSong(current), queued = items.take(queuedCount), nextUp = items.drop(queuedCount))
+            val nextQueue = EngineQueue(current = localSong(current), queued = items.take(queuedCount), nextUp = items.drop(queuedCount))
+            if (nextQueue != _queue.value) _queue.value = nextQueue
         }
     }
 

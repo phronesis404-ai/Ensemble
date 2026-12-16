@@ -44,7 +44,7 @@ object ZeekDjReplenisher {
                             val currentId = currentSong?.spotifyTrackId.orEmpty()
                             ZeekSetStore.recordPlayedTrackForArc(currentId)
                             if (currentId.isNotBlank() && currentId != lastAnnouncedTrackId && currentSong != null) {
-                                val nextBpm = ZeekTempo.known[currentId]?.bpm?.toInt()
+                                val nextBpm = ZeekTempo.cachedTempo(currentId, currentSong.title, currentSong.singer)?.bpm?.toInt()
                                 val prevBpm = lastAnnouncedBpm
                                 lastAnnouncedTrackId = currentId
                                 lastAnnouncedBpm = nextBpm
