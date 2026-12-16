@@ -248,6 +248,10 @@ object ZeekSetStore {
     /** Pure rule: do not refetch/regenerate the DJ queue automatically on track change while DJ Mode is active. */
     internal fun shouldRefreshOnTrackChange(djActive: Boolean): Boolean = !djActive
 
+    /** Pure rule: tapping Start DJ Mode resumes a paused loaded track instead of leaving it silent. */
+    internal fun shouldResumeOnStart(isPlaying: Boolean, hasLoadedTrack: Boolean): Boolean =
+        !isPlaying && hasLoadedTrack
+
     /** Pure rule: skip background DJ refill while playing an out-of-queue track selected by the user. */
     internal fun shouldRefillQueue(
         djActive: Boolean,

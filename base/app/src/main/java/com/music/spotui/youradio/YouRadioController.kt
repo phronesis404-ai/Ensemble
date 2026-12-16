@@ -130,6 +130,18 @@ object YouRadioController {
                         store?.saveSession(session)
                     }
                     publishUiState()
+                    val song = engineQueue.current
+                    if (song != null) {
+                        app.ensemble.zeekvoice.ZeekSpeechController.peek()?.speakEvent(
+                            app.ensemble.zeekvoice.CommentaryContext(
+                                trigger = app.ensemble.zeekvoice.CommentaryTrigger.TRACK_START,
+                                trackTitle = song.title,
+                                artistName = song.singer,
+                                vibeName = stationManager.stationOf(session.activeStationType).name,
+                                isPaused = !SongPlayer.isPlaying(),
+                            ),
+                        )
+                    }
                 }
                 val liveUpcoming = engineQueue.queued.size + engineQueue.nextUp.size
                 val now = System.currentTimeMillis()
@@ -223,6 +235,25 @@ object YouRadioController {
         val hasLoadedTrack = currentPlayingId.isNotBlank() ||
             (LocalPlayer.active.value && LocalPlayer.current() != null) ||
             SongPlayer.nowPlaying.value.uri.isNotBlank()
+        val shouldResume = shouldResumeCurrentTrack(
+            playImmediately = playImmediately,
+            hasLoadedTrack = hasLoadedTrack,
+            isPlaying = SongPlayer.isPlaying(),
+        )
+        if (shouldResume) {
+            SongPlayer.play(by = "youradio start")
+        }
+        if (playImmediately) {
+            app.ensemble.zeekvoice.ZeekSpeechController.peek()?.speakEvent(
+                app.ensemble.zeekvoice.CommentaryContext(
+                    trigger = app.ensemble.zeekvoice.CommentaryTrigger.QUEUE_CHANGE,
+                    vibeName = station.name,
+                    trackTitle = SongPlayer.engineQueue.value.current?.title.orEmpty(),
+                    artistName = SongPlayer.engineQueue.value.current?.singer.orEmpty(),
+                    isPaused = !shouldResume && !SongPlayer.isPlaying(),
+                ),
+            )
+        }
         val playFirst = shouldPlayFirstTrack(
             playImmediately = playImmediately,
             hasLoadedTrack = hasLoadedTrack,
@@ -235,6 +266,13 @@ object YouRadioController {
         playImmediately: Boolean,
         hasLoadedTrack: Boolean,
     ): Boolean = playImmediately && !hasLoadedTrack
+
+    /** Pure rule: tapping Start on YouRadio resumes a paused loaded track rather than leaving it silent. */
+    internal fun shouldResumeCurrentTrack(
+        playImmediately: Boolean,
+        hasLoadedTrack: Boolean,
+        isPlaying: Boolean,
+    ): Boolean = playImmediately && hasLoadedTrack && !isPlaying
 
     fun switchStation(context: Context, stationType: StationType) {
         init(context)

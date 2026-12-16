@@ -97,11 +97,6 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
     @Volatile private var adStateAt = 0L
     /** A pause asked through [pause]; it holds until playback is asked for again, never expires. */
     @Volatile private var pausedByUser = false
-    /** Deadline until which an unexpected unpause after a paused queue edit is immediately paused back. */
-    @Volatile private var queuePauseGuardUntil = 0L
-    @Volatile private var lastQueueRepauseAt = Long.MIN_VALUE / 2
-    /** Last time the user explicitly asked playback to start/resume/skip; cleared when paused. */
-    @Volatile private var userPlayAt = Long.MIN_VALUE / 2
     /** The order given to the last [play] (context uri to songs), kept for a stall restart. */
     @Volatile private var lastOrder: Pair<Uri, List<Uri>>? = null
 
@@ -274,26 +269,9 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
 
     /** The user plays (a pick, a skip, play): repairs may run again. */
     private fun userPlays() {
-        userPlayAt = clock()
-        queuePauseGuardUntil = 0L
-        lastQueueRepauseAt = Long.MIN_VALUE / 2
         if (!licenceRefusedHold) return
         licenceRefusedHold = false
         bridge.logger?.invoke("played after the licences were refused: repairs back on")
-    }
-
-    /**
-     * Holds the paused state across a queue mutation (`queue.clear` / `queue.add` / `queue.insert`)
-     * so the Spotify Web Player cannot accidentally auto-resume a paused song (including a session
-     * restored paused on launch where [pausedByUser] was not yet set).
-     */
-    fun holdPauseForQueueEdit(windowMs: Long = QUEUE_PAUSE_GUARD_MS, force: Boolean = false) {
-        val now = clock()
-        if (now - userPlayAt in 0..QUEUE_PAUSE_USER_GRACE_MS) return
-        if (!force && _state.value?.isPaused != true && !pausedByUser) return
-        pausedByUser = true
-        queuePauseGuardUntil = maxOf(queuePauseGuardUntil, now + windowMs)
-        lastQueueRepauseAt = Long.MIN_VALUE / 2
     }
 
     /** Streaming quality ("auto", "low", "normal", "high", "very_high"), kept for every page load. */
@@ -1364,30 +1342,6 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         }
         val adJustEnded = _adPlaying.value
         _adPlaying.value = false
-        if (shouldRepauseForQueueEdit(
-                guardUntilMs = queuePauseGuardUntil,
-                nowMs = clock(),
-                isPaused = s?.isPaused != false,
-                isAd = false,
-                remoteActive = remoteActive,
-            ) && s != null
-        ) {
-            val now = clock()
-            if (now - lastQueueRepauseAt >= QUEUE_REPAUSE_THROTTLE_MS) {
-                lastQueueRepauseAt = now
-                bridge.logger?.invoke("queue edit resumed paused track ${s.item?.name}: pausing again")
-                scope.launch {
-                    if (queuePauseGuardUntil == 0L || clock() >= queuePauseGuardUntil) return@launch
-                    runCatching {
-                        outside()?.takeIf { it.holdsPlayback }?.pause() ?: command("player.pause")
-                    }
-                }
-            }
-            val pausedCopy = s.copy(isPaused = true)
-            lastTrackState = pausedCopy
-            setPageState(pausedCopy)
-            return
-        }
         if (adJustEnded) bridge.logger?.invoke("ad break over after ${(clock() - adSince) / 1000} s: ${s?.item?.name ?: "nothing"}${if (s?.isPaused == true) " (paused)" else ""}")
         // The page plays on from an ad by itself, on its own options: its repeat then is no change of the user's.
         if (adJustEnded) repeatRestoreUntil = clock() + REPEAT_RESTORE_MS
@@ -1929,9 +1883,9 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
     override suspend fun pauseSlowly(fadeMs: Long) = pauseOver(fadeMs)
 
     private suspend fun pauseOver(fadeMs: Long) {
-        outside()?.takeIf { it.holdsPlayback }?.let { a -> pausedByUser = true; userPlayAt = Long.MIN_VALUE / 2; a.pause(); return }
+        outside()?.takeIf { it.holdsPlayback }?.let { a -> pausedByUser = true; a.pause(); return }
         // A long fade is still playing: the song is only marked paused once it is.
-        if (fadeMs <= PAUSE_MS) { pausedByUser = true; userPlayAt = Long.MIN_VALUE / 2 }
+        if (fadeMs <= PAUSE_MS) pausedByUser = true
         endCrossfade(restore = true)
         // Nothing playing (no state yet, or already paused): nothing to send. A pause on the
         // orphan session a fresh page finds makes the page claim it with a transfer first —
@@ -1965,7 +1919,6 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
                 // Paused by the user meanwhile: nothing left to send.
                 if (_state.value?.isPaused != false) return
                 pausedByUser = true
-                userPlayAt = Long.MIN_VALUE / 2
             }
             command("player.pause")
         } finally {
@@ -2013,8 +1966,6 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
     /** [resume] without counting as the user's play (a restore after a reload, the end of an ad). */
     private suspend fun resumePage() {
         pausedByUser = false
-        queuePauseGuardUntil = 0L
-        lastQueueRepauseAt = Long.MIN_VALUE / 2
         // A page that went silent while paused (frozen in the background): a quick ping, and if it
         // still says nothing, the page is loaded again and plays on where it was, instead of the
         // resume waiting out its 20 s timeout.
@@ -2251,7 +2202,6 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
     }
 
     override suspend fun addToQueue(uris: List<Uri>) {
-        holdPauseForQueueEdit()
         bridge.call("queue.add", buildJsonObject { putJsonArray("uris") { uris.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } } })
     }
 
@@ -2261,10 +2211,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         })
     }
 
-    override suspend fun clearQueue() {
-        holdPauseForQueueEdit()
-        bridge.call("queue.clear")
-    }
+    override suspend fun clearQueue() { bridge.call("queue.clear") }
 
     private fun ref(item: NowPlaying) = buildJsonObject { put("uri", item.uri); item.uid?.let { put("uid", it) } }
 
@@ -2301,7 +2248,6 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
     }
 
     override suspend fun insertInQueue(uris: List<Uri>, before: NowPlaying) {
-        holdPauseForQueueEdit()
         bridge.call("queue.insert", buildJsonObject {
             putJsonArray("uris") { uris.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
             put("before", ref(before))
@@ -2579,20 +2525,6 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         const val BUFFERING_STALL_MS = 25_000L
         /** An ad break the page has said nothing about for this long is read again (see [watchStalls]). */
         const val AD_STATE_RECHECK_MS = 4_000L
-        /** Window after a paused queue edit during which an unexpected unpause is paused back. */
-        const val QUEUE_PAUSE_GUARD_MS = 4_000L
-        /** Grace period after a user-initiated play during which queue edits must not re-arm the pause guard. */
-        const val QUEUE_PAUSE_USER_GRACE_MS = 4_000L
-        /** Minimum gap between corrective `player.pause` calls for repeated spurious updates. */
-        const val QUEUE_REPAUSE_THROTTLE_MS = 250L
-
-        internal fun shouldRepauseForQueueEdit(
-            guardUntilMs: Long,
-            nowMs: Long,
-            isPaused: Boolean,
-            isAd: Boolean,
-            remoteActive: Boolean,
-        ): Boolean = !isPaused && !isAd && !remoteActive && nowMs < guardUntilMs
 
         /**
          * What a song or episode stuck at its end moves on to: the next playable item. B11: an

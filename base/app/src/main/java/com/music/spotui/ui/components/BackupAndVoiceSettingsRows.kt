@@ -76,7 +76,7 @@ fun BackupAndVoiceSettingsRows() {
             .padding(horizontal = 20.dp, vertical = 12.dp),
     ) {
         Text(stringResource(R.string.zeek_voice_studio), color = AppText, fontSize = 16.sp)
-        Text("Manage offline AI & device voices, models, and custom samples", color = AppMuted, fontSize = 12.sp)
+        Text("Offline system, Microsoft Edge, and Éist voices", color = AppMuted, fontSize = 12.sp)
     }
 
     Column(

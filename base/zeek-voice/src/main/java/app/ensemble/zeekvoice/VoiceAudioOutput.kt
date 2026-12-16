@@ -7,11 +7,19 @@ import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.MediaPlayer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
+import kotlin.coroutines.resume
 import kotlin.math.min
 
 /**
@@ -25,6 +33,7 @@ class VoiceAudioOutput(
     private val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val playMutex = Mutex()
     @Volatile private var activeTrack: AudioTrack? = null
+    @Volatile private var activeMediaPlayer: MediaPlayer? = null
     @Volatile private var stopRequested = false
 
     private val speechAttributes = AudioAttributes.Builder()
@@ -102,11 +111,141 @@ class VoiceAudioOutput(
         }
     }
 
+    /**
+     * Plays a cached audio file (`mp3`, `ogg`/`opus`, `wav`, or raw 24 kHz mono 16-bit LE `pcm`)
+     * with smooth music ducking. Does not delete [file] — cache lifetime is owned by [TtsAudioCache].
+     */
+    suspend fun playAudioFile(file: File, format: String): Result<Unit> = playMutex.withLock {
+        if (!file.exists() || file.length() <= 0L) {
+            return@withLock Result.failure(IllegalArgumentException("Audio file is missing or empty."))
+        }
+        stopRequested = false
+        requestFocus()
+        rampGain(from = 1.0f, to = DUCK_LEVEL, durationMs = DUCK_DOWN_MS)
+        try {
+            if (format.equals("pcm", ignoreCase = true)) {
+                playPcm16FileLocked(file, sampleRate = 24_000)
+            } else {
+                playMediaFileLocked(file)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
+        } finally {
+            rampGain(from = DUCK_LEVEL, to = 1.0f, durationMs = DUCK_UP_MS)
+            abandonFocus()
+        }
+    }
+
+    private suspend fun playMediaFileLocked(file: File): Result<Unit> = suspendCancellableCoroutine { cont ->
+        val player = MediaPlayer()
+        activeMediaPlayer = player
+
+        fun cleanup() {
+            activeMediaPlayer = null
+            runCatching { player.stop() }
+            runCatching { player.release() }
+        }
+
+        player.setAudioAttributes(speechAttributes)
+        player.setOnPreparedListener { mp ->
+            if (stopRequested || !cont.isActive) {
+                cleanup()
+                if (cont.isActive) cont.resume(Result.success(Unit))
+                return@setOnPreparedListener
+            }
+            runCatching { mp.start() }.onFailure { err ->
+                cleanup()
+                if (cont.isActive) cont.resume(Result.failure(err))
+            }
+        }
+        player.setOnCompletionListener {
+            cleanup()
+            if (cont.isActive) cont.resume(Result.success(Unit))
+        }
+        player.setOnErrorListener { _, what, extra ->
+            cleanup()
+            if (cont.isActive) {
+                cont.resume(Result.failure(IllegalStateException("Audio playback failed ($what/$extra).")))
+            }
+            true
+        }
+        cont.invokeOnCancellation {
+            stopRequested = true
+            cleanup()
+        }
+        try {
+            FileInputStream(file).use { fis ->
+                player.setDataSource(fis.fd)
+            }
+            player.prepareAsync()
+        } catch (t: Throwable) {
+            cleanup()
+            if (cont.isActive) cont.resume(Result.failure(t))
+        }
+    }
+
+    /** Streams raw 16-bit LE mono PCM from disk in 8 KB chunks without allocating the whole file. */
+    private suspend fun playPcm16FileLocked(file: File, sampleRate: Int): Result<Unit> = withContext(Dispatchers.IO) {
+        var track: AudioTrack? = null
+        try {
+            val minBuf = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+            ).coerceAtLeast(4096)
+            track = AudioTrack.Builder()
+                .setAudioAttributes(speechAttributes)
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .build(),
+                )
+                .setBufferSizeInBytes(minBuf * 2)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+            activeTrack = track
+            track.play()
+            FileInputStream(file).use { input ->
+                val buf = ByteArray(8192)
+                while (!stopRequested) {
+                    currentCoroutineContext().ensureActive()
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    val evenBytes = read and 1.inv()
+                    if (evenBytes <= 0) break
+                    val written = track.write(buf, 0, evenBytes, AudioTrack.WRITE_BLOCKING)
+                    if (written <= 0) break
+                }
+            }
+            if (!stopRequested) {
+                delay(120L)
+            }
+            Result.success(Unit)
+        } finally {
+            activeTrack = null
+            runCatching {
+                track?.pause()
+                track?.flush()
+                track?.release()
+            }
+        }
+    }
+
     fun stop() {
         stopRequested = true
         runCatching {
             activeTrack?.pause()
             activeTrack?.flush()
+        }
+        runCatching {
+            val mp = activeMediaPlayer
+            activeMediaPlayer = null
+            mp?.stop()
+            mp?.release()
         }
         runCatching { duckCallback(1.0f) }
     }

@@ -1,14 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 package com.music.spotui.zeek
 
-import android.Manifest
 import android.content.ActivityNotFoundException
-import android.content.pm.PackageManager
+import android.content.Intent
+import android.net.Uri
 import android.text.format.Formatter
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,7 +19,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -36,24 +32,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -69,10 +63,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,22 +73,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import app.ensemble.zeekvoice.CommentaryFrequency
-import app.ensemble.zeekvoice.ModelInstallStatus
-import app.ensemble.zeekvoice.ModelProgress
-import app.ensemble.zeekvoice.OnlineAiVoiceEngine
-import app.ensemble.zeekvoice.OnlineTtsConfig
-import app.ensemble.zeekvoice.VoiceCatalog
+import app.ensemble.zeekvoice.EdgeTtsSettings
+import app.ensemble.zeekvoice.EdgeTtsVoice
+import app.ensemble.zeekvoice.EistAudioFormat
+import app.ensemble.zeekvoice.EistTtsSettings
+import app.ensemble.zeekvoice.EistTtsVoice
+import app.ensemble.zeekvoice.EistUsageInfo
+import app.ensemble.zeekvoice.TtsProvider
 import app.ensemble.zeekvoice.VoiceDescriptor
-import app.ensemble.zeekvoice.VoiceEngineType
-import app.ensemble.zeekvoice.VoiceProfile
+import app.ensemble.zeekvoice.VoiceRepository
+import app.ensemble.zeekvoice.VoiceStyle
 import app.ensemble.zeekvoice.ZeekSpeechController
 import com.music.spotui.ui.components.LookSheet
-import kotlinx.coroutines.launch
+import java.util.Locale
 
 private val VsBg = Color(0xFF100D18)
 private val VsCard = Color(0xFF181424)
@@ -110,8 +104,8 @@ private val VsOk = Color(0xFF4ADE80)
 private val VsWarn = Color(0xFFFBBF24)
 
 /**
- * Zeek Voice Studio: browse/preview/select offline AI and device voices, download/manage voice
- * models in app-private storage, tune commentary frequency, and record/import local custom voices.
+ * Zeek Voice Studio: configure Offline / System TTS, Microsoft Edge TTS (primary online),
+ * or Éist TTS (secondary online). Each provider keeps its own separated voice list and settings.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -120,7 +114,6 @@ fun ZeekVoiceStudioSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val controller = remember {
         ZeekSpeechController.get(context) { gain ->
             com.music.spotui.di.LocalPlayer.setVoiceDuckGain(gain)
@@ -128,1223 +121,336 @@ fun ZeekVoiceStudioSheet(
     }
 
     val enabled by controller.repository.enabled.collectAsState()
-    val selectedVoiceId by controller.repository.selectedVoiceId.collectAsState()
-    val selectedProfileId by controller.repository.selectedProfileId.collectAsState()
+    val provider by controller.repository.provider.collectAsState()
+    val autoFallbackOnline by controller.repository.autoFallbackOnline.collectAsState()
+    val selectedSystemVoiceName by controller.repository.selectedSystemVoiceName.collectAsState()
     val rate by controller.repository.rate.collectAsState()
     val pitch by controller.repository.pitch.collectAsState()
-    val voiceStyle by controller.repository.style.collectAsState()
     val frequency by controller.repository.frequency.collectAsState()
-    val status by controller.status.collectAsState()
-    val onlineConfig by controller.repository.onlineConfig.collectAsState()
-    val modelProgress by controller.modelManager.progress.collectAsState()
+    val style by controller.repository.style.collectAsState()
+    val edgeSettings by controller.repository.edgeSettings.collectAsState()
+    val eistSettings by controller.repository.eistSettings.collectAsState()
+
     val systemVoices by controller.systemVoices.collectAsState()
-    val profiles by controller.profileStore.profiles.collectAsState()
-    val recording by controller.recorder.recording.collectAsState()
-    val recordDurationMs by controller.recorder.durationMs.collectAsState()
-    val draftWav by controller.recorder.draftWav.collectAsState()
+    val edgeVoices by controller.edgeVoices.collectAsState()
+    val edgeLoading by controller.edgeVoicesLoading.collectAsState()
+    val eistVoices by controller.eistVoices.collectAsState()
+    val eistLoading by controller.eistVoicesLoading.collectAsState()
+    val eistUsage by controller.eistUsage.collectAsState()
+    val eistUsageLoading by controller.eistUsageLoading.collectAsState()
+    val cacheBytes by controller.cacheBytes.collectAsState()
+    val status by controller.status.collectAsState()
 
-    var storageBytes by remember { mutableLongStateOf(0L) }
-    var customName by remember { mutableStateOf("") }
-    var recordError by remember { mutableStateOf<String?>(null) }
-    var showAllSystemVoices by remember { mutableStateOf(false) }
-    var systemVoiceFilter by remember { mutableStateOf("All") }
-    var expandSystemCategory by remember { mutableStateOf(false) }
-    var expandKokoroCategory by remember { mutableStateOf(false) }
-    var expandPiperCategory by remember { mutableStateOf(false) }
-    var expandOnlineCategory by remember { mutableStateOf(false) }
-    var expandCustomCategory by remember { mutableStateOf(false) }
+    var systemLangFilter by remember { mutableStateOf("All") }
+    var edgeLangFilter by remember { mutableStateOf("en") }
+    var eistLangFilter by remember { mutableStateOf("en") }
 
-    var onlineBaseUrl by remember(onlineConfig) { mutableStateOf(onlineConfig.baseUrl) }
-    var onlineApiKey by remember(onlineConfig) { mutableStateOf(onlineConfig.apiKey) }
-    var onlineModel by remember(onlineConfig) { mutableStateOf(onlineConfig.model) }
-    var onlineVoice by remember(onlineConfig) { mutableStateOf(onlineConfig.voice) }
-
-    LaunchedEffect(modelProgress, profiles) {
-        storageBytes = controller.modelManager.totalStorageBytes() + controller.profileStore.storageBytes()
-    }
     LaunchedEffect(Unit) {
         controller.refreshSystemVoices()
-        controller.modelManager.refreshInstalledStates()
+    }
+    LaunchedEffect(provider) {
+        if (provider == TtsProvider.EDGE_TTS) controller.refreshEdgeVoices(force = false)
+        if (provider == TtsProvider.EIST_TTS) controller.refreshEistVoices(force = false)
     }
 
-    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            recordError = null
-            if (!controller.recorder.startRecording()) recordError = "Microphone unavailable right now."
-        } else {
-            recordError = "Microphone permission is needed only to record a voice sample."
-        }
-    }
-
-    val wavPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val res = controller.recorder.importAudioUri(uri)
-                recordError = res.exceptionOrNull()?.message
-                if (res.isSuccess) {
-                    Toast.makeText(context, "Voice sample imported & trimmed", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-    }
-
-    val activeVoice = remember(selectedVoiceId, selectedProfileId, systemVoices, profiles, onlineConfig) {
-        controller.resolveActiveVoiceDescriptor()
-    }
-    val kokoroPacks = remember {
-        VoiceCatalog.models.filter { it.engine == VoiceEngineType.KOKORO }.map { spec ->
-            spec to VoiceCatalog.voices.filter { it.modelId == spec.id }
-        }
-    }
-    val piperPacks = remember {
-        VoiceCatalog.models.filter { it.engine == VoiceEngineType.PIPER }.map { spec ->
-            spec to VoiceCatalog.voices.filter { it.modelId == spec.id }
-        }
-    }
-    val pocketModel = remember { VoiceCatalog.modelById(VoiceCatalog.MODEL_POCKET_CLONE) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     LookSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = sheetState,
         containerColor = VsBg,
     ) {
-        LazyColumn(
-            modifier = Modifier
+        Column(
+            Modifier
                 .fillMaxWidth()
-                .heightIn(max = 760.dp)
-                .imePadding()
-                .navigationBarsPadding(),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .navigationBarsPadding()
+                .imePadding(),
         ) {
-            item(key = "header") {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Zeek Voice Studio", color = VsText, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Rounded.OfflinePin, contentDescription = null, tint = if (activeVoice.engine == VoiceEngineType.ONLINE_OPENAI) VsAccentLight else VsOk, modifier = Modifier.size(14.dp))
-                            Text(
-                                if (activeVoice.engine == VoiceEngineType.ONLINE_OPENAI) {
-                                    "Online AI active · ${Formatter.formatShortFileSize(context, storageBytes)} models"
-                                } else {
-                                    "Offline-first · ${Formatter.formatShortFileSize(context, storageBytes)} stored"
-                                },
-                                color = VsMuted,
-                                fontSize = 12.sp,
-                            )
-                        }
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = VsText)
-                    }
-                }
-            }
-
-            item(key = "runtime-notice") {
-                if (!status.sherpaRuntimeBundled) {
-                    Surface(
-                        color = Color(0xFF282012),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, VsWarn.copy(alpha = 0.4f)),
-                    ) {
-                        Text(
-                            "Device offline voices are active right now. The optional sherpa-onnx native runtime " +
-                                "is kept decoupled in this build to avoid conflicting with AutoMix's ONNX Runtime " +
-                                "library — downloaded neural models stay saved safely in app storage until an aligned " +
-                                "native runtime build is enabled.",
-                            color = Color(0xFFFDE68A),
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
-                            modifier = Modifier.padding(12.dp),
-                        )
-                    }
-                }
-            }
-
-            item(key = "selected-card") {
-                Surface(
-                    color = VsCard,
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, VsBorder),
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                Modifier.size(44.dp).clip(CircleShape).background(VsAccent.copy(alpha = 0.22f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = VsAccentLight)
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(activeVoice.name, color = VsText, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                Text(
-                                    "${activeVoice.engine.displayLabel} · ${activeVoice.languageLabel}",
-                                    color = VsAccentLight,
-                                    fontSize = 12.sp,
-                                )
-                            }
-                            Switch(
-                                checked = enabled,
-                                onCheckedChange = controller::setEnabled,
-                                colors = SwitchDefaults.colors(checkedTrackColor = VsAccent),
-                            )
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Button(
-                                onClick = { controller.testActiveVoice(currentTrackTitle) },
-                                colors = ButtonDefaults.buttonColors(containerColor = VsAccent),
-                                shape = CircleShape,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Icon(Icons.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (status.speaking) "Speaking…" else "Hear Zeek", fontWeight = FontWeight.Bold)
-                            }
-                            if (status.speaking || status.synthesizing) {
-                                OutlinedButton(onClick = controller::stop, shape = CircleShape) {
-                                    Icon(Icons.Rounded.Stop, contentDescription = null, tint = VsText, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Stop", color = VsText)
-                                }
-                            }
-                        }
-
-                        status.lastError?.takeIf(String::isNotBlank)?.let { err ->
-                            Text(err, color = VsWarn, fontSize = 11.sp)
-                        }
-
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Voice style", color = VsMuted, fontSize = 12.sp)
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                app.ensemble.zeekvoice.VoiceStyle.entries.forEach { preset ->
-                                    val selected = preset == voiceStyle
-                                    Surface(
-                                        color = if (selected) VsAccent else VsRaised,
-                                        shape = CircleShape,
-                                        border = BorderStroke(1.dp, if (selected) VsAccentLight.copy(alpha = 0.55f) else VsBorder),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(CircleShape)
-                                            .clickable { controller.setStyle(preset) },
-                                    ) {
-                                        Text(
-                                            preset.displayName,
-                                            color = if (selected) Color.White else VsText,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                            modifier = Modifier.padding(vertical = 8.dp),
-                                        )
-                                    }
-                                }
-                            }
-                            Text(voiceStyle.description, color = VsMuted, fontSize = 11.sp)
-                        }
-
-                        Column {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("Pace", color = VsMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                                if (kotlin.math.abs(rate - 1.0f) > 0.01f) {
-                                    Text(
-                                        "Reset",
-                                        color = VsAccentLight,
-                                        fontSize = 11.sp,
-                                        modifier = Modifier.clickable { controller.setRate(1.0f) }.padding(end = 8.dp),
-                                    )
-                                }
-                                Text("${"%.2f".format(rate)}x", color = VsText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                            Slider(
-                                value = rate,
-                                onValueChange = controller::setRate,
-                                valueRange = app.ensemble.zeekvoice.VoiceRepository.MIN_RATE..app.ensemble.zeekvoice.VoiceRepository.MAX_RATE,
-                                colors = SliderDefaults.colors(thumbColor = VsAccent, activeTrackColor = VsAccent),
-                            )
-                        }
-                        Column {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("Pitch (device voice)", color = VsMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                                if (kotlin.math.abs(pitch - 1.0f) > 0.01f) {
-                                    Text(
-                                        "Reset",
-                                        color = VsAccentLight,
-                                        fontSize = 11.sp,
-                                        modifier = Modifier.clickable { controller.setPitch(1.0f) }.padding(end = 8.dp),
-                                    )
-                                }
-                                Text("${"%.2f".format(pitch)}x", color = VsText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                            Slider(
-                                value = pitch,
-                                onValueChange = controller::setPitch,
-                                valueRange = app.ensemble.zeekvoice.VoiceRepository.MIN_PITCH..app.ensemble.zeekvoice.VoiceRepository.MAX_PITCH,
-                                colors = SliderDefaults.colors(thumbColor = VsAccent, activeTrackColor = VsAccent),
-                            )
-                        }
-                    }
-                }
-            }
-
-            item(key = "frequency") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("HOW OFTEN ZEEK SPEAKS", color = VsMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CommentaryFrequency.entries.forEach { freq ->
-                            val selected = freq == frequency
-                            Surface(
-                                color = if (selected) VsAccent else VsRaised,
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, if (selected) VsAccentLight.copy(alpha = 0.5f) else VsBorder),
-                                modifier = Modifier.clip(CircleShape).clickable { controller.setFrequency(freq) },
-                            ) {
-                                Text(
-                                    freq.displayName,
-                                    color = if (selected) Color.White else VsText,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                )
-                            }
-                        }
-                    }
-                    Text(frequency.description, color = VsMuted, fontSize = 12.sp)
-                }
-            }
-
-            item(key = "category-system") {
-                val filteredSysVoices = systemVoices.filter { v ->
-                    when (systemVoiceFilter) {
-                        "English" -> v.languageTag.startsWith("en", ignoreCase = true)
-                        "High quality" -> v.accentTag in setOf("High", "Studio")
-                        "Other" -> !v.languageTag.startsWith("en", ignoreCase = true)
-                        else -> true
-                    }
-                }
-                val visibleSysVoices = if (showAllSystemVoices) filteredSysVoices else filteredSysVoices.take(12)
-                val sysActive = activeVoice.engine == VoiceEngineType.SYSTEM_FALLBACK
-                CollapsibleCategoryCard(
-                    title = "Device Offline Voices",
-                    ramBadge = "Any phone (3 GB+ RAM)",
-                    summary = if (systemVoices.isEmpty()) {
-                        "Loading offline OS voices…"
-                    } else {
-                        "${systemVoices.size} built-in voices · Instant, no download"
-                    },
-                    statusBadge = if (sysActive) "Active" else null,
-                    statusColor = VsOk,
-                    highlighted = sysActive,
-                    expanded = expandSystemCategory,
-                    onToggle = { expandSystemCategory = !expandSystemCategory },
-                ) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "Uses voices already installed on Android.",
-                            color = VsMuted,
-                            fontSize = 11.sp,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = {
-                            try { context.startActivity(controller.installSystemVoiceDataIntent()) }
-                            catch (_: ActivityNotFoundException) {
-                                Toast.makeText(context, "No device voice installer found", Toast.LENGTH_SHORT).show()
-                            }
-                        }) {
-                            Text("Install OS voices", color = VsAccentLight, fontSize = 12.sp)
-                        }
-                    }
-                    if (systemVoices.isEmpty()) {
-                        Text(
-                            "Loading offline voices from Android… If none appear, tap 'Install OS voices'.",
-                            color = VsMuted,
-                            fontSize = 12.sp,
-                        )
-                    } else {
-                        Row(
-                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            listOf("All", "English", "High quality", "Other").forEach { chip ->
-                                val picked = systemVoiceFilter == chip
-                                Surface(
-                                    color = if (picked) VsAccent else VsRaised,
-                                    shape = CircleShape,
-                                    border = BorderStroke(1.dp, if (picked) VsAccentLight.copy(alpha = 0.5f) else VsBorder),
-                                    modifier = Modifier.clip(CircleShape).clickable { systemVoiceFilter = chip },
-                                ) {
-                                    Text(
-                                        chip,
-                                        color = if (picked) Color.White else VsText,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    )
-                                }
-                            }
-                        }
-                        if (visibleSysVoices.isEmpty()) {
-                            Text("No offline voices match \"$systemVoiceFilter\".", color = VsMuted, fontSize = 12.sp)
-                        } else {
-                            visibleSysVoices.forEach { voice ->
-                                VoiceRowCard(
-                                    voice = voice,
-                                    selected = activeVoice.id == voice.id,
-                                    modelSizeLabel = voice.accentTag ?: "Built-in",
-                                    progress = ModelProgress(voice.id, ModelInstallStatus.INSTALLED),
-                                    runtimeAvailable = true,
-                                    onSelect = {
-                                        if (controller.selectVoice(voice)) {
-                                            Toast.makeText(context, "Zeek voice set to ${voice.name}", Toast.LENGTH_SHORT).show()
-                                        }
-                                    },
-                                    onPreview = { controller.previewVoice(voice) },
-                                    onDownload = {},
-                                    onCancel = {},
-                                    onDelete = {},
-                                )
-                            }
-                        }
-                        if (filteredSysVoices.size > 12) {
-                            TextButton(onClick = { showAllSystemVoices = !showAllSystemVoices }) {
-                                Text(
-                                    if (showAllSystemVoices) "Show fewer device voices" else "Show all ${filteredSysVoices.size} device voices",
-                                    color = VsAccentLight,
-                                    fontSize = 12.sp,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            item(key = "category-kokoro") {
-                val kokoroActive = activeVoice.engine == VoiceEngineType.KOKORO
-                val kokoroInstalled = kokoroPacks.count { modelProgress[it.first.id]?.status == ModelInstallStatus.INSTALLED }
-                CollapsibleCategoryCard(
-                    title = "Natural AI Voices (Kokoro-82M)",
-                    ramBadge = "6 GB+ (INT8) · 8 GB+ (FP32)",
-                    summary = categoryPackSummary(kokoroPacks, modelProgress),
-                    statusBadge = when {
-                        kokoroActive -> "Active"
-                        kokoroInstalled > 0 -> "$kokoroInstalled installed"
-                        else -> null
-                    },
-                    statusColor = VsOk,
-                    highlighted = kokoroActive,
-                    expanded = expandKokoroCategory,
-                    onToggle = { expandKokoroCategory = !expandKokoroCategory },
-                ) {
-                    Text(
-                        if (!status.sherpaRuntimeBundled) {
-                            "Each pack is a single download that unlocks all voices inside it. Requires the sherpa-onnx native runtime build to select/preview."
-                        } else {
-                            "Each pack is a single download that unlocks all voices inside it."
-                        },
-                        color = if (!status.sherpaRuntimeBundled) VsWarn else VsMuted,
-                        fontSize = 11.sp,
-                    )
-                    kokoroPacks.forEach { (spec, packVoices) ->
-                        VoicePackCard(
-                            spec = spec,
-                            voices = packVoices,
-                            activeVoiceId = activeVoice.id,
-                            progress = modelProgress[spec.id],
-                            runtimeAvailable = status.sherpaRuntimeBundled,
-                            onSelectVoice = { voice ->
-                                if (!controller.selectVoice(voice)) {
-                                    Toast.makeText(
-                                        context,
-                                        controller.status.value.lastError ?: "Download ${voice.name}'s offline model first.",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
-                            },
-                            onPreviewVoice = { voice ->
-                                if (!controller.previewVoice(voice)) {
-                                    Toast.makeText(
-                                        context,
-                                        controller.status.value.lastError ?: "Download ${voice.name}'s model first to preview it.",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
-                            },
-                            onDownload = { controller.modelManager.download(spec) },
-                            onCancel = { controller.modelManager.cancel(spec.id) },
-                            onDelete = { scope.launch { controller.modelManager.remove(spec.id) } },
-                        )
-                    }
-                }
-            }
-
-            item(key = "category-piper") {
-                val piperActive = activeVoice.engine == VoiceEngineType.PIPER
-                val piperInstalled = piperPacks.count { modelProgress[it.first.id]?.status == ModelInstallStatus.INSTALLED }
-                CollapsibleCategoryCard(
-                    title = "Lightweight Fallback (Piper)",
-                    ramBadge = "3–4 GB+ phone RAM",
-                    summary = categoryPackSummary(piperPacks, modelProgress),
-                    statusBadge = when {
-                        piperActive -> "Active"
-                        piperInstalled > 0 -> "$piperInstalled installed"
-                        else -> null
-                    },
-                    statusColor = VsOk,
-                    highlighted = piperActive,
-                    expanded = expandPiperCategory,
-                    onToggle = { expandPiperCategory = !expandPiperCategory },
-                ) {
-                    Text(
-                        "Compact offline voices tuned for lower-RAM and ARMv7 devices.",
-                        color = VsMuted,
-                        fontSize = 11.sp,
-                    )
-                    piperPacks.forEach { (spec, packVoices) ->
-                        VoicePackCard(
-                            spec = spec,
-                            voices = packVoices,
-                            activeVoiceId = activeVoice.id,
-                            progress = modelProgress[spec.id],
-                            runtimeAvailable = status.sherpaRuntimeBundled,
-                            onSelectVoice = { voice ->
-                                if (!controller.selectVoice(voice)) {
-                                    Toast.makeText(
-                                        context,
-                                        controller.status.value.lastError ?: "Download ${voice.name}'s offline model first.",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
-                            },
-                            onPreviewVoice = { voice ->
-                                if (!controller.previewVoice(voice)) {
-                                    Toast.makeText(
-                                        context,
-                                        controller.status.value.lastError ?: "Download ${voice.name}'s model first to preview it.",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
-                            },
-                            onDownload = { controller.modelManager.download(spec) },
-                            onCancel = { controller.modelManager.cancel(spec.id) },
-                            onDelete = { scope.launch { controller.modelManager.remove(spec.id) } },
-                        )
-                    }
-                }
-            }
-
-            item(key = "category-online") {
-                val onlineActive = activeVoice.engine == VoiceEngineType.ONLINE_OPENAI
-                val draftConfig = OnlineTtsConfig(
-                    baseUrl = onlineBaseUrl,
-                    apiKey = onlineApiKey,
-                    model = onlineModel,
-                    voice = onlineVoice,
-                )
-                CollapsibleCategoryCard(
-                    title = "Online AI Voices (Cloud · Natural)",
-                    ramBadge = "Minimal RAM (streams audio)",
-                    summary = when {
-                        onlineActive -> "${onlineConfig.voice} · ${onlineConfig.model} (${OnlineAiVoiceEngine.hostLabel(onlineConfig.baseUrl)})"
-                        onlineConfig.isConfigured -> "Ready · ${onlineConfig.voice} · ${onlineConfig.model}"
-                        else -> "Optional · OpenAI-compatible /v1/audio/speech (BYO key or self-hosted)"
-                    },
-                    statusBadge = when {
-                        onlineActive -> "Active"
-                        onlineConfig.isConfigured -> "Ready"
-                        else -> "Optional"
-                    },
-                    statusColor = if (onlineActive || onlineConfig.isConfigured) VsOk else VsAccentLight,
-                    highlighted = onlineActive,
-                    expanded = expandOnlineCategory,
-                    onToggle = { expandOnlineCategory = !expandOnlineCategory },
-                ) {
-                    Text(
-                        "Off by default. Only sends the short DJ line to your endpoint when active. Use HTTPS for remote servers (HTTP works on localhost/127.0.0.1). Keys stay on this device and are excluded from backups.",
-                        color = VsMuted,
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Surface(
-                            onClick = {
-                                onlineBaseUrl = OnlineTtsConfig.DEFAULT_BASE_URL
-                                onlineModel = OnlineTtsConfig.DEFAULT_MODEL
-                                if (onlineVoice.isBlank()) onlineVoice = OnlineTtsConfig.DEFAULT_VOICE
-                            },
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (onlineBaseUrl.contains("api.openai.com")) VsAccent.copy(alpha = 0.28f) else VsRaised,
-                            border = BorderStroke(1.dp, if (onlineBaseUrl.contains("api.openai.com")) VsAccent else VsBorder),
-                        ) {
-                            Text(
-                                "OpenAI",
-                                color = if (onlineBaseUrl.contains("api.openai.com")) VsAccentLight else VsMuted,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            )
-                        }
-                        Surface(
-                            onClick = {
-                                if (onlineBaseUrl.contains("api.openai.com")) onlineBaseUrl = "https://"
-                                if (onlineModel == OnlineTtsConfig.DEFAULT_MODEL) onlineModel = "kokoro"
-                            },
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (!onlineBaseUrl.contains("api.openai.com")) VsAccent.copy(alpha = 0.28f) else VsRaised,
-                            border = BorderStroke(1.dp, if (!onlineBaseUrl.contains("api.openai.com")) VsAccent else VsBorder),
-                        ) {
-                            Text(
-                                "Custom / Self-hosted",
-                                color = if (!onlineBaseUrl.contains("api.openai.com")) VsAccentLight else VsMuted,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = onlineBaseUrl,
-                        onValueChange = { onlineBaseUrl = it },
-                        singleLine = true,
-                        label = { Text("Base URL", fontSize = 12.sp) },
-                        placeholder = { Text("https://api.openai.com/v1", color = VsMuted, fontSize = 12.sp) },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = VsText,
-                            unfocusedTextColor = VsText,
-                            focusedBorderColor = VsAccent,
-                            unfocusedBorderColor = VsBorder,
-                            focusedLabelColor = VsAccentLight,
-                            unfocusedLabelColor = VsMuted,
-                        ),
-                    )
-                    OutlinedTextField(
-                        value = onlineApiKey,
-                        onValueChange = { onlineApiKey = it },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        label = { Text("API key (optional for self-hosted)", fontSize = 12.sp) },
-                        placeholder = { Text("sk-...", color = VsMuted, fontSize = 12.sp) },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = VsText,
-                            unfocusedTextColor = VsText,
-                            focusedBorderColor = VsAccent,
-                            unfocusedBorderColor = VsBorder,
-                            focusedLabelColor = VsAccentLight,
-                            unfocusedLabelColor = VsMuted,
-                        ),
-                    )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = onlineModel,
-                            onValueChange = { onlineModel = it },
-                            singleLine = true,
-                            label = { Text("Model", fontSize = 12.sp) },
-                            placeholder = { Text("gpt-4o-mini-tts", color = VsMuted, fontSize = 12.sp) },
-                            modifier = Modifier.weight(1f),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = VsText,
-                                unfocusedTextColor = VsText,
-                                focusedBorderColor = VsAccent,
-                                unfocusedBorderColor = VsBorder,
-                                focusedLabelColor = VsAccentLight,
-                                unfocusedLabelColor = VsMuted,
-                            ),
-                        )
-                        OutlinedTextField(
-                            value = onlineVoice,
-                            onValueChange = { onlineVoice = it },
-                            singleLine = true,
-                            label = { Text("Voice ID", fontSize = 12.sp) },
-                            placeholder = { Text("onyx", color = VsMuted, fontSize = 12.sp) },
-                            modifier = Modifier.weight(1f),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = VsText,
-                                unfocusedTextColor = VsText,
-                                focusedBorderColor = VsAccent,
-                                unfocusedBorderColor = VsBorder,
-                                focusedLabelColor = VsAccentLight,
-                                unfocusedLabelColor = VsMuted,
-                            ),
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        OnlineTtsConfig.PRESET_VOICES.forEach { preset ->
-                            val selected = onlineVoice.trim().equals(preset, ignoreCase = true)
-                            Surface(
-                                onClick = { onlineVoice = preset },
-                                shape = RoundedCornerShape(999.dp),
-                                color = if (selected) VsAccent.copy(alpha = 0.28f) else VsRaised,
-                                border = BorderStroke(1.dp, if (selected) VsAccent else VsBorder),
-                            ) {
-                                Text(
-                                    preset.replaceFirstChar { it.uppercaseChar() },
-                                    color = if (selected) VsAccentLight else VsMuted,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                )
-                            }
-                        }
-                    }
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                controller.updateOnlineConfig(draftConfig)
-                                val descriptor = OnlineAiVoiceEngine.voiceDescriptor(draftConfig)
-                                if (!controller.previewVoice(descriptor)) {
-                                    Toast.makeText(
-                                        context,
-                                        controller.status.value.lastError ?: "Check your Online AI URL and API key.",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
-                            },
-                            border = BorderStroke(1.dp, VsBorder),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = VsText, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Preview", color = VsText, fontSize = 12.sp)
-                        }
-                        Button(
-                            onClick = {
-                                controller.updateOnlineConfig(draftConfig)
-                                val descriptor = OnlineAiVoiceEngine.voiceDescriptor(draftConfig)
-                                if (controller.selectVoice(descriptor)) {
-                                    Toast.makeText(context, "Selected ${descriptor.name}", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    Toast.makeText(
-                                        context,
-                                        controller.status.value.lastError ?: "Add your Online AI URL and API key first.",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = VsAccent, contentColor = Color.White),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Use Online AI", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-            }
-
-            item(key = "category-custom") {
-                val pocketProgress = pocketModel?.let { modelProgress[it.id] }
-                val pocketSummary = when (pocketProgress?.status) {
-                    ModelInstallStatus.DOWNLOADING -> "Downloading ${(pocketProgress.fraction * 100).toInt()}%…"
-                    ModelInstallStatus.VERIFYING -> "Verifying checksum…"
-                    ModelInstallStatus.EXTRACTING -> "Unpacking offline files…"
-                    ModelInstallStatus.INSTALLED -> if (profiles.isNotEmpty()) "${profiles.size} saved · Model installed" else "Model installed · Record or import WAV"
-                    else -> if (profiles.isNotEmpty()) "${profiles.size} saved · Local voice cloning" else "Record or import a local WAV sample"
-                }
-                CollapsibleCategoryCard(
-                    title = "Custom Voices (Local Only)",
-                    ramBadge = pocketModel?.recommendedPhoneRam?.ifBlank { "8 GB+ phone RAM" } ?: "8 GB+ phone RAM",
-                    summary = pocketSummary,
-                    statusBadge = if (profiles.isNotEmpty()) "${profiles.size} saved" else "Experimental",
-                    statusColor = if (profiles.isNotEmpty()) VsOk else VsWarn,
-                    highlighted = false,
-                    expanded = expandCustomCategory,
-                    onToggle = { expandCustomCategory = !expandCustomCategory },
-                ) {
-                    Text(
-                        "Experimental Pocket TTS voice profiles run locally (English only). Only record or import a voice you own or have permission to use.",
-                        color = VsMuted,
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                    )
-                    pocketModel?.let { spec ->
-                        val mp = modelProgress[spec.id]
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    "${spec.displayName} · ${Formatter.formatShortFileSize(context, spec.archiveBytes)}",
-                                    color = VsText,
-                                    fontSize = 12.sp,
-                                )
-                                if (spec.recommendedPhoneRam.isNotBlank()) {
-                                    Text(
-                                        "Recommended: ${spec.recommendedPhoneRam}",
-                                        color = VsAccentLight,
-                                        fontSize = 10.sp,
-                                    )
-                                }
-                            }
-                            when (mp?.status) {
-                                ModelInstallStatus.INSTALLED -> Text("Installed", color = VsOk, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                ModelInstallStatus.DOWNLOADING -> TextButton(onClick = { controller.modelManager.cancel(spec.id) }) { Text("Cancel", color = VsWarn, fontSize = 11.sp) }
-                                else -> TextButton(onClick = { controller.modelManager.download(spec) }) { Text("Get model", color = VsAccentLight, fontSize = 11.sp) }
-                            }
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = {
-                                if (recording) {
-                                    controller.recorder.stopRecording()
-                                } else {
-                                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                                    if (granted) {
-                                        recordError = null
-                                        if (!controller.recorder.startRecording()) recordError = "Microphone unavailable right now."
-                                    } else {
-                                        micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                    }
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = if (recording) Color(0xFFDC2626) else VsRaised),
-                            shape = CircleShape,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(if (recording) Icons.Rounded.Stop else Icons.Rounded.Mic, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (recording) "Stop (${recordDurationMs / 1000}s)" else "Record sample", color = Color.White, fontSize = 12.sp)
-                        }
-                        OutlinedButton(
-                            onClick = { wavPicker.launch(arrayOf("audio/wav", "audio/x-wav", "audio/*")) },
-                            shape = CircleShape,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = VsAccentLight, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Import WAV", color = VsText, fontSize = 12.sp)
-                        }
-                    }
-                    recordError?.let { Text(it, color = VsWarn, fontSize = 11.sp) }
-
-                    if (draftWav != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { scope.launch { controller.recorder.previewDraft() } }, shape = CircleShape) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = VsAccentLight, modifier = Modifier.size(16.dp))
-                                Text("Preview (${"%.1f".format(recordDurationMs / 1000f)}s)", color = VsText, fontSize = 12.sp)
-                            }
-                            TextButton(onClick = controller.recorder::clearDraft) { Text("Discard", color = VsMuted, fontSize = 12.sp) }
-                        }
-                        OutlinedTextField(
-                            value = customName,
-                            onValueChange = { customName = it.take(36) },
-                            label = { Text("Profile name", color = VsMuted) },
-                            singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = VsText,
-                                unfocusedTextColor = VsText,
-                                focusedBorderColor = VsAccent,
-                                unfocusedBorderColor = VsBorder,
-                                cursorColor = VsAccentLight,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Button(
-                            onClick = {
-                                val wav = draftWav ?: return@Button
-                                val profile = controller.profileStore.createProfile(
-                                    displayName = customName.ifBlank { "My Zeek Voice" },
-                                    sourceWav = wav,
-                                    durationMs = recordDurationMs,
-                                )
-                                controller.selectCustomProfile(profile)
-                                controller.recorder.clearDraft()
-                                customName = ""
-                                Toast.makeText(
-                                    context,
-                                    "Saved '${profile.displayName}' locally (Pocket TTS playback is still gated off)",
-                                    Toast.LENGTH_LONG,
-                                ).show()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = VsAccent),
-                            shape = CircleShape,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("Save local voice profile", fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    if (profiles.isNotEmpty()) {
-                        profiles.forEach { profile ->
-                            CustomProfileRow(
-                                profile = profile,
-                                selected = status.sherpaRuntimeBundled && selectedProfileId == profile.id,
-                                onSelect = {
-                                    Toast.makeText(context, "Saved locally — Pocket TTS playback isn't enabled in this build yet.", Toast.LENGTH_SHORT).show()
-                                },
-                                onPreview = { scope.launch { controller.recorder.previewWav(java.io.File(profile.wavPath)) } },
-                                onDelete = {
-                                    controller.profileStore.deleteProfile(profile.id)
-                                    controller.repository.clearCustomProfileIfSelected(profile.id)
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-
-            item(key = "storage-footer") {
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "Models stay safe across cache clears & updates.",
-                        color = VsMuted,
-                        fontSize = 11.sp,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = {
-                        val activeModel = activeVoice.modelId?.let(::setOf).orEmpty()
-                        scope.launch {
-                            val removed = controller.modelManager.removeUnused(activeModel)
-                            storageBytes = controller.modelManager.totalStorageBytes() + controller.profileStore.storageBytes()
-                            Toast.makeText(context, if (removed > 0) "Removed $removed unused model(s)" else "No unused models", Toast.LENGTH_SHORT).show()
-                        }
-                    }) {
-                        Text("Clear unused", color = VsAccentLight, fontSize = 12.sp)
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun categoryPackSummary(
-    packs: List<Pair<app.ensemble.zeekvoice.VoiceModelSpec, List<VoiceDescriptor>>>,
-    modelProgress: Map<String, ModelProgress>,
-): String {
-    val active = packs.firstNotNullOfOrNull { (spec, _) ->
-        val p = modelProgress[spec.id]
-        when (p?.status) {
-            ModelInstallStatus.DOWNLOADING -> "Downloading ${(p.fraction * 100).toInt()}%…"
-            ModelInstallStatus.VERIFYING -> "Verifying ${spec.displayName}…"
-            ModelInstallStatus.EXTRACTING -> "Unpacking ${spec.displayName}…"
-            else -> null
-        }
-    }
-    if (active != null) return active
-    val totalVoices = packs.sumOf { it.second.size }
-    val installedPacks = packs.count { modelProgress[it.first.id]?.status == ModelInstallStatus.INSTALLED }
-    return if (installedPacks > 0) {
-        "$installedPacks of ${packs.size} packs installed · $totalVoices voices"
-    } else {
-        "${packs.size} packs · $totalVoices voices"
-    }
-}
-
-@Composable
-private fun CollapsibleCategoryCard(
-    title: String,
-    ramBadge: String,
-    summary: String,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    highlighted: Boolean = false,
-    statusBadge: String? = null,
-    statusColor: Color = VsOk,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Surface(
-        color = VsCard,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, if (highlighted) VsAccent.copy(alpha = 0.75f) else VsBorder),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.fillMaxWidth()) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onToggle)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(title, color = VsText, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        if (!statusBadge.isNullOrBlank()) {
-                            Surface(
-                                color = statusColor.copy(alpha = 0.16f),
-                                shape = CircleShape,
-                            ) {
-                                Text(
-                                    statusBadge,
-                                    color = statusColor,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                )
-                            }
-                        }
-                    }
-                    Text(summary, color = VsMuted, fontSize = 11.sp)
-                    Surface(
-                        color = VsRaised,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, VsBorder),
-                    ) {
-                        Text(
-                            "Recommended: $ramBadge",
-                            color = VsAccentLight,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
-                    }
+                Box(
+                    Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(VsAccent.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.VolumeUp, null, tint = VsAccentLight, modifier = Modifier.size(18.dp))
                 }
-                Icon(
-                    if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = if (expanded) "Collapse $title" else "Expand $title",
-                    tint = VsAccentLight,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-            AnimatedVisibility(visible = expanded) {
-                Column(Modifier.fillMaxWidth()) {
-                    HorizontalDivider(color = VsBorder.copy(alpha = 0.65f))
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        content = content,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun VoicePackCard(
-    spec: app.ensemble.zeekvoice.VoiceModelSpec,
-    voices: List<VoiceDescriptor>,
-    activeVoiceId: String,
-    progress: ModelProgress?,
-    runtimeAvailable: Boolean,
-    onSelectVoice: (VoiceDescriptor) -> Unit,
-    onPreviewVoice: (VoiceDescriptor) -> Unit,
-    onDownload: () -> Unit,
-    onCancel: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    val context = LocalContext.current
-    val installed = progress?.status == ModelInstallStatus.INSTALLED
-    val busy = progress?.status in setOf(ModelInstallStatus.DOWNLOADING, ModelInstallStatus.VERIFYING, ModelInstallStatus.EXTRACTING)
-    val packSizeLabel = Formatter.formatShortFileSize(context, spec.archiveBytes)
-    val hasActive = runtimeAvailable && voices.any { it.id == activeVoiceId }
-
-    Surface(
-        color = if (hasActive) VsRaised else VsCard,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, if (hasActive) VsAccent else VsBorder),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(spec.displayName, color = VsText, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        if (!runtimeAvailable) {
-                            Text("Pending runtime", color = VsWarn, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                    val unlockText = if (voices.size > 1) "1 download unlocks ${voices.size} voices" else "1 voice"
-                    Text("$packSizeLabel · $unlockText", color = VsAccentLight, fontSize = 11.sp)
-                    if (spec.recommendedPhoneRam.isNotBlank()) {
-                        Text("Recommended: ${spec.recommendedPhoneRam}", color = VsOk, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    Text(spec.license, color = VsMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                when {
-                    busy -> TextButton(onClick = onCancel) { Text("Cancel", color = VsWarn, fontSize = 11.sp) }
-                    installed -> IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove pack", tint = VsMuted, modifier = Modifier.size(19.dp))
-                    }
-                    else -> IconButton(onClick = onDownload, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Rounded.Download, contentDescription = "Download pack", tint = VsAccentLight, modifier = Modifier.size(21.dp))
-                    }
-                }
-            }
-
-            Text(spec.quantizationNote, color = VsMuted, fontSize = 11.sp, lineHeight = 15.sp)
-            spec.qualityWarning?.let { warn ->
-                Text(warn, color = VsWarn, fontSize = 11.sp, lineHeight = 15.sp)
-            }
-
-            if (busy && progress != null) {
-                LinearProgressIndicator(
-                    progress = { progress.fraction },
-                    modifier = Modifier.fillMaxWidth().clip(CircleShape),
-                    color = VsAccent,
-                    trackColor = VsBorder,
-                )
-                val dl = Formatter.formatShortFileSize(context, progress.bytesDownloaded)
-                val tot = Formatter.formatShortFileSize(context, progress.totalBytes.coerceAtLeast(spec.archiveBytes))
-                Text(
-                    when (progress.status) {
-                        ModelInstallStatus.DOWNLOADING -> "Downloading ${(progress.fraction * 100).toInt()}% ($dl / $tot)"
-                        ModelInstallStatus.VERIFYING -> "Verifying checksum…"
-                        ModelInstallStatus.EXTRACTING -> "Unpacking offline files…"
-                        else -> ""
-                    },
-                    color = VsAccentLight,
-                    fontSize = 11.sp,
-                )
-            } else if (progress?.status == ModelInstallStatus.ERROR && !progress.error.isNullOrBlank()) {
-                Text(progress.error!!, color = VsWarn, fontSize = 11.sp)
-            } else if (installed) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Rounded.OfflinePin, contentDescription = null, tint = VsOk, modifier = Modifier.size(13.dp))
-                    Text("Pack installed offline", color = VsOk, fontSize = 11.sp)
-                }
-            }
-
-            // Compact voice chips inside the single shared pack — no duplicate download bars.
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                voices.forEach { voice ->
-                    val selected = runtimeAvailable && voice.id == activeVoiceId
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) VsAccent.copy(alpha = 0.22f) else VsBg.copy(alpha = 0.45f))
-                            .clickable { onSelectVoice(voice) }
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text(
-                                    voice.name,
-                                    color = if (runtimeAvailable) VsText else VsText.copy(alpha = 0.72f),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(voice.languageLabel, color = VsMuted, fontSize = 10.sp)
-                                if (selected) {
-                                    Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = VsAccentLight, modifier = Modifier.size(13.dp))
-                                }
-                            }
-                            Text(voice.description, color = VsMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        IconButton(onClick = { onPreviewVoice(voice) }, modifier = Modifier.size(28.dp)) {
-                            Icon(
-                                Icons.Rounded.PlayArrow,
-                                contentDescription = "Preview ${voice.name}",
-                                tint = if (runtimeAvailable) VsAccentLight else VsMuted.copy(alpha = 0.5f),
-                                modifier = Modifier.size(17.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun VoiceRowCard(
-    voice: VoiceDescriptor,
-    selected: Boolean,
-    modelSizeLabel: String?,
-    progress: ModelProgress?,
-    runtimeAvailable: Boolean = true,
-    onSelect: () -> Unit,
-    onPreview: () -> Unit,
-    onDownload: () -> Unit,
-    onCancel: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    val isSystem = voice.engine == VoiceEngineType.SYSTEM_FALLBACK
-    val installed = isSystem || progress?.status == ModelInstallStatus.INSTALLED
-    val busy = progress?.status in setOf(ModelInstallStatus.DOWNLOADING, ModelInstallStatus.VERIFYING, ModelInstallStatus.EXTRACTING)
-    val dimCard = !isSystem && !runtimeAvailable
-
-    Surface(
-        color = if (selected) VsRaised else VsCard,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, if (selected) VsAccent else VsBorder),
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onSelect),
-    ) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            voice.name,
-                            color = if (dimCard) VsText.copy(alpha = 0.72f) else VsText,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                        )
-                        if (voice.recommended && runtimeAvailable) {
-                            Text("Recommended", color = VsOk, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                        } else if (dimCard) {
-                            Text("Pending runtime", color = VsWarn, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                        if (selected) {
-                            Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = VsAccentLight, modifier = Modifier.size(15.dp))
-                        }
-                    }
+                    Text("Zeek Voice Studio", color = VsText, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        "${voice.languageLabel} · ${modelSizeLabel ?: ""} · ${voice.license}",
+                        "Remote neural & offline device voices",
                         color = VsMuted,
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(onClick = onPreview, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        Icons.Rounded.PlayArrow,
-                        contentDescription = "Preview ${voice.name}",
-                        tint = if (dimCard) VsMuted.copy(alpha = 0.5f) else VsAccentLight,
-                        modifier = Modifier.size(20.dp),
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = { controller.setEnabled(it) },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = VsAccent,
+                        uncheckedTrackColor = VsRaised,
+                        uncheckedBorderColor = VsBorder,
+                    ),
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, "Close", tint = VsMuted)
+                }
+            }
+
+            HorizontalDivider(color = VsBorder, modifier = Modifier.padding(top = 6.dp))
+
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item(key = "selected-card") {
+                    ActiveVoiceCard(
+                        voiceName = status.activeVoiceName.ifBlank { controller.resolveActiveVoiceLabel() },
+                        provider = provider,
+                        speaking = status.speaking,
+                        synthesizing = status.synthesizing,
+                        fromCache = status.fromCache,
+                        fallbackFrom = status.fallbackFrom,
+                        lastError = status.lastError,
+                        style = style,
+                        rate = rate,
+                        pitch = pitch,
+                        onHear = { controller.testActiveVoice(currentTrackTitle.ifBlank { "Midnight Drive" }) },
+                        onStop = { controller.stop() },
+                        onStyle = { controller.setStyle(it) },
+                        onRate = { controller.setRate(it) },
+                        onPitch = { controller.setPitch(it) },
                     )
                 }
-                when {
-                    isSystem -> {}
-                    busy -> TextButton(onClick = onCancel) { Text("Cancel", color = VsWarn, fontSize = 11.sp) }
-                    installed -> IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove model", tint = VsMuted, modifier = Modifier.size(18.dp))
-                    }
-                    else -> IconButton(onClick = onDownload, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Rounded.Download, contentDescription = "Download model", tint = VsAccentLight, modifier = Modifier.size(20.dp))
+
+                item(key = "provider-selector") {
+                    ProviderSelectorCard(
+                        selected = provider,
+                        autoFallbackOnline = autoFallbackOnline,
+                        onSelect = { controller.setProvider(it) },
+                        onToggleFallback = { controller.setAutoFallbackOnline(it) },
+                    )
+                }
+
+                item(key = "frequency") {
+                    StudioCard {
+                        Text(
+                            "HOW OFTEN ZEEK SPEAKS",
+                            color = VsMuted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.8.sp,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            CommentaryFrequency.entries.forEach { freq ->
+                                val selected = freq == frequency
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { controller.setFrequency(freq) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selected) VsAccent else VsRaised,
+                                    border = BorderStroke(1.dp, if (selected) VsAccentLight else VsBorder),
+                                ) {
+                                    Text(
+                                        freq.displayName,
+                                        color = if (selected) Color.White else VsText,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        modifier = Modifier.padding(vertical = 8.dp),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(frequency.description, color = VsMuted, fontSize = 12.sp)
                     }
                 }
-            }
-            Text(voice.description, color = VsMuted, fontSize = 12.sp, lineHeight = 16.sp)
-            voice.qualityWarning?.let { warn ->
-                Text(warn, color = VsWarn, fontSize = 11.sp, lineHeight = 15.sp)
-            }
-            if (busy && progress != null) {
-                LinearProgressIndicator(
-                    progress = { progress.fraction },
-                    modifier = Modifier.fillMaxWidth().clip(CircleShape),
-                    color = VsAccent,
-                    trackColor = VsBorder,
-                )
-                Text(
-                    when (progress.status) {
-                        ModelInstallStatus.DOWNLOADING -> "Downloading ${(progress.fraction * 100).toInt()}%"
-                        ModelInstallStatus.VERIFYING -> "Verifying checksum…"
-                        ModelInstallStatus.EXTRACTING -> "Unpacking offline files…"
-                        else -> ""
-                    },
-                    color = VsAccentLight,
-                    fontSize = 11.sp,
-                )
-            } else if (progress?.status == ModelInstallStatus.ERROR && !progress.error.isNullOrBlank()) {
-                Text(progress.error!!, color = VsWarn, fontSize = 11.sp)
-            } else if (installed && !isSystem) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Rounded.OfflinePin, contentDescription = null, tint = VsOk, modifier = Modifier.size(13.dp))
-                    Text("Installed offline", color = VsOk, fontSize = 11.sp)
+
+                when (provider) {
+                    TtsProvider.OFFLINE_SYSTEM -> {
+                        item(key = "system-header") {
+                            SystemSectionHeader(
+                                count = systemVoices.size,
+                                selectedFilter = systemLangFilter,
+                                languages = remember(systemVoices) {
+                                    listOf("All") + systemVoices
+                                        .map { it.languageTag.substringBefore('-').lowercase(Locale.ROOT) }
+                                        .filter(String::isNotBlank)
+                                        .distinct()
+                                        .sorted()
+                                },
+                                onFilter = { systemLangFilter = it },
+                                onInstallVoices = {
+                                    runCatching { context.startActivity(controller.installSystemVoiceDataIntent()) }
+                                        .onFailure {
+                                            Toast.makeText(context, "Open Android Settings > Text-to-speech", Toast.LENGTH_SHORT).show()
+                                        }
+                                },
+                                onRefresh = { controller.refreshSystemVoices() },
+                            )
+                        }
+                        val filteredSystem = systemVoices.filter { v ->
+                            systemLangFilter == "All" ||
+                                v.languageTag.substringBefore('-').equals(systemLangFilter, ignoreCase = true)
+                        }
+                        if (filteredSystem.isEmpty()) {
+                            item(key = "system-empty") {
+                                EmptyHintCard("No offline Android voices found for this filter. Tap Install OS voices or refresh.")
+                            }
+                        } else {
+                            items(filteredSystem, key = { "sys:${it.id}" }) { voice ->
+                                VoiceOptionRow(
+                                    title = voice.name,
+                                    subtitle = "${voice.languageLabel} · ${voice.description}",
+                                    selected = selectedSystemVoiceName == voice.systemVoiceName,
+                                    onPreview = { controller.previewSystemVoice(voice) },
+                                    onSelect = { controller.selectSystemVoice(voice) },
+                                )
+                            }
+                        }
+                    }
+
+                    TtsProvider.EDGE_TTS -> {
+                        item(key = "edge-settings") {
+                            EdgeSettingsCard(
+                                settings = edgeSettings,
+                                loading = edgeLoading,
+                                totalVoices = edgeVoices.size,
+                                selectedLang = edgeLangFilter,
+                                languages = remember(edgeVoices) {
+                                    listOf("All") + edgeVoices.map { it.languageCode }.distinct().sorted()
+                                },
+                                onFilterLang = { edgeLangFilter = it },
+                                onUpdate = { controller.updateEdgeSettings(it, activateProvider = false) },
+                                onRefreshVoices = { controller.refreshEdgeVoices(force = true) },
+                            )
+                        }
+                        val filteredEdge = edgeVoices.filter { v ->
+                            edgeLangFilter == "All" || v.languageCode.equals(edgeLangFilter, ignoreCase = true)
+                        }
+                        if (filteredEdge.isEmpty()) {
+                            item(key = "edge-empty") {
+                                EmptyHintCard("No Edge voices match \"$edgeLangFilter\".")
+                            }
+                        } else {
+                            items(filteredEdge, key = { "edge:${it.shortName}" }) { voice ->
+                                VoiceOptionRow(
+                                    title = voice.displayName,
+                                    subtitle = "${voice.locale} · ${voice.gender.ifBlank { "Neural" }} · Microsoft Edge",
+                                    selected = edgeSettings.voice == voice.shortName,
+                                    onPreview = { controller.previewEdgeVoice(voice) },
+                                    onSelect = {
+                                        controller.updateEdgeSettings(
+                                            edgeSettings.copy(voice = voice.shortName, language = voice.locale),
+                                            activateProvider = true,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    TtsProvider.EIST_TTS -> {
+                        item(key = "eist-settings") {
+                            EistSettingsCard(
+                                settings = eistSettings,
+                                usage = eistUsage,
+                                usageLoading = eistUsageLoading,
+                                voicesLoading = eistLoading,
+                                totalVoices = eistVoices.size,
+                                selectedLang = eistLangFilter,
+                                languages = remember(eistVoices) {
+                                    listOf("All") + eistVoices.map { it.language.lowercase(Locale.ROOT) }.distinct().sorted()
+                                },
+                                onFilterLang = { eistLangFilter = it },
+                                onSaveSettings = { controller.updateEistSettings(it, activateProvider = false) },
+                                onRefreshVoices = { controller.refreshEistVoices(force = true) },
+                                onCheckUsage = { controller.refreshEistUsage() },
+                                onOpenSignup = {
+                                    try {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(EistTtsSettings.SIGNUP_URL))
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                        )
+                                    } catch (_: ActivityNotFoundException) {
+                                        Toast.makeText(context, EistTtsSettings.SIGNUP_URL, Toast.LENGTH_LONG).show()
+                                    }
+                                },
+                            )
+                        }
+                        val filteredEist = eistVoices.filter { v ->
+                            eistLangFilter == "All" || v.language.equals(eistLangFilter, ignoreCase = true)
+                        }
+                        if (filteredEist.isEmpty()) {
+                            item(key = "eist-empty") {
+                                EmptyHintCard("No Éist voices match \"$eistLangFilter\".")
+                            }
+                        } else {
+                            items(filteredEist, key = { "eist:${it.id}" }) { voice ->
+                                VoiceOptionRow(
+                                    title = voice.displayName,
+                                    subtitle = "${voice.language.uppercase(Locale.ROOT)} · ${voice.gender.ifBlank { "Voice" }} · Éist",
+                                    selected = eistSettings.voice == voice.id,
+                                    onPreview = { controller.previewEistVoice(voice) },
+                                    onSelect = {
+                                        controller.updateEistSettings(
+                                            eistSettings.copy(voice = voice.id),
+                                            activateProvider = true,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                        item(key = "eist-attribution") {
+                            Text(
+                                EistTtsSettings.ATTRIBUTION_LINE,
+                                color = VsMuted,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+
+                item(key = "cache-footer") {
+                    StudioCard {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Audio cache", color = VsText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "${Formatter.formatShortFileSize(context, cacheBytes)} cached · max 16 MB",
+                                    color = VsMuted,
+                                    fontSize = 11.sp,
+                                )
+                            }
+                            TextButton(onClick = { controller.clearAudioCache() }) {
+                                Icon(Icons.Rounded.DeleteOutline, null, tint = VsMuted, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Clear", color = VsAccentLight, fontSize = 12.sp)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1352,30 +458,566 @@ private fun VoiceRowCard(
 }
 
 @Composable
-private fun CustomProfileRow(
-    profile: VoiceProfile,
-    selected: Boolean,
-    onSelect: () -> Unit,
-    onPreview: () -> Unit,
-    onDelete: () -> Unit,
+private fun ActiveVoiceCard(
+    voiceName: String,
+    provider: TtsProvider,
+    speaking: Boolean,
+    synthesizing: Boolean,
+    fromCache: Boolean,
+    fallbackFrom: TtsProvider?,
+    lastError: String?,
+    style: VoiceStyle,
+    rate: Float,
+    pitch: Float,
+    onHear: () -> Unit,
+    onStop: () -> Unit,
+    onStyle: (VoiceStyle) -> Unit,
+    onRate: (Float) -> Unit,
+    onPitch: (Float) -> Unit,
 ) {
-    Surface(
-        color = if (selected) VsRaised else VsCard,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, if (selected) VsAccent else VsBorder),
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onSelect),
-    ) {
-        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    StudioCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(profile.displayName, color = VsText, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                Text("Custom sample · ${"%.1f".format(profile.durationMs / 1000f)}s · On-device", color = VsMuted, fontSize = 11.sp)
+                Text(
+                    "ACTIVE VOICE",
+                    color = VsMuted,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.8.sp,
+                )
+                Text(
+                    voiceName,
+                    color = VsText,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StatusChip(provider.shortLabel, if (provider.isOnline) VsAccentLight else VsOk)
+                    if (fromCache) StatusChip("Cached", VsOk)
+                    if (fallbackFrom != null) StatusChip("Fallback from ${fallbackFrom.shortLabel}", VsWarn)
+                    if (synthesizing) StatusChip("Generating…", VsAccentLight)
+                }
             }
-            IconButton(onClick = onPreview, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = "Preview", tint = VsAccentLight)
-            }
-            IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete profile", tint = VsMuted)
+            if (speaking || synthesizing) {
+                OutlinedButton(
+                    onClick = onStop,
+                    border = BorderStroke(1.dp, VsBorder),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Icon(Icons.Rounded.Stop, null, tint = VsText, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Stop", color = VsText, fontSize = 12.sp)
+                }
+            } else {
+                Button(
+                    onClick = onHear,
+                    colors = ButtonDefaults.buttonColors(containerColor = VsAccent),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Hear Zeek", color = Color.White, fontSize = 12.sp)
+                }
             }
         }
+
+        if (!lastError.isNullOrBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text(lastError, color = VsWarn, fontSize = 12.sp)
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            VoiceStyle.entries.forEach { preset ->
+                val selected = preset == style
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onStyle(preset) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (selected) VsAccent else VsRaised,
+                    border = BorderStroke(1.dp, if (selected) VsAccentLight else VsBorder),
+                ) {
+                    Text(
+                        preset.displayName,
+                        color = if (selected) Color.White else VsText,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier.padding(vertical = 6.dp),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        SliderRow(
+            label = "Pace",
+            valueLabel = String.format(Locale.US, "%.2f×", rate),
+            value = rate,
+            range = VoiceRepository.MIN_RATE..VoiceRepository.MAX_RATE,
+            onChange = onRate,
+        )
+        SliderRow(
+            label = "Pitch",
+            valueLabel = String.format(Locale.US, "%.2f×", pitch),
+            value = pitch,
+            range = VoiceRepository.MIN_PITCH..VoiceRepository.MAX_PITCH,
+            onChange = onPitch,
+        )
+    }
+}
+
+@Composable
+private fun ProviderSelectorCard(
+    selected: TtsProvider,
+    autoFallbackOnline: Boolean,
+    onSelect: (TtsProvider) -> Unit,
+    onToggleFallback: (Boolean) -> Unit,
+) {
+    StudioCard {
+        Text(
+            "SPEECH PROVIDER",
+            color = VsMuted,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.8.sp,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            TtsProvider.entries.forEach { option ->
+                val active = option == selected
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onSelect(option) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (active) VsAccent else VsRaised,
+                    border = BorderStroke(1.dp, if (active) VsAccentLight else VsBorder),
+                ) {
+                    Column(
+                        Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(
+                            if (option.isOnline) Icons.Rounded.CloudQueue else Icons.Rounded.OfflinePin,
+                            null,
+                            tint = if (active) Color.White else VsAccentLight,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            option.shortLabel,
+                            color = if (active) Color.White else VsText,
+                            fontSize = 12.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(selected.subtitle, color = VsMuted, fontSize = 12.sp)
+        Spacer(Modifier.height(10.dp))
+        HorizontalDivider(color = VsBorder)
+        Spacer(Modifier.height(8.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Online backup fallback",
+                    color = VsText,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    "Switch between Edge TTS and Éist if one fails. Never silently drops to offline TTS.",
+                    color = VsMuted,
+                    fontSize = 11.sp,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Switch(
+                checked = autoFallbackOnline,
+                onCheckedChange = onToggleFallback,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = VsAccent,
+                    uncheckedTrackColor = VsRaised,
+                    uncheckedBorderColor = VsBorder,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SystemSectionHeader(
+    count: Int,
+    selectedFilter: String,
+    languages: List<String>,
+    onFilter: (String) -> Unit,
+    onInstallVoices: () -> Unit,
+    onRefresh: () -> Unit,
+) {
+    StudioCard {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Offline / System voices", color = VsText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("$count installed on this device", color = VsMuted, fontSize = 11.sp)
+            }
+            TextButton(onClick = onInstallVoices) {
+                Text("Install OS voices", color = VsAccentLight, fontSize = 12.sp)
+            }
+            IconButton(onClick = onRefresh) {
+                Icon(Icons.Rounded.Refresh, "Refresh", tint = VsMuted, modifier = Modifier.size(18.dp))
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        LanguageFilterRow(languages, selectedFilter, onFilter)
+    }
+}
+
+@Composable
+private fun EdgeSettingsCard(
+    settings: EdgeTtsSettings,
+    loading: Boolean,
+    totalVoices: Int,
+    selectedLang: String,
+    languages: List<String>,
+    onFilterLang: (String) -> Unit,
+    onUpdate: (EdgeTtsSettings) -> Unit,
+    onRefreshVoices: () -> Unit,
+) {
+    StudioCard {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Microsoft Edge TTS", color = VsText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("$totalVoices neural voices · no API key required", color = VsMuted, fontSize = 11.sp)
+            }
+            if (loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = VsAccentLight,
+                )
+            } else {
+                IconButton(onClick = onRefreshVoices) {
+                    Icon(Icons.Rounded.Refresh, "Refresh voices", tint = VsMuted, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        SliderRow(
+            label = "Edge rate",
+            valueLabel = EdgeTtsSettings.formatRatePercent(settings.ratePercent),
+            value = settings.ratePercent.toFloat(),
+            range = EdgeTtsSettings.MIN_RATE_PERCENT.toFloat()..EdgeTtsSettings.MAX_RATE_PERCENT.toFloat(),
+            onChange = { onUpdate(settings.copy(ratePercent = it.toInt())) },
+        )
+        SliderRow(
+            label = "Edge pitch",
+            valueLabel = EdgeTtsSettings.formatPitchHz(settings.pitchHz),
+            value = settings.pitchHz.toFloat(),
+            range = EdgeTtsSettings.MIN_PITCH_HZ.toFloat()..EdgeTtsSettings.MAX_PITCH_HZ.toFloat(),
+            onChange = { onUpdate(settings.copy(pitchHz = it.toInt())) },
+        )
+        Spacer(Modifier.height(4.dp))
+        LanguageFilterRow(languages, selectedLang, onFilterLang)
+    }
+}
+
+@Composable
+private fun EistSettingsCard(
+    settings: EistTtsSettings,
+    usage: EistUsageInfo?,
+    usageLoading: Boolean,
+    voicesLoading: Boolean,
+    totalVoices: Int,
+    selectedLang: String,
+    languages: List<String>,
+    onFilterLang: (String) -> Unit,
+    onSaveSettings: (EistTtsSettings) -> Unit,
+    onRefreshVoices: () -> Unit,
+    onCheckUsage: () -> Unit,
+    onOpenSignup: () -> Unit,
+) {
+    var apiKeyInput by remember(settings.apiKey) { mutableStateOf(settings.apiKey) }
+    var showKey by remember { mutableStateOf(false) }
+
+    StudioCard {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Éist TTS (model eist-1)", color = VsText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("$totalVoices voices · free personal API key", color = VsMuted, fontSize = 11.sp)
+            }
+            if (voicesLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = VsAccentLight,
+                )
+            } else {
+                IconButton(onClick = onRefreshVoices) {
+                    Icon(Icons.Rounded.Refresh, "Refresh voices", tint = VsMuted, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = apiKeyInput,
+            onValueChange = {
+                apiKeyInput = it
+                onSaveSettings(settings.copy(apiKey = it.trim()))
+            },
+            label = { Text("Éist API key (stored on device only)", fontSize = 12.sp) },
+            placeholder = { Text("Paste key from eist.app/text-to-speech", fontSize = 12.sp) },
+            singleLine = true,
+            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                IconButton(onClick = { showKey = !showKey }) {
+                    Icon(
+                        if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        "Toggle key visibility",
+                        tint = VsMuted,
+                    )
+                }
+            },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = VsText,
+                unfocusedTextColor = VsText,
+                focusedBorderColor = VsAccent,
+                unfocusedBorderColor = VsBorder,
+                focusedLabelColor = VsAccentLight,
+                unfocusedLabelColor = VsMuted,
+                cursorColor = VsAccentLight,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Spacer(Modifier.height(6.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onOpenSignup) {
+                Text("Get free key at eist.app", color = VsAccentLight, fontSize = 12.sp)
+            }
+            TextButton(onClick = onCheckUsage, enabled = !usageLoading) {
+                Text(if (usageLoading) "Checking…" else "Check usage", color = VsAccentLight, fontSize = 12.sp)
+            }
+        }
+
+        if (usage != null) {
+            Text(
+                String.format(
+                    Locale.US,
+                    "Today: %.0fs used · %.0fs left of %.0fs",
+                    usage.usedSeconds,
+                    usage.leftSeconds,
+                    usage.limitSeconds,
+                ),
+                color = VsOk,
+                fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(4.dp))
+        }
+
+        Text("Audio format", color = VsMuted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(4.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            EistAudioFormat.entries.forEach { fmt ->
+                val selected = fmt == settings.format
+                Surface(
+                    modifier = Modifier.clickable { onSaveSettings(settings.copy(format = fmt)) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (selected) VsAccent else VsRaised,
+                    border = BorderStroke(1.dp, if (selected) VsAccentLight else VsBorder),
+                ) {
+                    Text(
+                        fmt.displayLabel,
+                        color = if (selected) Color.White else VsText,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        LanguageFilterRow(languages, selectedLang, onFilterLang)
+    }
+}
+
+@Composable
+private fun LanguageFilterRow(
+    languages: List<String>,
+    selected: String,
+    onSelect: (String) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        languages.forEach { lang ->
+            val active = lang.equals(selected, ignoreCase = true)
+            Surface(
+                modifier = Modifier.clickable { onSelect(lang) },
+                shape = RoundedCornerShape(999.dp),
+                color = if (active) VsAccent.copy(alpha = 0.25f) else VsRaised,
+                border = BorderStroke(1.dp, if (active) VsAccentLight else VsBorder),
+            ) {
+                Text(
+                    if (lang == "All") "All" else lang.uppercase(Locale.ROOT),
+                    color = if (active) VsAccentLight else VsMuted,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceOptionRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onPreview: () -> Unit,
+    onSelect: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onSelect),
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) VsAccent.copy(alpha = 0.14f) else VsCard,
+        border = BorderStroke(1.dp, if (selected) VsAccentLight else VsBorder),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    color = VsText,
+                    fontSize = 14.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    subtitle,
+                    color = VsMuted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = onPreview, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Rounded.PlayArrow, "Preview", tint = VsAccentLight, modifier = Modifier.size(18.dp))
+            }
+            if (selected) {
+                Box(
+                    Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(VsAccent),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Check, "Selected", tint = Color.White, modifier = Modifier.size(14.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SliderRow(
+    label: String,
+    valueLabel: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = VsMuted, fontSize = 11.sp, modifier = Modifier.width(68.dp))
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onChange,
+            valueRange = range,
+            colors = SliderDefaults.colors(
+                thumbColor = VsAccentLight,
+                activeTrackColor = VsAccent,
+                inactiveTrackColor = VsRaised,
+            ),
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            valueLabel,
+            color = VsText,
+            fontSize = 11.sp,
+            modifier = Modifier.width(46.dp),
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun StatusChip(label: String, color: Color) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = color.copy(alpha = 0.16f),
+    ) {
+        Text(
+            label,
+            color = color,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun EmptyHintCard(message: String) {
+    StudioCard {
+        Text(message, color = VsMuted, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun StudioCard(content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = VsCard,
+        border = BorderStroke(1.dp, VsBorder),
+    ) {
+        Column(Modifier.padding(14.dp), content = content)
     }
 }

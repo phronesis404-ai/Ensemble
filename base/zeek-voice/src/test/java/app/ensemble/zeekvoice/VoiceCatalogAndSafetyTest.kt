@@ -105,43 +105,4 @@ class VoiceCatalogAndSafetyTest {
             assertTrue(group.all { it.speakerId in 0..53 })
         }
     }
-
-    @Test fun onlineTtsEndpointNormalizationAndConfigValidation() {
-        assertEquals("onyx", OnlineTtsConfig.DEFAULT_VOICE)
-        assertEquals(listOf("onyx", "echo", "ash", "ballad", "fable"), OnlineTtsConfig.PRESET_VOICES)
-        assertEquals(
-            "https://api.openai.com/v1/audio/speech",
-            OnlineAiVoiceEngine.speechEndpoint("https://api.openai.com/v1"),
-        )
-        assertEquals(
-            "https://api.openai.com/v1/audio/speech",
-            OnlineAiVoiceEngine.speechEndpoint("https://api.openai.com/v1/"),
-        )
-        assertEquals(
-            "https://api.openai.com/v1/audio/speech",
-            OnlineAiVoiceEngine.speechEndpoint("https://api.openai.com/v1/audio/speech"),
-        )
-        assertEquals(
-            "http://192.168.1.20:8880/v1/audio/speech",
-            OnlineAiVoiceEngine.speechEndpoint("http://192.168.1.20:8880/v1"),
-        )
-        assertNull(OnlineAiVoiceEngine.speechEndpoint(""))
-        assertNull(OnlineAiVoiceEngine.speechEndpoint("ftp://example.com/v1"))
-        assertNull(OnlineAiVoiceEngine.speechEndpoint("https://"))
-
-        assertEquals(false, OnlineTtsConfig().isConfigured)
-        assertEquals(true, OnlineTtsConfig(apiKey = "sk-test").isConfigured)
-        assertEquals(
-            true,
-            OnlineTtsConfig(baseUrl = "http://192.168.1.20:8880/v1", apiKey = "", model = "kokoro", voice = "am_michael").isConfigured,
-        )
-        assertEquals(false, OnlineTtsConfig(baseUrl = "http://192.168.1.20:8880/v1", model = "").isConfigured)
-        assertEquals(false, OnlineTtsConfig(baseUrl = "http://", voice = "echo").isConfigured)
-        assertEquals(false, OnlineTtsConfig(baseUrl = "https://", voice = "echo").isConfigured)
-        assertEquals(false, OnlineTtsConfig(baseUrl = "ftp://bad.local/v1", voice = "echo").isConfigured)
-
-        val descriptor = OnlineAiVoiceEngine.voiceDescriptor(OnlineTtsConfig(apiKey = "sk-test", voice = "echo"))
-        assertEquals("online:echo", descriptor.id)
-        assertEquals(VoiceEngineType.ONLINE_OPENAI, descriptor.engine)
-    }
 }

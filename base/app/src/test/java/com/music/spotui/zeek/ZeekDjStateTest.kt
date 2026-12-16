@@ -64,51 +64,9 @@ class ZeekDjStateTest {
         assertNull(ZeekSetStore.settledVibeIfComplete(DjVibe.PARTY, playedInArc = 12, maxSetSize = 8))
     }
 
-    @Test fun queuePauseGuardRepausesOnlyUnexpectedResumeDuringWindow() {
-        assertTrue(
-            com.music.spotui.di.QueuePauseGuard.shouldRepause(
-                guardUntilMs = 5_000L,
-                nowMs = 2_000L,
-                userIntendedPlay = false,
-                engineIsPaused = false,
-                localActive = false,
-            ),
-        )
-        assertFalse(
-            com.music.spotui.di.QueuePauseGuard.shouldRepause(
-                guardUntilMs = 5_000L,
-                nowMs = 5_000L,
-                userIntendedPlay = false,
-                engineIsPaused = false,
-                localActive = false,
-            ),
-        )
-        assertFalse(
-            com.music.spotui.di.QueuePauseGuard.shouldRepause(
-                guardUntilMs = 5_000L,
-                nowMs = 2_000L,
-                userIntendedPlay = true,
-                engineIsPaused = false,
-                localActive = false,
-            ),
-        )
-        assertFalse(
-            com.music.spotui.di.QueuePauseGuard.shouldRepause(
-                guardUntilMs = 5_000L,
-                nowMs = 2_000L,
-                userIntendedPlay = false,
-                engineIsPaused = true,
-                localActive = false,
-            ),
-        )
-        assertFalse(
-            com.music.spotui.di.QueuePauseGuard.shouldRepause(
-                guardUntilMs = 5_000L,
-                nowMs = 2_000L,
-                userIntendedPlay = false,
-                engineIsPaused = false,
-                localActive = true,
-            ),
-        )
+    @Test fun startingDjModeResumesPausedLoadedTrack() {
+        assertTrue(ZeekSetStore.shouldResumeOnStart(isPlaying = false, hasLoadedTrack = true))
+        assertFalse(ZeekSetStore.shouldResumeOnStart(isPlaying = true, hasLoadedTrack = true))
+        assertFalse(ZeekSetStore.shouldResumeOnStart(isPlaying = false, hasLoadedTrack = false))
     }
 }

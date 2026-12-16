@@ -226,40 +226,4 @@ class SpotifyPlayerCharacterizationTest {
         assertTrue(list.first { it.id == "stale-own" }.local)
         assertFalse(list.first { it.id == "remote-pc" }.local)
     }
-
-    @Test fun `queue edits while paused keep track paused when web player emits playing`() = time.test {
-        host.post("""{"type":"ready"}""")
-        waitFor("page ready") { bridge.ready.value }
-        // Cold-restored paused session: pausedByUser is still false.
-        host.post(state(track("T1"), paused = true))
-        waitFor("paused state") { player.state.value?.isPaused == true }
-        player.clearQueue()
-        player.addToQueue(listOf("spotify:track:T2", "spotify:track:T3"))
-        // Simulate Spotify Web Player auto-resuming the paused track after queue mutation.
-        host.post(state(track("T1"), paused = false))
-        waitFor("corrective pause sent") { sent("player.pause").size == 1 }
-        assertEquals(true, player.state.value?.isPaused, "downstream state must stay paused")
-        // After the user explicitly resumes, playback stays playing and is not paused back.
-        player.resume()
-        waitFor("resume sent") { sent("player.resume").isNotEmpty() }
-        host.post(state(track("T1"), paused = false))
-        delay(500)
-        assertEquals(false, player.state.value?.isPaused)
-        assertEquals(1, sent("player.pause").size, "explicit resume must clear pause guard")
-    }
-
-    @Test fun `explicit resume before queue edit is not undone by pause guard`() = time.test {
-        host.post("""{"type":"ready"}""")
-        waitFor("page ready") { bridge.ready.value }
-        host.post(state(track("T1"), paused = true))
-        waitFor("paused state") { player.state.value?.isPaused == true }
-        // User taps Play while the Web Player still reports paused=true, then a queued edit fires.
-        player.resume()
-        player.clearQueue()
-        player.addToQueue(listOf("spotify:track:T2"))
-        host.post(state(track("T1"), paused = false))
-        delay(500)
-        assertEquals(false, player.state.value?.isPaused)
-        assertTrue(sent("player.pause").isEmpty(), "queue edit after user play must not pause: ${sent("player.pause")}")
-    }
 }

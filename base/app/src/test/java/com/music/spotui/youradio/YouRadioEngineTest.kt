@@ -315,5 +315,10 @@ class YouRadioEngineTest {
         assertFalse(YouRadioController.shouldPlayFirstTrack(playImmediately = false, hasLoadedTrack = false))
         assertFalse(YouRadioController.shouldPlayFirstTrack(playImmediately = false, hasLoadedTrack = true))
         assertTrue(YouRadioController.shouldPlayFirstTrack(playImmediately = true, hasLoadedTrack = false))
+
+        assertTrue(YouRadioController.shouldResumeCurrentTrack(playImmediately = true, hasLoadedTrack = true, isPlaying = false))
+        assertFalse(YouRadioController.shouldResumeCurrentTrack(playImmediately = true, hasLoadedTrack = true, isPlaying = true))
+        assertFalse(YouRadioController.shouldResumeCurrentTrack(playImmediately = true, hasLoadedTrack = false, isPlaying = false))
+        assertFalse(YouRadioController.shouldResumeCurrentTrack(playImmediately = false, hasLoadedTrack = true, isPlaying = false))
     }
 }

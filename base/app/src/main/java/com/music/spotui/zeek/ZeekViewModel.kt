@@ -298,18 +298,28 @@ class ZeekViewModel : ViewModel() {
 
     fun startDjMode(context: Context) {
         val playing = syncCurrent()
+        val hasLoadedTrack = playing.id.isNotBlank() ||
+            (LocalPlayer.active.value && LocalPlayer.current() != null) ||
+            SongPlayer.nowPlaying.value.uri.isNotBlank()
+        val shouldResume = ZeekSetStore.shouldResumeOnStart(
+            isPlaying = SongPlayer.isPlaying(),
+            hasLoadedTrack = hasLoadedTrack,
+        )
         SongPlayer.clearPlaybackContext()
         val savedFeedback = feedbackStore.snapshot()
         feedback.value = savedFeedback
         ZeekSetStore.beginSession(playing.id, ZeekSetStore.tracks.toList(), savedFeedback)
         feedback.value = ZeekSetStore.feedback.value
         rerank()
+        if (shouldResume) {
+            SongPlayer.play(by = "zeek dj start")
+        }
         speechController.speakEvent(
             CommentaryContext(
                 trigger = CommentaryTrigger.QUEUE_CHANGE,
                 vibeName = CustomVibeStore.activeCustomVibe()?.displayName ?: vibe.value.displayName,
                 queueCount = suggestions.size,
-                isPaused = !SongPlayer.isPlaying(),
+                isPaused = !shouldResume && !SongPlayer.isPlaying(),
             ),
         )
         if (suggestions.isEmpty() || ZeekSetStore.contextTrackId != playing.id) {
