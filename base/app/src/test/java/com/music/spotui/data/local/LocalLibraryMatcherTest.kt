@@ -77,6 +77,8 @@ class LocalLibraryMatcherTest {
         assertNull(LocalLibraryIndex.match(song("studio", "Midnight City", "M83", "Hurry Up", 243_000), index))
         assertEquals(1L, LocalLibraryIndex.match(song("live", "Midnight City (Live)", "M83", "Hurry Up", 243_000), index)?.track?.id)
         assertEquals(2L, LocalLibraryIndex.match(song("rmx", "Midnight City (Remix)", "M83", "Remixes", 243_000), index)?.track?.id)
+        assertEquals(2L, LocalLibraryIndex.match(song("rmx2", "Midnight City (Eric Prydz Remix)", "M83", "Remixes", 243_000), index)?.track?.id)
+        assertEquals(3L, LocalLibraryIndex.match(song("ac", "Midnight City - Acoustic", "M83", "Sessions", 243_000), index)?.track?.id)
     }
 
     @Test fun rejectsDurationOutsideToleranceAndDifferentArtist() {

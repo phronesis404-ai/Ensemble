@@ -59,6 +59,9 @@ class LocalLibraryIndex internal constructor(
             "live", "acoustic", "remix", "instrumental", "demo",
             "karaoke", "acapella", "a cappella", "slowed", "sped up", "nightcore", "radio edit", "extended",
         )
+        private val EDITION_PATTERN_STR = EDITION_MARKERS.joinToString("|") { Regex.escape(it) }
+        private val EDITION_PAREN = Regex("""(?i)\s*[\(\[][^\)\]]*\b(?:$EDITION_PATTERN_STR)\b[^\)\]]*[\)\]]""")
+        private val EDITION_DASH = Regex("""(?i)\s+-\s+[^-]*\b(?:$EDITION_PATTERN_STR)\b.*$""")
         private val ARTIST_SPLIT = Regex("""(?i)\s*(?:,|&|;|/|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bx\b)\s*""")
 
         /** Builds an in-memory title-bucketed index ignoring radio streams and empty titles. */
@@ -196,6 +199,7 @@ class LocalLibraryIndex internal constructor(
             var s = foldAccents(raw).trim()
             s = s.replace(FEAT_SUFFIX, "").replace(FEAT_INLINE, "")
             s = s.replace(REMASTER_TAG, "")
+            s = s.replace(EDITION_PAREN, "").replace(EDITION_DASH, "")
             return alphaNum(s)
         }
 
