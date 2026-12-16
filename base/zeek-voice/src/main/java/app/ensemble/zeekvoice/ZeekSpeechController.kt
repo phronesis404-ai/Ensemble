@@ -227,7 +227,7 @@ class ZeekSpeechController private constructor(
 
     fun refreshSystemVoices() {
         scope.launch {
-            _systemVoices.value = systemEngine.listOfflineVoices()
+            _systemVoices.value = systemEngine.availableLocalVoices()
             refreshStatusHeader()
         }
     }
@@ -427,9 +427,8 @@ class ZeekSpeechController private constructor(
                         val res = systemEngine.synthesize(
                             text = cleanText,
                             voice = descriptor,
-                            rate = rate,
+                            speed = rate,
                             pitch = pitch,
-                            onAudioChunk = {},
                         )
                         if (res is SynthesisResult.Error && seq == requestSeq.get()) {
                             _status.value = _status.value.copy(lastError = res.message)
@@ -513,10 +512,11 @@ class ZeekSpeechController private constructor(
         }
         return VoiceCatalog.systemVoiceDescriptor(
             name = systemVoiceName,
+            localeLabel = java.util.Locale.getDefault().displayName,
+            quality = 300,
             displayName = systemVoiceName.ifBlank { "Device default" },
             languageTag = java.util.Locale.getDefault().toLanguageTag(),
-            languageLabel = java.util.Locale.getDefault().displayName,
-            qualityHint = "Built-in offline device voice",
+            detailText = "Built-in offline device voice",
         )
     }
 
