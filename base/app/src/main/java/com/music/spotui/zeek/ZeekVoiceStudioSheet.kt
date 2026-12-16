@@ -756,7 +756,7 @@ fun ZeekVoiceStudioSheet(
                             onValueChange = { onlineVoice = it },
                             singleLine = true,
                             label = { Text("Voice ID", fontSize = 12.sp) },
-                            placeholder = { Text("coral", color = VsMuted, fontSize = 12.sp) },
+                            placeholder = { Text("onyx", color = VsMuted, fontSize = 12.sp) },
                             modifier = Modifier.weight(1f),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = VsText,

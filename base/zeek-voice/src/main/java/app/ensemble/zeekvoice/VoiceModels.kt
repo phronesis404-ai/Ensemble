@@ -32,11 +32,10 @@ data class OnlineTtsConfig(
     companion object {
         const val DEFAULT_BASE_URL = "https://api.openai.com/v1"
         const val DEFAULT_MODEL = "gpt-4o-mini-tts"
-        const val DEFAULT_VOICE = "coral"
+        const val DEFAULT_VOICE = "onyx"
         const val VOICE_ID_PREFIX = "online:"
         val PRESET_VOICES = listOf(
-            "coral", "nova", "alloy", "ash", "ballad",
-            "echo", "fable", "onyx", "sage", "shimmer",
+            "onyx", "echo", "ash", "ballad", "fable",
         )
     }
 }

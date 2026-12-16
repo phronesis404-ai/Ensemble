@@ -144,7 +144,10 @@ fun ImmersiveHomeScreen(navController: NavController) {
     // Liked Songs leads the shortcuts when Spotify's grid does not carry it.
     val likedName = stringResource(R.string.collection_liked_songs_title)
     val zeekName = stringResource(R.string.zeek_title)
-    val shortcuts = remember(gridSection, sections, facet, likedName, zeekName) { homeShortcuts(gridSection?.items, sections.isEmpty(), facet, likedName, zeekName) }
+    val youRadioName = stringResource(R.string.youradio_title)
+    val shortcuts = remember(gridSection, sections, facet, likedName, zeekName, youRadioName) {
+        homeShortcuts(gridSection?.items, sections.isEmpty(), facet, likedName, zeekName, youRadioName)
+    }
     // The shortcuts at the top load in the background, ready before a tap.
     LaunchedEffect(shortcuts) { prefetchHomeShortcuts(shortcuts) }
 
@@ -259,6 +262,7 @@ private fun HomeItem.contextUri(): String = when (this) {
     is HomeItem.Artist -> if (id.isNotBlank()) "spotify:artist:$id" else ""
     is HomeItem.Show -> if (id.isNotBlank() && !isEpisode) "spotify:show:$id" else ""
     is HomeItem.Zeek -> ""
+    is HomeItem.YouRadio -> ""
 }
 
 /** True while this card's album, playlist or artist is the playing context, [playingContext]. */
@@ -287,6 +291,7 @@ private fun HomeItem.cardSubtitle(): String = when (this) {
     is HomeItem.Artist -> stringResource(R.string.artist_subtitle)
     is HomeItem.Show -> subtitle
     is HomeItem.Zeek -> stringResource(R.string.zeek_subtitle)
+    is HomeItem.YouRadio -> stringResource(R.string.youradio_subtitle)
 }
 
 /** The lead carousel: big artwork cards with the caption over a scrim, the next one peeking in. */
@@ -367,6 +372,8 @@ private fun ShortcutGrid(navController: NavController, items: List<HomeItem>, pl
                     ) {
                         if (item is HomeItem.Zeek) {
                             com.music.spotui.ui.components.ZeekShortcutArt(Modifier.size(56.dp).clip(Immersive.CoverMedium))
+                        } else if (item is HomeItem.YouRadio) {
+                            com.music.spotui.ui.components.YouRadioShortcutArt(Modifier.size(56.dp).clip(Immersive.CoverMedium))
                         } else {
                             ImmersiveCover(
                                 url = item.imageUrl,
@@ -396,6 +403,27 @@ private fun ShortcutGrid(navController: NavController, items: List<HomeItem>, pl
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
+                            }
+                        } else if (item is HomeItem.YouRadio) {
+                            val radioState by com.music.spotui.youradio.YouRadioController.state.collectAsState()
+                            Column(modifier = Modifier.padding(horizontal = 10.dp).weight(1f)) {
+                                Text(
+                                    text = item.name,
+                                    style = Immersive.Subhead.copy(
+                                        color = if (radioState.active) androidx.compose.ui.graphics.Color(radioState.activeStationType.accentHex) else Immersive.Text,
+                                        fontWeight = FontWeight.SemiBold,
+                                        lineHeight = 16.sp,
+                                        lineBreak = androidx.compose.ui.text.style.LineBreak.Heading,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (radioState.active) radioState.activeStationType.displayName else stringResource(R.string.youradio_subtitle),
+                                    style = Immersive.Caption.copy(color = Immersive.TextSecondary),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         } else {
                             Text(

@@ -118,6 +118,10 @@ fun MyNavHost(
             if (isImmersive()) com.music.spotui.zeek.ImmersiveZeekScreen(navHostController) else com.music.spotui.zeek.ZeekScreen(navHostController)
         }
 
+        page(Routes.YouRadio.route) {
+            com.music.spotui.youradio.YouRadioScreen(navHostController, immersive = isImmersive())
+        }
+
         page(Routes.Queue.route){
             if (isImmersive()) com.music.spotui.ui.immersive.pages.ImmersiveQueueScreen(navHostController) else QueueScreen(navHostController)
         }

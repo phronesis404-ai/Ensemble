@@ -1130,6 +1130,18 @@ object SongPlayer {
                     System.currentTimeMillis(), listenKey, s.title, s.singer, s.album, s.coverUri, listenPlayedMs, listenSource,
                     com.music.spotui.data.local.ListenHistory.artistsOf(s.singer, s.artistIds),
                 ))
+                // YouRadio also captures early skips (< 30 s) and completion % without altering ListenHistory.
+                if (listenPlayedMs >= 2_000L) {
+                    val durMs = s.durationMs.toLong()
+                    val wasSkipped = playedByHand.isNotBlank() || (durMs > 0L && listenPlayedMs < durMs * 0.80)
+                    com.music.spotui.youradio.YouRadioController.onTrackTransition(
+                        trackKey = listenKey,
+                        song = s,
+                        playedMs = listenPlayedMs,
+                        durationMs = durMs,
+                        wasSkipped = wasSkipped,
+                    )
+                }
             }
             listenKey = key; listenSong = song; listenSource = source; listenPlayedMs = 0
         }

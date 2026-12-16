@@ -39,6 +39,7 @@ class MyspotiApplication : Application() {
             com.music.spotui.di.LocalPlayer.setVoiceDuckGain(gain)
         }
         com.music.spotui.zeek.ZeekDjReplenisher.start(this)
+        com.music.spotui.youradio.YouRadioController.init(this)
         // Headphones or Bluetooth gone: pause rather than play on the speaker.
         app.myspoti.host.android.LastExit.markStage(this, "Application: register audio callbacks")
         com.music.spotui.di.NoisyAudio.register(this)

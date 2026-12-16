@@ -78,18 +78,26 @@ class VoiceCatalogAndSafetyTest {
         assertEquals("en-us", SherpaOnnxVoiceEngine.kokoroLangFor("es"))
         assertEquals("en-us", SherpaOnnxVoiceEngine.kokoroLangFor("pt-BR"))
 
-        assertEquals(3, VoiceCatalog.voiceById("kokoro:maya")?.speakerId)
         assertEquals(16, VoiceCatalog.voiceById("kokoro:noah")?.speakerId)
-        assertEquals(21, VoiceCatalog.voiceById("kokoro:clara")?.speakerId)
         assertEquals(26, VoiceCatalog.voiceById("kokoro:liam")?.speakerId)
-        assertEquals(28, VoiceCatalog.voiceById("kokoro:sofia")?.speakerId)
-        assertEquals(30, VoiceCatalog.voiceById("kokoro:elena")?.speakerId)
         assertEquals(36, VoiceCatalog.voiceById("kokoro:marco")?.speakerId)
-        assertEquals(42, VoiceCatalog.voiceById("kokoro:ana")?.speakerId)
-        assertEquals(2, VoiceCatalog.voiceById("kokoro-int8:bella")?.speakerId)
         assertEquals(11, VoiceCatalog.voiceById("kokoro-int8:adam")?.speakerId)
         assertEquals(VoiceCatalog.MODEL_PIPER_EN_US_RYAN, VoiceCatalog.voiceById("piper:ryan")?.modelId)
         assertEquals("3–4 GB+ phone RAM", VoiceCatalog.modelById(VoiceCatalog.MODEL_PIPER_EN_US_RYAN)?.recommendedPhoneRam)
+        assertEquals(VoiceCatalog.MODEL_PIPER_EN_GB_ALAN, VoiceCatalog.voiceById("piper:alan")?.modelId)
+        assertEquals("3–4 GB+ phone RAM", VoiceCatalog.modelById(VoiceCatalog.MODEL_PIPER_EN_GB_ALAN)?.recommendedPhoneRam)
+
+        // Zeek is male: ensure removed female voices stay out of the catalog and OS filter works.
+        listOf(
+            "kokoro:maya", "kokoro:clara", "kokoro:sofia", "kokoro:elena", "kokoro:ana",
+            "kokoro-int8:bella", "piper:amy", "piper:lessac",
+        ).forEach { removed ->
+            assertNull("Female voice $removed should be removed", VoiceCatalog.voiceById(removed))
+        }
+        assertEquals(true, SystemFallbackVoiceEngine.isLikelyFemaleVoice("en-US-female-local"))
+        assertEquals(true, SystemFallbackVoiceEngine.isLikelyFemaleVoice("en-us-x-sff-local"))
+        assertEquals(false, SystemFallbackVoiceEngine.isLikelyFemaleVoice("en-us-x-iom-local"))
+        assertEquals(false, SystemFallbackVoiceEngine.isLikelyFemaleVoice("en-GB-male-local"))
 
         val kokoroVoices = VoiceCatalog.voices.filter { it.engine == VoiceEngineType.KOKORO }
         kokoroVoices.groupBy { it.modelId }.values.forEach { group ->
@@ -99,6 +107,8 @@ class VoiceCatalogAndSafetyTest {
     }
 
     @Test fun onlineTtsEndpointNormalizationAndConfigValidation() {
+        assertEquals("onyx", OnlineTtsConfig.DEFAULT_VOICE)
+        assertEquals(listOf("onyx", "echo", "ash", "ballad", "fable"), OnlineTtsConfig.PRESET_VOICES)
         assertEquals(
             "https://api.openai.com/v1/audio/speech",
             OnlineAiVoiceEngine.speechEndpoint("https://api.openai.com/v1"),
@@ -123,15 +133,15 @@ class VoiceCatalogAndSafetyTest {
         assertEquals(true, OnlineTtsConfig(apiKey = "sk-test").isConfigured)
         assertEquals(
             true,
-            OnlineTtsConfig(baseUrl = "http://192.168.1.20:8880/v1", apiKey = "", model = "kokoro", voice = "af_heart").isConfigured,
+            OnlineTtsConfig(baseUrl = "http://192.168.1.20:8880/v1", apiKey = "", model = "kokoro", voice = "am_michael").isConfigured,
         )
         assertEquals(false, OnlineTtsConfig(baseUrl = "http://192.168.1.20:8880/v1", model = "").isConfigured)
-        assertEquals(false, OnlineTtsConfig(baseUrl = "http://", voice = "nova").isConfigured)
-        assertEquals(false, OnlineTtsConfig(baseUrl = "https://", voice = "nova").isConfigured)
-        assertEquals(false, OnlineTtsConfig(baseUrl = "ftp://bad.local/v1", voice = "nova").isConfigured)
+        assertEquals(false, OnlineTtsConfig(baseUrl = "http://", voice = "echo").isConfigured)
+        assertEquals(false, OnlineTtsConfig(baseUrl = "https://", voice = "echo").isConfigured)
+        assertEquals(false, OnlineTtsConfig(baseUrl = "ftp://bad.local/v1", voice = "echo").isConfigured)
 
-        val descriptor = OnlineAiVoiceEngine.voiceDescriptor(OnlineTtsConfig(apiKey = "sk-test", voice = "nova"))
-        assertEquals("online:nova", descriptor.id)
+        val descriptor = OnlineAiVoiceEngine.voiceDescriptor(OnlineTtsConfig(apiKey = "sk-test", voice = "echo"))
+        assertEquals("online:echo", descriptor.id)
         assertEquals(VoiceEngineType.ONLINE_OPENAI, descriptor.engine)
     }
 }

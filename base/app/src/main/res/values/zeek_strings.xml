@@ -48,4 +48,6 @@
     <string name="zeek_backup_export">Export backup (JSON)</string>
     <string name="zeek_backup_import">Restore backup (JSON)</string>
     <string name="zeek_backup_detail">Custom vibes, Zeek taste history, Voice Studio preferences, and radio favorites. No passwords or tokens.</string>
+    <string name="youradio_title">YouRadio</string>
+    <string name="youradio_subtitle">Personal radio</string>
 </resources>

@@ -69,6 +69,7 @@ object ZeekSetStore {
             ZeekSetActions.clearPendingReplace()
         } else {
             standaloneContext.value = true
+            com.music.spotui.youradio.YouRadioController.stopRadio()
         }
         active.value = enabled
         prefs?.edit()?.putBoolean(KEY_ACTIVE, enabled)?.apply()

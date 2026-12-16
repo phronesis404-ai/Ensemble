@@ -164,7 +164,10 @@ fun HomeFeedContent(navController: NavController, feed: HomeFeedModel, facet: St
     // Liked Songs leads the shortcuts when Spotify's grid does not carry it.
     val likedName = stringResource(R.string.collection_liked_songs_title)
     val zeekName = stringResource(R.string.zeek_title)
-    val shortcuts = remember(gridSection, sections, facet, likedName, zeekName) { homeShortcuts(gridSection?.items, sections.isEmpty(), facet, likedName, zeekName) }
+    val youRadioName = stringResource(R.string.youradio_title)
+    val shortcuts = remember(gridSection, sections, facet, likedName, zeekName, youRadioName) {
+        homeShortcuts(gridSection?.items, sections.isEmpty(), facet, likedName, zeekName, youRadioName)
+    }
     // The shortcuts at the top load in the background, ready before a tap.
     androidx.compose.runtime.LaunchedEffect(shortcuts) { prefetchHomeShortcuts(shortcuts) }
 
@@ -374,6 +377,8 @@ private fun HomeShortcutGrid(navController: NavController, items: List<HomeItem>
                     ) {
                         if (item is HomeItem.Zeek) {
                             com.music.spotui.ui.components.ZeekShortcutArt(Modifier.size(48.dp))
+                        } else if (item is HomeItem.YouRadio) {
+                            com.music.spotui.ui.components.YouRadioShortcutArt(Modifier.size(48.dp))
                         } else {
                             GlideImage(
                                 modifier = Modifier.size(48.dp),
@@ -405,6 +410,27 @@ private fun HomeShortcutGrid(navController: NavController, items: List<HomeItem>
                                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                     )
                                 }
+                            }
+                        } else if (item is HomeItem.YouRadio) {
+                            val radioState by com.music.spotui.youradio.YouRadioController.state.collectAsState()
+                            Column(modifier = Modifier.padding(8.dp, 4.dp)) {
+                                Text(
+                                    text = item.name,
+                                    color = AppText,
+                                    fontSize = 12.sp,
+                                    lineHeight = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (radioState.active) radioState.activeStationType.displayName else stringResource(R.string.youradio_subtitle),
+                                    color = if (radioState.active) Color(radioState.activeStationType.accentHex) else AppMuted,
+                                    fontSize = 10.sp,
+                                    lineHeight = 11.sp,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
                             }
                         } else {
                             Text(
@@ -466,6 +492,7 @@ private fun HomeFeedCard(item: HomeItem, onClick: () -> Unit) {
         is HomeItem.Artist -> stringResource(R.string.artist_subtitle)
         is HomeItem.Show -> item.subtitle
         is HomeItem.Zeek -> stringResource(R.string.zeek_subtitle)
+        is HomeItem.YouRadio -> stringResource(R.string.youradio_subtitle)
     }
     Column(
         horizontalAlignment = if (isArtist) Alignment.CenterHorizontally else Alignment.Start,

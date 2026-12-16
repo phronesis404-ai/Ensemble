@@ -87,9 +87,12 @@ class SystemFallbackVoiceEngine(
             val concrete = group.filterNot { isGenericLocaleAlias(it.name) }
             if (concrete.isNotEmpty()) concrete else group
         }
+        // Zeek is male: hide OS voices explicitly tagged female, keeping all male & untagged
+        // entries (and falling back to unfiltered only if every voice on the device is female).
+        val malePreferred = filtered.filterNot { isLikelyFemaleVoice(it.name) }.ifEmpty { filtered }
 
         val deviceLocale = Locale.getDefault()
-        val sorted = filtered.sortedWith(
+        val sorted = malePreferred.sortedWith(
             compareBy<Voice> { localeSortRank(it.locale, deviceLocale) }
                 .thenBy { it.locale.toLanguageTag() }
                 .thenByDescending { it.quality }
@@ -260,10 +263,16 @@ class SystemFallbackVoiceEngine(
         private fun parseGenderHint(rawName: String): String? {
             val lower = rawName.lowercase(Locale.ROOT)
             return when {
-                "female" in lower || lower.endsWith("f-local") -> "F"
+                isLikelyFemaleVoice(rawName) -> "F"
                 "male" in lower -> "M"
                 else -> null
             }
+        }
+
+        /** True when an OS TTS voice identifier explicitly marks a female voice. */
+        fun isLikelyFemaleVoice(rawName: String): Boolean {
+            val lower = rawName.lowercase(Locale.ROOT)
+            return "female" in lower || lower.endsWith("f-local") || lower.endsWith("f-embedded")
         }
 
         private fun parseShortVoiceCode(rawName: String): String? {

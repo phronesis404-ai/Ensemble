@@ -34,8 +34,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RecordVoiceOver
@@ -173,8 +176,10 @@ fun ZeekScreen(navController: NavController) {
     var showCustomVibeBuilder by remember { mutableStateOf(false) }
     var editingCustomVibe by remember { mutableStateOf<DjVibeSpec?>(null) }
     var showTasteManager by remember { mutableStateOf(false) }
+    var showMoreSettings by remember { mutableStateOf(false) }
     val customVibes by CustomVibeStore.vibes.collectAsState()
     val activeCustomId by CustomVibeStore.activeCustomId.collectAsState()
+    val speechStatus by vm.speechController.status.collectAsState()
     val activeVibeLabel = customVibes.firstOrNull { it.id == activeCustomId }?.displayName ?: vibe.displayName
     val pendingStartDj by AppLaunchBridge.pendingStartDj.collectAsState()
     val likedCurrent = current.id.isNotBlank() && current.id in feedback.likedTracks
@@ -359,13 +364,21 @@ fun ZeekScreen(navController: NavController) {
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         ZeekLogo(Modifier.size(28.dp), contentDescription = "Zeek DJ logo")
-                        Text(
-                            "Zeek",
-                            color = DjText,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 19.sp,
-                            modifier = Modifier.padding(start = 8.dp),
-                        )
+                        Column(Modifier.padding(start = 8.dp)) {
+                            Text(
+                                "Zeek",
+                                color = DjText,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 18.sp,
+                                lineHeight = 19.sp,
+                            )
+                            Text(
+                                stringResource(R.string.zeek_subtitle),
+                                color = DjMuted,
+                                fontSize = 10.sp,
+                                lineHeight = 12.sp,
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.size(48.dp))
@@ -379,7 +392,7 @@ fun ZeekScreen(navController: NavController) {
                     .fillMaxWidth()
                     .align(Alignment.CenterHorizontally),
                 contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = bottomPadding),
-                verticalArrangement = Arrangement.spacedBy(7.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item(key = "now-playing") {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -401,6 +414,148 @@ fun ZeekScreen(navController: NavController) {
                             onMix = { vm.mixItUp(context) },
                             onLike = { vm.rateCurrent(liked = true, context = context) },
                         )
+                    }
+                }
+
+                item(key = "mode-state") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Button(
+                            onClick = { Haptics.click(); if (djActive) vm.stopDjMode() else vm.startDjMode(context) },
+                            enabled = !loading && (djActive || (current.id.isNotBlank() && vm.suggestions.isNotEmpty())),
+                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                            shape = RoundedCornerShape(26.dp),
+                            border = if (djActive) BorderStroke(1.dp, DjBorder) else null,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = djButtonColor,
+                                contentColor = if (djActive) DjText else Color.White,
+                                disabledContainerColor = Color(0xFF1D1A24),
+                                disabledContentColor = Color(0xFF6B6478),
+                            ),
+                        ) {
+                            Icon(
+                                if (djActive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (djActive) "Turn Off DJ Mode" else "Start DJ Mode",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                            )
+                        }
+                        when {
+                            loading -> {
+                                Text("Zeek is finding tracks for this vibe…", color = DjMuted, fontSize = 12.sp)
+                                LinearProgressIndicator(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
+                                    color = DjAccent,
+                                    trackColor = DjRaised,
+                                )
+                            }
+                            current.id.isBlank() -> Text(
+                                "Start playing a track, choose a vibe, then let Zeek build the session.",
+                                color = DjMuted,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            )
+                            !djActive && vm.suggestions.isEmpty() -> Text(
+                                stringResource(R.string.zeek_no_recommendations),
+                                color = DjMuted,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            )
+                            else -> Text(
+                                if (djActive) "Zeek is selecting the next songs in your queue."
+                                else "Like and dislike gently steer this session.",
+                                color = DjMuted,
+                                fontSize = 11.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+
+                item(key = "vibe") {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        DjVibe.zeekModes.forEach { option ->
+                            val selected = activeCustomId == null && option == vibe
+                            Surface(
+                                color = if (selected) DjAccent else DjSurface,
+                                shape = RoundedCornerShape(50),
+                                border = BorderStroke(1.dp, if (selected) DjAccentLight.copy(alpha = 0.65f) else DjBorder),
+                                modifier = Modifier.clip(RoundedCornerShape(50)).clickable { vm.chooseVibe(option, context) },
+                            ) {
+                                Text(
+                                    option.displayName,
+                                    color = if (selected) Color.White else DjMuted,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                                )
+                            }
+                        }
+                        customVibes.forEach { spec ->
+                            val selected = activeCustomId == spec.id
+                            Surface(
+                                color = if (selected) DjAccent else DjSurface,
+                                shape = RoundedCornerShape(50),
+                                border = BorderStroke(1.dp, if (selected) DjAccentLight.copy(alpha = 0.65f) else DjBorder),
+                                modifier = Modifier.clip(RoundedCornerShape(50)).clickable { vm.chooseCustomVibe(spec, context) },
+                            ) {
+                                Text(
+                                    spec.displayName,
+                                    color = if (selected) Color.White else DjMuted,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                                )
+                            }
+                        }
+                        Surface(
+                            color = DjAccentSoft,
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, DjAccent.copy(alpha = 0.45f)),
+                            modifier = Modifier.clip(RoundedCornerShape(50)).clickable {
+                                editingCustomVibe = null
+                                showCustomVibeBuilder = true
+                            },
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, tint = DjAccentLight, modifier = Modifier.size(14.dp))
+                                Text("Custom", color = DjAccentLight, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+
+                item(key = "steering-actions") {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ZeekMiniPill("Vibe · $activeVibeLabel", Icons.Rounded.Equalizer) { showVibePicker = true }
+                        ZeekMiniPill("More familiar", null) { vm.steerDiscovery(-0.25, context) }
+                        ZeekMiniPill("More obscure", null) { vm.steerDiscovery(0.25, context) }
+                        ZeekMiniPill("Reset curve", null) { vm.resetCurve(context) }
+                        ZeekMiniPill(stringResource(R.string.zeek_save_playlist), Icons.Rounded.PlaylistAdd) { vm.saveSetAsPlaylist(context) }
+                        ZeekMiniPill(stringResource(R.string.zeek_share_session), Icons.Rounded.Share) { vm.shareSessionCard(context) }
+                        ZeekMiniPill("Taste", Icons.Rounded.Tune) { showTasteManager = true }
                     }
                 }
 
@@ -464,160 +619,157 @@ fun ZeekScreen(navController: NavController) {
                     }
                 }
 
-                item(key = "vibe") {
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                item(key = "more-toggle") {
+                    Surface(
+                        color = DjSurface,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, DjBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { showMoreSettings = !showMoreSettings },
                     ) {
-                        Surface(
-                            color = DjAccentSoft,
-                            shape = RoundedCornerShape(50),
-                            border = BorderStroke(1.dp, DjAccent.copy(alpha = 0.4f)),
-                            modifier = Modifier.clip(RoundedCornerShape(50)).clickable { showVibePicker = true },
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
-                                Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Equalizer,
-                                    contentDescription = null,
-                                    tint = DjAccentLight,
-                                    modifier = Modifier.size(16.dp),
-                                )
+                            Column(Modifier.weight(1f)) {
+                                Text("More", color = DjText, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                                 Text(
-                                    "Vibe · $activeVibeLabel",
-                                    color = DjAccentLight,
+                                    if (showMoreSettings) "Hide tempo & voice settings"
+                                    else "Tempo matching, voice studio & preferences",
+                                    color = DjMuted,
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
                                 )
                             }
-                        }
-                        Surface(
-                            color = if (ZeekTempoPrefs.enabled) DjRaised else DjSurface,
-                            shape = RoundedCornerShape(50),
-                            border = BorderStroke(1.dp, if (ZeekTempoPrefs.enabled) DjBorder else DjBorder.copy(alpha = 0.55f)),
-                            modifier = Modifier.clip(RoundedCornerShape(50)).clickable { showTempoDialog = true },
-                        ) {
-                            Row(
-                                Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Speed,
-                                    contentDescription = null,
-                                    tint = if (ZeekTempoPrefs.enabled) DjAccentLight else DjMuted,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                                Text(
-                                    if (ZeekTempoPrefs.enabled) "Tempo · ${ZeekTempoPrefs.tempoRange.label.substringBefore(" ")}" else "Tempo · Off",
-                                    color = if (ZeekTempoPrefs.enabled) DjText else DjMuted,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                            }
-                        }
-                        Surface(
-                            color = if (vm.voiceEnabled.value) DjRaised else DjSurface,
-                            shape = RoundedCornerShape(50),
-                            border = BorderStroke(1.dp, if (vm.voiceEnabled.value) DjBorder else DjBorder.copy(alpha = 0.55f)),
-                            modifier = Modifier.clip(RoundedCornerShape(50)).clickable { showVoiceDialog = true },
-                        ) {
-                            Row(
-                                Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    Icons.Rounded.RecordVoiceOver,
-                                    contentDescription = stringResource(R.string.zeek_voice_studio),
-                                    tint = if (vm.voiceEnabled.value) DjAccentLight else DjMuted,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                item(key = "steering-actions") {
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        ZeekMiniPill("More familiar", null) { vm.steerDiscovery(-0.25, context) }
-                        ZeekMiniPill("More obscure", null) { vm.steerDiscovery(0.25, context) }
-                        ZeekMiniPill("Reset curve", null) { vm.resetCurve(context) }
-                        ZeekMiniPill(stringResource(R.string.zeek_save_playlist), Icons.Rounded.PlaylistAdd) { vm.saveSetAsPlaylist(context) }
-                        ZeekMiniPill(stringResource(R.string.zeek_share_session), Icons.Rounded.Share) { vm.shareSessionCard(context) }
-                        ZeekMiniPill("Taste", Icons.Rounded.Tune) { showTasteManager = true }
-                    }
-                }
-
-                item(key = "mode-state") {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        when {
-                            loading -> {
-                                Text("Zeek is finding tracks for this vibe…", color = DjMuted, fontSize = 12.sp)
-                                LinearProgressIndicator(
-                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
-                                    color = DjAccent,
-                                    trackColor = DjRaised,
-                                )
-                            }
-                            current.id.isBlank() -> Text(
-                                "Start playing a track, choose a vibe, then let Zeek build the session.",
-                                color = DjMuted,
-                                fontSize = 12.sp,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                            )
-                            !djActive && vm.suggestions.isEmpty() -> Text(
-                                stringResource(R.string.zeek_no_recommendations),
-                                color = DjMuted,
-                                fontSize = 12.sp,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                            )
-                        }
-                        Button(
-                            onClick = { if (djActive) vm.stopDjMode() else vm.startDjMode(context) },
-                            enabled = !loading && (djActive || (current.id.isNotBlank() && vm.suggestions.isNotEmpty())),
-                            modifier = Modifier.fillMaxWidth().height(50.dp),
-                            shape = RoundedCornerShape(26.dp),
-                            border = if (djActive) BorderStroke(1.dp, DjBorder) else null,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = djButtonColor,
-                                contentColor = if (djActive) DjText else Color.White,
-                                disabledContainerColor = Color(0xFF1D1A24),
-                                disabledContentColor = Color(0xFF6B6478),
-                            ),
-                        ) {
                             Icon(
-                                if (djActive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                if (djActive) "Turn Off DJ Mode" else "Start DJ Mode",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
+                                if (showMoreSettings) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (showMoreSettings) "Collapse settings" else "Expand settings",
+                                tint = DjMuted,
                             )
                         }
-                        Text(
-                            if (djActive) "Zeek is selecting the next songs in your queue."
-                            else "Like and dislike gently steer this session.",
-                            color = DjMuted,
-                            fontSize = 11.sp,
-                            textAlign = TextAlign.Center,
+                    }
+                }
+
+                if (showMoreSettings) {
+                    item(key = "settings-card") {
+                        Surface(
+                            color = DjSurface,
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.dp, DjBorder),
                             modifier = Modifier.fillMaxWidth(),
-                        )
+                        ) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text(
+                                    "TEMPO & PREFERENCES",
+                                    color = DjMuted,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.4.sp,
+                                )
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(DjRaised)
+                                        .clickable { showTempoDialog = true }
+                                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Rounded.Speed, contentDescription = null, tint = DjAccentLight, modifier = Modifier.size(18.dp))
+                                    Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                        Text("Tempo matching", color = DjText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            if (ZeekTempoPrefs.enabled) {
+                                                "On · ±${(ZeekTempoPrefs.tempoRange.tolerance * 100).toInt()}%" +
+                                                    if (ZeekTempoPrefs.halfDouble) " · half/double" else ""
+                                            } else {
+                                                "Off · Deezer & optional SonoVault BPM"
+                                            },
+                                            color = DjMuted,
+                                            fontSize = 11.sp,
+                                        )
+                                    }
+                                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = DjMuted)
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(stringResource(R.string.zeek_voice), color = DjText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            stringResource(R.string.zeek_voice_desc),
+                                            color = DjMuted,
+                                            fontSize = 11.sp,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = vm.voiceEnabled.value,
+                                        onCheckedChange = vm::setVoice,
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = DjAccent,
+                                            uncheckedThumbColor = DjMuted,
+                                            uncheckedTrackColor = DjRaised,
+                                        ),
+                                    )
+                                }
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(DjRaised)
+                                        .clickable { showVoiceDialog = true }
+                                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, tint = DjAccentLight, modifier = Modifier.size(18.dp))
+                                    Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                        Text(stringResource(R.string.zeek_voice_studio), color = DjText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            "${speechStatus.activeVoiceName} · ${"%.2f".format(vm.voiceRate.value)}x",
+                                            color = DjMuted,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = DjMuted)
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Time-of-day Home hint", color = DjText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("Show ${ZeekTimeAware.shortLabel()} on your Home shortcut.", color = DjMuted, fontSize = 11.sp)
+                                    }
+                                    Switch(
+                                        checked = ZeekTimeAware.enabled.value,
+                                        onCheckedChange = ZeekTimeAware::setEnabled,
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = DjAccent,
+                                            uncheckedThumbColor = DjMuted,
+                                            uncheckedTrackColor = DjRaised,
+                                        ),
+                                    )
+                                }
+                                if (vm.voiceEnabled.value) {
+                                    TextButton(
+                                        onClick = vm::testVoice,
+                                        modifier = Modifier.align(Alignment.End),
+                                    ) {
+                                        Text(stringResource(R.string.zeek_voice_say), color = DjAccentLight, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
