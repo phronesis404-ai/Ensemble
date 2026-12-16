@@ -154,8 +154,25 @@ fun YouRadioScreen(
     val npTitle by Graph.currentSongState.title
     val npArtist by Graph.currentSongState.singer
     val npCover by Graph.currentSongState.coverUri
-    val currentId = SongPlayer.currentTrackId.takeIf(EnsembleProviderAdapter::isSpotifyId).orEmpty()
     val currentSong = SongPlayer.engineQueue.value.current
+    val localCurrent = com.music.spotui.di.LocalPlayer.current().takeIf { com.music.spotui.di.LocalPlayer.active.value }
+    val currentId = remember(
+        SongPlayer.currentTrackId,
+        currentSong?.spotifyTrackId,
+        currentSong?.url,
+        localCurrent?.id,
+        localCurrent?.isRadio,
+        npTitle,
+        npArtist,
+    ) {
+        YouRadioController.feedbackTrackId(
+            currentTrackId = localCurrent?.let(com.music.spotui.di.LocalPlayer::spotifyIdOf).orEmpty().ifBlank { SongPlayer.currentTrackId },
+            song = currentSong,
+            fallbackTitle = npTitle.ifBlank { localCurrent?.title.orEmpty() },
+            fallbackArtist = npArtist.ifBlank { localCurrent?.artist.orEmpty() },
+            isRadio = localCurrent?.isRadio == true,
+        )
+    }
     val likedHere = if (feedbackScope == FeedbackScope.GLOBAL) {
         currentId in state.globalLikedIds
     } else {
@@ -588,8 +605,8 @@ fun YouRadioScreen(
                                         YouRadioController.rateTrack(
                                             context = context,
                                             trackId = currentId,
-                                            artistIds = currentSong?.artistIds.orEmpty(),
-                                            albumId = currentSong?.albumId.orEmpty(),
+                                            artistIds = YouRadioController.artistIdsFor(currentSong),
+                                            albumId = YouRadioController.albumIdFor(currentSong),
                                             feedbackType = if (dislikedHere) FeedbackType.NEUTRAL else FeedbackType.DISLIKE,
                                             feedbackScope = feedbackScope,
                                         )
@@ -607,8 +624,8 @@ fun YouRadioScreen(
                                         YouRadioController.rateTrack(
                                             context = context,
                                             trackId = currentId,
-                                            artistIds = currentSong?.artistIds.orEmpty(),
-                                            albumId = currentSong?.albumId.orEmpty(),
+                                            artistIds = YouRadioController.artistIdsFor(currentSong),
+                                            albumId = YouRadioController.albumIdFor(currentSong),
                                             feedbackType = if (likedHere) FeedbackType.NEUTRAL else FeedbackType.LIKE,
                                             feedbackScope = feedbackScope,
                                         )

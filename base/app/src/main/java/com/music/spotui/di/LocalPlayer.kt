@@ -536,9 +536,9 @@ object LocalPlayer {
             SongPlayer.setRepeatMode(LocalRepeat.OFF)
         }
         SongPlayer.pauseEngineForLocal()
-        forgetRadio(); this.continues = continues
         // A station is a queue of its own: no Spotify songs after it, and its reconnect tries start afresh.
         val isStation = list.singleOrNull()?.isRadio == true
+        forgetRadio(); this.continues = !isStation && continues
         radioRetries = 0; handler.removeCallbacks(radioSteady)
         // Spotify's queued songs (the account's: maybe queued on another device or install) play first.
         val (all, fromSpotify) = if (isStation) list to emptyList<LocalTrack>() else AccountSync.withRemoteQueue(list, index.coerceIn(0, list.lastIndex))
@@ -2014,35 +2014,60 @@ object LocalPlayer {
      */
     private fun continueIfLast(p: ExoPlayer) {
         if (p.mediaItemCount == 0 || p.currentMediaItemIndex != p.mediaItemCount - 1) return
-        val id = spotifyId(current())
-        if (!radioAllowed(id)) { forgetRadio(); return }
-        if (id == radioOf) return
-        forgetRadio(); radioOf = id
+        val cur = current() ?: return
+        if (!continues || cur.isRadio || repeat == LocalRepeat.ALL || !com.music.spotui.data.preferences.AutoplayPref.on) {
+            forgetRadio(); return
+        }
+        val key = cur.uri.toString()
+        val knownId = spotifyId(cur)
+        if (key == radioOf) return
+        forgetRadio(); radioOf = key
         radio = prefetch.launch {
+            val resolvedId = knownId.ifBlank {
+                com.music.spotui.data.local.TrackIdentityResolver.resolve(Graph.app, cur)?.spotifyTrackId.orEmpty()
+            }
+            if (resolvedId.isNotBlank() && knownId.isBlank()) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    if (active.value && current()?.id == cur.id) refreshPublishedState()
+                }
+            }
+            if (resolvedId.isBlank()) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    if (active.value && p === exo && radioOf == key) radioEmpty = true
+                }
+                return@launch
+            }
             val songs = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
-                runCatching { Graph.api.getRecommendations(listOf(id)) }.getOrNull()
+                runCatching { Graph.api.getRecommendations(listOf(resolvedId)) }.getOrNull()
             }.orEmpty()
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { radioCame(p, id, songs) }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { radioCame(p, key, resolvedId, songs) }
         }
     }
 
     private fun radioAllowed(id: String) = com.music.spotui.extensions.AudioRoute.continues(continues, id,
         repeatAll = repeat == LocalRepeat.ALL, autoplay = com.music.spotui.data.preferences.AutoplayPref.on)
 
-    private fun radioCame(p: ExoPlayer, id: String, songs: List<com.music.spotui.data.entity.SongsModel>) {
-        if (!active.value || radioOf != id) return
+    private fun normTrackSig(title: String, artist: String): String =
+        "${title.trim().lowercase()}|${artist.trim().lowercase()}"
+
+    private fun radioCame(p: ExoPlayer, key: String, id: String, songs: List<com.music.spotui.data.entity.SongsModel>) {
+        if (!active.value || radioOf != key) return
+        val cur = current()
         // Repeat all tapped meanwhile: the queue plays again from its first song instead.
-        if (p !== exo || !radioAllowed(id) || spotifyId(current()) != id || p.hasNextMediaItem()) { forgetRadio(); return }
-        val more = com.music.spotui.extensions.AudioRoute.continuation(songs, tracks.map(::spotifyId))
+        if (p !== exo || !radioAllowed(id) || cur?.uri?.toString() != key || p.hasNextMediaItem()) { forgetRadio(); return }
+        val existingIds = tracks.map(::spotifyId) + id
+        val existingSigs = tracks.mapTo(HashSet()) { normTrackSig(it.title, it.artist) }
+        val more = com.music.spotui.extensions.AudioRoute.continuation(songs, existingIds)
+            .filterNot { normTrackSig(it.title, it.singer) in existingSigs }
         if (more.isEmpty()) {
             radioEmpty = true
-            if (moveOnWhenReady) spotifyContinues()
+            if (moveOnWhenReady && spotifyId(cur).isNotBlank()) spotifyContinues()
             return
         }
         val added = more.map(com.music.spotui.extensions.ExtensionAudio::localTrack).let { if (shuffled) it.shuffled() else it }
         val from = tracks.size
         // Named after the song it goes on from, as Spotify's song radio is.
-        radioName = Graph.app.getString(app.myspoti.engine.R.string.song_radio_name, tracks.lastOrNull { spotifyId(it) == id }?.title ?: current()?.title.orEmpty())
+        radioName = Graph.app.getString(app.myspoti.engine.R.string.song_radio_name, tracks.lastOrNull { spotifyId(it) == id || it.uri.toString() == key }?.title ?: cur.title)
         radioSongs += added
         tracks.addAll(added)
         p.addMediaItems(added.map(::item))
@@ -2056,11 +2081,17 @@ object LocalPlayer {
      * comes, or Spotify goes on when it had none. False: the queue just ends (see AudioRoute.continues).
      */
     private fun atEnd(p: ExoPlayer): Boolean {
-            if (p.hasNextMediaItem()) return false
-            if (MixedPlaylistQueue.onLocalEnded()) return true
-            continueIfLast(p)
-        if (radioOf == null || radioOf != spotifyId(current())) return false
-        if (radioEmpty) spotifyContinues() else moveOnWhenReady = true
+        if (p.hasNextMediaItem()) return false
+        if (MixedPlaylistQueue.onLocalEnded()) return true
+        continueIfLast(p)
+        val cur = current() ?: return false
+        val key = cur.uri.toString()
+        if (radioOf == null || radioOf != key) return false
+        if (radioEmpty) {
+            if (spotifyId(cur).isNotBlank()) spotifyContinues() else return false
+        } else {
+            moveOnWhenReady = true
+        }
         return true
     }
 
@@ -2201,11 +2232,12 @@ object LocalPlayer {
         return true
     }
 
-    /** The Spotify id of [t]: a downloaded song's, an extension stream's, or a matched Local Library file's; "" otherwise. */
+    /** The Spotify id of [t]: a downloaded song's, an extension stream's, or a matched/resolved Offline file's; "" otherwise. */
     fun spotifyIdOf(t: LocalTrack): String =
         com.music.spotui.data.offline.OfflineStore.byLocalId(t.id)?.trackId
             ?: t.uri.takeIf { it.scheme == com.music.spotui.extensions.ExtensionAudio.SCHEME }?.lastPathSegment
-            ?: com.music.spotui.data.local.LocalLibraryBridge.spotifyTrackIdForUri(t.uri.toString()).orEmpty()
+            ?: com.music.spotui.data.local.LocalLibraryBridge.spotifyTrackIdForUri(t.uri.toString())
+            ?: com.music.spotui.data.local.TrackIdentityResolver.cachedSpotifyId(t.uri.toString()).orEmpty()
 
     /**
      * A live stream drops often (a weak connection, the server's own hiccup): reconnected instead
@@ -2374,6 +2406,12 @@ object LocalPlayer {
 
     /** The Cast device's state changed (position, play/pause): the screens follow. */
     internal fun castChanged() = publish()
+
+    /** Re-publishes player state and queue (e.g. after resolving an Offline file's canonical Spotify ID). */
+    internal fun refreshPublishedState() {
+        lastPublishedQueueKey = null
+        publish()
+    }
 
     private var arranging = false
     private var lastPublishedQueueKey: String? = null

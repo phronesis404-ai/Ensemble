@@ -637,7 +637,7 @@ private fun ImmersiveContextContent(navController: NavController, vm: ContextVie
                             imageUrl = item.artUri,
                             round = false,
                             playing = LocalPlayer.active.value && np.uri == "local:${track.id}",
-                            onClick = { LocalPlayer.play(additions.map { it.toTrack() }, index, context = p.name) },
+                            onClick = { LocalPlayer.play(additions.map { it.toTrack() }, index, context = p.name, continues = true) },
                             trailing = {
                                 Icon(
                                     Icons.Rounded.Close,

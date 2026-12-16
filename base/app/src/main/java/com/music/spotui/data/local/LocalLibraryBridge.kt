@@ -235,6 +235,13 @@ object LocalLibraryBridge {
         return hit
     }
 
+    /** Records a verified canonical Spotify track ID resolved for an offline/device file URI. */
+    fun registerResolvedTrackId(uri: String, spotifyTrackId: String) {
+        if (uri.isNotBlank() && spotifyTrackId.isNotBlank()) {
+            uriToSpotifyId[uri] = spotifyTrackId
+        }
+    }
+
     /** Removes a stale URI mapping (e.g. a local file deleted from disk before playback). */
     fun forgetUri(uri: String) {
         uriToSpotifyId.remove(uri)
@@ -312,7 +319,7 @@ object LocalLibraryBridge {
         val hit = localMatch(song) ?: return null
         val ctx = runCatching { Graph.app }.getOrNull()
         val info = ctx?.let { audioInfo(it, hit.track) } ?: hit.audioHint
-        return info?.summaryLabel()?.ifBlank { "Local" } ?: "Local"
+        return info?.summaryLabel()?.ifBlank { "Offline" } ?: "Offline"
     }
 
     /**

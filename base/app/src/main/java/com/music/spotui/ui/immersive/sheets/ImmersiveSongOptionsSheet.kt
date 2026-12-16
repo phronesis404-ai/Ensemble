@@ -225,7 +225,7 @@ fun ImmersiveSongOptionsSheet(
                         dataSaver = dataSaverNow,
                     )
                     if (wantLocal && !isPlayingLocal) {
-                        com.music.spotui.di.LocalPlayer.play(listOf(localMatch.track), 0, context = song.album, startMs = posMs)
+                        com.music.spotui.di.LocalPlayer.play(listOf(localMatch.track), 0, context = song.album, startMs = posMs, continues = true)
                     } else if (!wantLocal && isPlayingLocal) {
                         val streamUri = if (song.url.startsWith("spotify:") || song.url.startsWith("http")) {
                             song.url

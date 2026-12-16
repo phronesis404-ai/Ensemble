@@ -146,7 +146,7 @@ fun LocalFilesScreen(navController: NavController) {
                             ) { Text(stringResource(R.string.local_folders_button), color = AppText, fontSize = 13.sp) }
                             Spacer(Modifier.weight(1f))
                             Icon(painterResource(R.drawable.ic_player_shuffle), stringResource(R.string.play_mode_item_shuffle_title), tint = AppText,
-                                modifier = Modifier.size(28.dp).pressable { tracks?.let { if (it.isNotEmpty()) LocalPlayer.play(it, it.indices.random(), shuffle = true) } })
+                                modifier = Modifier.size(28.dp).pressable { tracks?.let { if (it.isNotEmpty()) LocalPlayer.play(it, it.indices.random(), shuffle = true, continues = true) } })
                             Spacer(Modifier.width(20.dp))
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -155,7 +155,7 @@ fun LocalFilesScreen(navController: NavController) {
                                         when {
                                             playingLocal && SongPlayer.isPlaying() -> SongPlayer.pause()
                                             playingLocal -> SongPlayer.play()
-                                            else -> tracks?.let { LocalPlayer.play(it, 0) }
+                                            else -> tracks?.let { LocalPlayer.play(it, 0, continues = true) }
                                         }
                                     }
                                     .clip(CircleShape).background(com.music.spotui.ui.theme.AppAccent),
@@ -175,11 +175,11 @@ fun LocalFilesScreen(navController: NavController) {
                     com.music.spotui.ui.components.FindInListEmpty(stringResource(R.string.assisted_curation_search_empty_view_no_result_title, find.trim()))
                 }
                 itemsIndexed(shown, key = { _, t -> t.id }) { _, t ->
-                    val current = playingLocal && np.uri == "local:${t.id}"
+                    val current = playingLocal && (np.uri == "local:${t.id}" || LocalPlayer.current()?.id == t.id)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         // The whole folder plays from this song, even when the list is filtered.
-                        modifier = Modifier.fillMaxWidth().pressable(0.97f) { tracks?.let { all -> LocalPlayer.play(all, all.indexOf(t).coerceAtLeast(0)) } }
+                        modifier = Modifier.fillMaxWidth().pressable(0.97f) { tracks?.let { all -> LocalPlayer.play(all, all.indexOf(t).coerceAtLeast(0), continues = true) } }
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                     ) {
                         GlideImage(

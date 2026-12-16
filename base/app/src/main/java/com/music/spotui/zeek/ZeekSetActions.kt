@@ -10,6 +10,7 @@ import app.myspoti.automix.DjVibe
 import app.myspoti.automix.ZeekFeedback
 import app.myspoti.engine.R
 import com.music.spotui.data.entity.SongsModel
+import com.music.spotui.di.LocalPlayer
 import com.music.spotui.di.SongPlayer
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -305,7 +306,9 @@ object ZeekSetActions {
         val appContext = context.applicationContext
         val wasActive = ZeekSetStore.active.value
         val sessionGeneration = ZeekSetStore.generation()
-        val currentId = SongPlayer.currentTrackId
+        val currentId = SongPlayer.currentTrackId.ifBlank {
+            LocalPlayer.current()?.let(LocalPlayer::spotifyIdOf).orEmpty()
+        }
         val set = ZeekSetStore.tracks.toList()
             .takeIf { ZeekSetStore.contextTrackId == currentId }
             .orEmpty()

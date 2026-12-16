@@ -66,7 +66,7 @@ object ExtensionAudio {
         if (t.uri.scheme == "content" || t.uri.scheme == "file") {
             val info = com.music.spotui.data.local.LocalLibraryBridge.audioInfo(com.music.spotui.di.Graph.app, t)
             val details = info?.summaryLabel()?.takeIf { it.isNotBlank() }
-            return listOfNotNull("Local", details).joinToString(" · ")
+            return listOfNotNull("Offline", details).joinToString(" · ")
         }
         if (t.uri.scheme != SCHEME) return ""
         val s = known[t.uri.lastPathSegment.orEmpty()]?.stream ?: return ""

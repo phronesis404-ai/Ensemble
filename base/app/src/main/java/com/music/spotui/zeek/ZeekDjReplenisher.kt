@@ -25,6 +25,7 @@ object ZeekDjReplenisher {
     @Volatile private var started = false
     @Volatile private var lastAnnouncedTrackId = ""
     @Volatile private var lastAnnouncedBpm: Int? = null
+    @Volatile private var lastUnresolvedUri = ""
 
     fun start(context: Context) {
         ZeekSetStore.init(context)
@@ -38,32 +39,44 @@ object ZeekDjReplenisher {
                         if (!active) {
                             lastAnnouncedTrackId = ""
                             lastAnnouncedBpm = null
+                            lastUnresolvedUri = ""
+                            return@collect
                         }
-                        if (active && !localActive) {
-                            val currentSong = queue.current
-                            val currentId = currentSong?.spotifyTrackId.orEmpty()
+                        val local = LocalPlayer.current().takeIf { localActive }
+                        if (local?.isRadio == true) return@collect
+                        val currentSong = queue.current
+                        val currentId = currentSong?.spotifyTrackId
+                            ?.takeIf { it.matches(SPOTIFY_ID) }
+                            ?: local?.let(LocalPlayer::spotifyIdOf)?.takeIf { it.matches(SPOTIFY_ID) }
+                            .orEmpty()
+                        val trackKey = currentId.ifBlank { local?.uri?.toString().orEmpty() }
+                        if (currentId.isNotBlank()) {
+                            lastUnresolvedUri = ""
                             ZeekSetStore.recordPlayedTrackForArc(currentId)
-                            if (currentId.isNotBlank() && currentId != lastAnnouncedTrackId && currentSong != null) {
-                                val nextBpm = ZeekTempo.cachedTempo(currentId, currentSong.title, currentSong.singer)?.bpm?.toInt()
-                                val prevBpm = lastAnnouncedBpm
-                                lastAnnouncedTrackId = currentId
-                                lastAnnouncedBpm = nextBpm
-                                app.ensemble.zeekvoice.ZeekSpeechController.peek()?.speakEvent(
-                                    app.ensemble.zeekvoice.CommentaryContext(
-                                        trigger = app.ensemble.zeekvoice.CommentaryTrigger.TRACK_START,
-                                        trackTitle = currentSong.title,
-                                        artistName = currentSong.singer,
-                                        vibeName = CustomVibeStore.activeCustomVibe()?.displayName ?: ZeekSetStore.vibe.value.displayName,
-                                        bpm = nextBpm,
-                                        previousBpm = prevBpm,
-                                        isPaused = !SongPlayer.isPlaying(),
-                                    ),
-                                )
-                            }
-                            val upcoming = queue.queued.size + queue.nextUp.size
-                            if (upcoming < ZeekSetStore.MAX_SET_SIZE && ZeekSetStore.shouldRefillForTrack(currentId)) {
-                                refillLock.withLock { refill(context.applicationContext) }
-                            }
+                        }
+                        if (trackKey.isNotBlank() && trackKey != lastAnnouncedTrackId && currentSong != null) {
+                            val nextBpm = if (currentId.isNotBlank()) {
+                                ZeekTempo.cachedTempo(currentId, currentSong.title, currentSong.singer)?.bpm?.toInt()
+                            } else null
+                            val prevBpm = lastAnnouncedBpm
+                            lastAnnouncedTrackId = trackKey
+                            lastAnnouncedBpm = nextBpm
+                            app.ensemble.zeekvoice.ZeekSpeechController.peek()?.speakEvent(
+                                app.ensemble.zeekvoice.CommentaryContext(
+                                    trigger = app.ensemble.zeekvoice.CommentaryTrigger.TRACK_START,
+                                    trackTitle = currentSong.title,
+                                    artistName = currentSong.singer,
+                                    vibeName = CustomVibeStore.activeCustomVibe()?.displayName ?: ZeekSetStore.vibe.value.displayName,
+                                    bpm = nextBpm,
+                                    previousBpm = prevBpm,
+                                    isPaused = !SongPlayer.isPlaying(),
+                                ),
+                            )
+                        }
+                        val upcoming = queue.queued.size + queue.nextUp.size
+                        val needsSeedResolution = currentId.isBlank() && local != null && !local.speech && local.uri.toString() != lastUnresolvedUri
+                        if (upcoming < ZeekSetStore.MAX_SET_SIZE && (needsSeedResolution || (currentId.isNotBlank() && ZeekSetStore.shouldRefillForTrack(currentId)))) {
+                            refillLock.withLock { refill(context.applicationContext) }
                         }
                     }
             }
@@ -71,12 +84,29 @@ object ZeekDjReplenisher {
     }
 
     private suspend fun refill(context: Context) {
-        if (!ZeekSetStore.active.value || LocalPlayer.active.value) return
+        if (!ZeekSetStore.active.value) return
+        val local = LocalPlayer.current().takeIf { LocalPlayer.active.value }
+        if (local?.isRadio == true) return
         val initial = SongPlayer.engineQueue.value
         val upcoming = initial.queued.size + initial.nextUp.size
         if (upcoming >= ZeekSetStore.MAX_SET_SIZE) return
         val current = initial.current ?: return
-        val currentId = current.spotifyTrackId
+        var currentId = current.spotifyTrackId.takeIf { it.matches(SPOTIFY_ID) }
+            ?: local?.let(LocalPlayer::spotifyIdOf)?.takeIf { it.matches(SPOTIFY_ID) }
+            .orEmpty()
+        var currentArtistIds = current.artistIds
+        if (currentId.isBlank() && local != null && !local.speech) {
+            val resolved = com.music.spotui.data.local.TrackIdentityResolver.resolve(context, local)
+            if (resolved != null) {
+                currentId = resolved.spotifyTrackId
+                if (currentArtistIds.isEmpty()) currentArtistIds = resolved.artistIds
+                withContext(Dispatchers.Main) {
+                    if (LocalPlayer.current()?.id == local.id) LocalPlayer.refreshPublishedState()
+                }
+            } else {
+                lastUnresolvedUri = local.uri.toString()
+            }
+        }
         if (!currentId.matches(SPOTIFY_ID)) return
         if (!ZeekSetStore.shouldRefillForTrack(currentId)) return
         val queuedIds = (initial.queued + initial.nextUp).mapTo(hashSetOf()) { it.song.spotifyTrackId }
@@ -111,7 +141,7 @@ object ZeekDjReplenisher {
                 val baseRound = ZeekSetStore.nextDiscoveryRound()
                 repeat(MAX_DISCOVERY_ROUNDS) { offset ->
                     val round = baseRound + offset
-                    val found = ZeekDiscovery.discover(currentId, current.artistIds, round, extraSeedTrackIds = extraSeeds)
+                    val found = ZeekDiscovery.discover(currentId, currentArtistIds, round, extraSeedTrackIds = extraSeeds)
                     val candidates = found.asSequence()
                         .filter { it.song.playable && it.song.spotifyTrackId.matches(SPOTIFY_ID) && it.song.spotifyTrackId !in excluded }
                         .distinctBy { it.song.spotifyTrackId }
@@ -143,7 +173,7 @@ object ZeekDjReplenisher {
                             title = current.title,
                             artist = current.singer,
                             source = DjTrackSource.SPOTIFY_STREAM,
-                            artistIds = current.artistIds.toSet(),
+                            artistIds = currentArtistIds.toSet(),
                             genres = ZeekSetStore.genresFor(currentId),
                             externalBpm = currentTempo?.bpm?.takeIf { useExternalTempo },
                             externalBpmSource = currentTempo?.source?.takeIf { useExternalTempo },
@@ -161,7 +191,7 @@ object ZeekDjReplenisher {
                             vibe = ZeekSetStore.vibe.value,
                             alreadyPlayed = emptySet(),
                             // Artists already queued or playing get a strong anti-repeat penalty; older history gets a tiny nudge.
-                            recentArtistIds = queuedArtistUse.keys + current.artistIds,
+                            recentArtistIds = queuedArtistUse.keys + currentArtistIds,
                             olderArtistIds = olderArtists,
                             feedback = ZeekSetStore.feedback.value,
                             mixItUp = false,

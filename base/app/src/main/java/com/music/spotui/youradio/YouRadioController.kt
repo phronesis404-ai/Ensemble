@@ -106,6 +106,59 @@ object YouRadioController {
         }
     }
 
+    /** Pure-JVM stable feedback key so Offline/local files support like & dislike even before/without a Spotify ID. */
+    internal fun localFeedbackKey(title: String, artist: String, durationMs: Long = 0L, rawUrl: String = ""): String {
+        val cleanTitle = title.trim().lowercase().replace(Regex("\\s+"), " ")
+        val cleanArtist = artist.trim().lowercase().replace(Regex("\\s+"), " ")
+        if (cleanTitle.isEmpty()) return rawUrl.trim()
+        val durBucket = if (durationMs > 0L) durationMs / 2_000L else 0L
+        return "local:$cleanTitle|$cleanArtist|$durBucket"
+    }
+
+    /** Returns the canonical Spotify ID if known/resolved, else a stable local feedback key ("" for live radio or empty). */
+    fun feedbackTrackId(
+        currentTrackId: String,
+        song: SongsModel?,
+        fallbackTitle: String = "",
+        fallbackArtist: String = "",
+        isRadio: Boolean = false,
+    ): String {
+        if (isRadio) return ""
+        currentTrackId.takeIf(EnsembleProviderAdapter::isSpotifyId)?.let { return it }
+        song?.spotifyTrackId?.takeIf(EnsembleProviderAdapter::isSpotifyId)?.let { return it }
+        val rawUrl = song?.url.orEmpty()
+        val uriStr = rawUrl.removePrefix("local:")
+        if (rawUrl.startsWith("local:") && uriStr.isNotBlank()) {
+            com.music.spotui.data.local.LocalLibraryBridge.spotifyTrackIdForUri(uriStr)
+                ?.takeIf(EnsembleProviderAdapter::isSpotifyId)
+                ?.let { return it }
+            com.music.spotui.data.local.TrackIdentityResolver.cachedSpotifyId(uriStr)
+                ?.takeIf(EnsembleProviderAdapter::isSpotifyId)
+                ?.let { return it }
+        }
+        val title = song?.title?.ifBlank { fallbackTitle } ?: fallbackTitle
+        val artist = song?.singer?.ifBlank { fallbackArtist } ?: fallbackArtist
+        return localFeedbackKey(title, artist, song?.durationMs?.toLong() ?: 0L, rawUrl)
+    }
+
+    fun artistIdsFor(song: SongsModel?): List<String> {
+        song ?: return emptyList()
+        if (song.artistIds.isNotEmpty()) return song.artistIds
+        val uriStr = song.url.removePrefix("local:").takeIf { song.url.startsWith("local:") }.orEmpty()
+        return if (uriStr.isNotBlank()) {
+            com.music.spotui.data.local.TrackIdentityResolver.cached(uriStr)?.artistIds.orEmpty()
+        } else emptyList()
+    }
+
+    fun albumIdFor(song: SongsModel?): String {
+        song ?: return ""
+        if (song.albumId.isNotBlank()) return song.albumId
+        val uriStr = song.url.removePrefix("local:").takeIf { song.url.startsWith("local:") }.orEmpty()
+        return if (uriStr.isNotBlank()) {
+            com.music.spotui.data.local.TrackIdentityResolver.cached(uriStr)?.albumId.orEmpty()
+        } else ""
+    }
+
     private fun startQueueWatcher(context: Context) {
         if (watcherStarted) return
         watcherStarted = true
@@ -113,8 +166,16 @@ object YouRadioController {
             snapshotFlow {
                 Triple(SongPlayer.engineQueue.value, _state.value.active, LocalPlayer.active.value)
             }.collect { (engineQueue, isActive, localActive) ->
-                if (!isActive || localActive) return@collect
-                val currentId = engineQueue.current?.spotifyTrackId.orEmpty()
+                if (!isActive) return@collect
+                val local = LocalPlayer.current().takeIf { localActive }
+                if (local?.isRadio == true) return@collect
+                val currentSong = engineQueue.current
+                val currentId = feedbackTrackId(
+                    currentTrackId = local?.let(LocalPlayer::spotifyIdOf).orEmpty().ifBlank { SongPlayer.currentTrackId },
+                    song = currentSong,
+                    fallbackTitle = local?.title.orEmpty(),
+                    fallbackArtist = local?.artist.orEmpty(),
+                )
                 if (currentId.isNotBlank() && currentId != session.currentTrackId) {
                     synchronized(persistLock) {
                         val matchedReason = session.queue.firstOrNull { it.trackId == currentId }?.reason
@@ -130,13 +191,12 @@ object YouRadioController {
                         store?.saveSession(session)
                     }
                     publishUiState()
-                    val song = engineQueue.current
-                    if (song != null) {
+                    if (currentSong != null) {
                         app.ensemble.zeekvoice.ZeekSpeechController.peek()?.speakEvent(
                             app.ensemble.zeekvoice.CommentaryContext(
                                 trigger = app.ensemble.zeekvoice.CommentaryTrigger.TRACK_START,
-                                trackTitle = song.title,
-                                artistName = song.singer,
+                                trackTitle = currentSong.title,
+                                artistName = currentSong.singer,
                                 vibeName = stationManager.stationOf(session.activeStationType).name,
                                 isPaused = !SongPlayer.isPlaying(),
                             ),
@@ -166,14 +226,15 @@ object YouRadioController {
         wasSkipped: Boolean,
     ) {
         if (!initialized || song == null || playedMs <= 0L) return
-        val id = song.spotifyTrackId.takeIf(EnsembleProviderAdapter::isSpotifyId) ?: return
+        val id = feedbackTrackId(song.spotifyTrackId, song)
+        if (id.isBlank()) return
         val effectiveDur = if (durationMs > 0L) durationMs else song.durationMs.toLong()
         val (type, pct) = ListeningEventTracker.classifyListenEnd(playedMs, effectiveDur, wasSkipped)
         val stationId = if (session.active) session.activeStationId else null
         val event = ListeningEvent(
             trackId = id,
-            artistIds = song.artistIds.map { it.substringAfterLast(':') }.filter(EnsembleProviderAdapter::isSpotifyId),
-            albumId = song.albumId,
+            artistIds = artistIdsFor(song).map { it.substringAfterLast(':') }.filter(EnsembleProviderAdapter::isSpotifyId),
+            albumId = albumIdFor(song),
             eventType = type,
             playbackPositionMs = playedMs,
             durationMs = effectiveDur,
@@ -212,7 +273,10 @@ object YouRadioController {
             ZeekSetStore.setActive(false)
         }
         val station = stationManager.stationOf(stationType)
-        val currentPlayingId = SongPlayer.currentTrackId.takeIf(EnsembleProviderAdapter::isSpotifyId).orEmpty()
+        val local = LocalPlayer.current().takeIf { LocalPlayer.active.value && !it.isRadio }
+        val currentPlayingId = SongPlayer.currentTrackId.takeIf(EnsembleProviderAdapter::isSpotifyId)
+            ?: local?.let(LocalPlayer::spotifyIdOf)?.takeIf(EnsembleProviderAdapter::isSpotifyId)
+            .orEmpty()
         session = RadioSession(
             sessionId = UUID.randomUUID().toString(),
             activeStationId = station.id,
@@ -307,7 +371,18 @@ object YouRadioController {
         scope.launch {
             _state.update { it.copy(loading = true, error = null) }
             val station = stationManager.stationOf(stationType)
-            val currentId = SongPlayer.currentTrackId.takeIf(EnsembleProviderAdapter::isSpotifyId).orEmpty()
+            val local = LocalPlayer.current().takeIf { LocalPlayer.active.value && !it.isRadio }
+            var currentId = SongPlayer.currentTrackId.takeIf(EnsembleProviderAdapter::isSpotifyId)
+                ?: local?.let(LocalPlayer::spotifyIdOf)?.takeIf(EnsembleProviderAdapter::isSpotifyId)
+                .orEmpty()
+            if (currentId.isBlank() && local != null && !local.speech) {
+                currentId = com.music.spotui.data.local.TrackIdentityResolver.resolve(context, local)?.spotifyTrackId.orEmpty()
+                if (currentId.isNotBlank()) {
+                    withContext(Dispatchers.Main) {
+                        if (LocalPlayer.current()?.id == local.id) LocalPlayer.refreshPublishedState()
+                    }
+                }
+            }
             val gen = candidateGenerator.generate(
                 station = station,
                 profile = profile,
@@ -466,8 +541,19 @@ object YouRadioController {
                 else _state.update { it.copy(replenishing = true) }
                 try {
                     val station = stationManager.stationOf(session.activeStationType)
-                    val currentId = SongPlayer.currentTrackId.takeIf(EnsembleProviderAdapter::isSpotifyId)
-                        ?: session.currentTrackId
+                    val local = LocalPlayer.current().takeIf { LocalPlayer.active.value && !it.isRadio }
+                    var currentId = SongPlayer.currentTrackId.takeIf(EnsembleProviderAdapter::isSpotifyId)
+                        ?: local?.let(LocalPlayer::spotifyIdOf)?.takeIf(EnsembleProviderAdapter::isSpotifyId)
+                        ?: session.currentTrackId.takeIf(EnsembleProviderAdapter::isSpotifyId)
+                        .orEmpty()
+                    if (currentId.isBlank() && local != null && !local.speech) {
+                        currentId = com.music.spotui.data.local.TrackIdentityResolver.resolve(context, local)?.spotifyTrackId.orEmpty()
+                        if (currentId.isNotBlank()) {
+                            withContext(Dispatchers.Main) {
+                                if (LocalPlayer.current()?.id == local.id) LocalPlayer.refreshPublishedState()
+                            }
+                        }
+                    }
                     val existingQueueIds = if (replaceUpcoming) {
                         emptySet()
                     } else {

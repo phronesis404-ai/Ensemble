@@ -226,10 +226,10 @@ fun ImmersiveLocalFilesScreen(navController: NavController) {
                             when {
                                 playingLocal && SongPlayer.isPlaying() -> SongPlayer.pause()
                                 playingLocal -> SongPlayer.play()
-                                else -> tracks?.let { LocalPlayer.play(it, 0) }
+                                else -> tracks?.let { LocalPlayer.play(it, 0, continues = true) }
                             }
                         },
-                        onShuffle = { tracks?.let { if (it.isNotEmpty()) LocalPlayer.play(it, it.indices.random(), shuffle = true) } },
+                        onShuffle = { tracks?.let { if (it.isNotEmpty()) LocalPlayer.play(it, it.indices.random(), shuffle = true, continues = true) } },
                         modifier = Modifier.padding(bottom = 12.dp),
                     )
                 }
@@ -245,13 +245,13 @@ fun ImmersiveLocalFilesScreen(navController: NavController) {
                     ImmersiveMessageState(stringResource(R.string.assisted_curation_search_empty_view_no_result_title, find.trim()))
                 }
                 items(shown, key = { it.id }) { t ->
-                    val current = playingLocal && np.uri == "local:${t.id}"
+                    val current = playingLocal && (np.uri == "local:${t.id}" || LocalPlayer.current()?.id == t.id)
                     Column(immersiveItemPlacement()) {
                         ImmersiveListRow(
                             title = t.title, subtitle = t.artist.ifBlank { null }, imageUrl = t.artUri.toString(), round = false,
                             playing = current,
                             // The whole folder plays from this song, even when the list is filtered.
-                            onClick = { tracks?.let { all -> LocalPlayer.play(all, all.indexOf(t).coerceAtLeast(0)) } },
+                            onClick = { tracks?.let { all -> LocalPlayer.play(all, all.indexOf(t).coerceAtLeast(0), continues = true) } },
                             onMore = { adding = t },
                         )
                     }

@@ -540,7 +540,7 @@ class ContextViewModel(
                     val files = com.music.spotui.data.local.LocalMusic.tracks(Graph.app).associateBy { key(it) }
                     val list = sorted.mapNotNull { files[it.url] }
                     val at = list.indexOfFirst { key(it) == song.url }.coerceAtLeast(0)
-                    if (list.isNotEmpty()) com.music.spotui.di.LocalPlayer.play(list, at, shuffle = state.shuffle.value, context = p.name, contextUri = p.uri)
+                    if (list.isNotEmpty()) com.music.spotui.di.LocalPlayer.play(list, at, shuffle = state.shuffle.value, context = p.name, contextUri = p.uri, continues = true)
                 }
                 return
             }
@@ -580,7 +580,7 @@ class ContextViewModel(
                         }
                         val idx = playable.indexOfFirst { it.id == song.id && it.rowUid == song.rowUid }
                         if (list.isNotEmpty() && idx >= 0) {
-                            com.music.spotui.di.LocalPlayer.play(list, idx, shuffle = state.shuffle.value, context = p.name, contextUri = p.uri)
+                            com.music.spotui.di.LocalPlayer.play(list, idx, shuffle = state.shuffle.value, context = p.name, contextUri = p.uri, continues = true)
                         } else if (!limited) {
                             SongPlayer.playSong(song.url, context = app, contextUri = p.uri, songs = p.tracks, askExtensions = false)
                         }
@@ -607,7 +607,7 @@ class ContextViewModel(
                             if (list.size < resolved.size) {
                                 android.widget.Toast.makeText(app, app.getString(R.string.offline_only_downloaded, list.size, resolved.size), android.widget.Toast.LENGTH_SHORT).show()
                             }
-                            com.music.spotui.di.LocalPlayer.play(list, at, shuffle = state.shuffle.value, context = p.name, contextUri = p.uri)
+                            com.music.spotui.di.LocalPlayer.play(list, at, shuffle = state.shuffle.value, context = p.name, contextUri = p.uri, continues = true)
                         }
                     }
                     return
@@ -626,7 +626,7 @@ class ContextViewModel(
             val at = local.indexOfFirst { it.trackId == song.spotifyTrackId }.coerceAtLeast(0)
             if (limited && local.size < p.tracks.size)
                 android.widget.Toast.makeText(app, app.getString(R.string.offline_only_downloaded, local.size, p.tracks.size), android.widget.Toast.LENGTH_SHORT).show()
-            com.music.spotui.di.LocalPlayer.play(local.map(store::toLocalTrack), at, shuffle = state.shuffle.value, context = p.name, contextUri = p.uri)
+            com.music.spotui.di.LocalPlayer.play(local.map(store::toLocalTrack), at, shuffle = state.shuffle.value, context = p.name, contextUri = p.uri, continues = true)
             return
         }
         // An extension that gives songs' audio (audio-source): the list plays in the local

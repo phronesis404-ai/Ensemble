@@ -4063,9 +4063,16 @@ object SongPlayer {
         main.post {
             // A state of what played before the song now being asked for, or of a song already left.
             if (routing || LocalPlayer.current() !== t) return@post
-            val trackId = streamedTrackId(t)
-            // A download keeps its Spotify id too (likes, menu): only a file of the device has none.
-            currentTrackId = trackId.ifBlank { localSpotifyUri(t)?.let(::trackIdOf).orEmpty() }
+            val trackId = LocalPlayer.spotifyIdOf(t)
+            // Downloads, extension streams, and verified Offline files all carry their canonical Spotify id.
+            currentTrackId = trackId
+            if (trackId.isBlank() && !t.isRadio && !t.speech && t.title.isNotBlank() && t.artist.isNotBlank()) {
+                com.music.spotui.data.local.TrackIdentityResolver.resolveAsync(Graph.app, t) { resolved ->
+                    if (resolved != null && LocalPlayer.current()?.id == t.id) {
+                        LocalPlayer.refreshPublishedState()
+                    }
+                }
+            }
             playing = isPlaying; positionMs = pos; positionAt = SystemClock.elapsedRealtime(); durationMs = dur
             // Played on here (another device's resume through the Connect mirror): Spotify no longer waits for a play.
             if (isPlaying) spotifyDue = null
@@ -4147,6 +4154,8 @@ object SongPlayer {
     val canLike: Boolean get() {
         val uri = _nowPlaying.value.uri
         if (!LocalPlayer.active.value || !uri.startsWith("local:")) return true
+        val cur = LocalPlayer.current()
+        if (cur != null && LocalPlayer.spotifyIdOf(cur).isNotBlank()) return true
         return uri.removePrefix("local:").toLongOrNull()?.let { com.music.spotui.data.offline.OfflineStore.byLocalId(it) } != null
     }
 
@@ -4155,9 +4164,20 @@ object SongPlayer {
         t.uri.takeIf { it.scheme == com.music.spotui.extensions.ExtensionAudio.SCHEME }?.lastPathSegment.orEmpty()
 
     private fun localSong(t: com.music.spotui.data.local.LocalTrack, dur: Long = t.durationMs): SongsModel {
-        val trackId = streamedTrackId(t)
-        return SongsModel(id = if (trackId.isNotBlank()) songIdFor(trackId, "") else ("local:" + t.id).hashCode() and 0x7fffffff, title = t.title, album = t.album,
-            singer = t.artist, coverUri = t.artUri.toString(), url = "local:${t.uri}", durationMs = dur.toInt(), spotifyTrackId = trackId)
+        val trackId = LocalPlayer.spotifyIdOf(t)
+        val meta = if (trackId.isNotBlank()) com.music.spotui.data.local.TrackIdentityResolver.cached(t.uri.toString()) else null
+        return SongsModel(
+            id = if (trackId.isNotBlank()) songIdFor(trackId, "") else ("local:" + t.id).hashCode() and 0x7fffffff,
+            title = t.title,
+            album = t.album,
+            singer = t.artist,
+            coverUri = t.artUri.toString(),
+            url = "local:${t.uri}",
+            durationMs = dur.toInt(),
+            spotifyTrackId = trackId,
+            albumId = meta?.albumId.orEmpty(),
+            artistIds = meta?.artistIds.orEmpty(),
+        )
     }
 
     /**

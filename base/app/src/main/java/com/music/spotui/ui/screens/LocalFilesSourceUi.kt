@@ -52,9 +52,9 @@ internal fun LocalFilesInAppSourceCard(
     val showInLib = LocalFilesPref.shown
 
     val statusText = when {
-        !hasPerm -> "Audio permission needed to index local files"
+        !hasPerm -> "Audio permission needed to index offline files"
         !enabled -> "Disabled · enable to match tracks by metadata"
-        count == 0 -> "No local tracks indexed yet · tap Rescan"
+        count == 0 -> "No offline tracks indexed yet · tap Rescan"
         lossless > 0 -> "$count tracks indexed · $lossless lossless"
         else -> "$count tracks indexed · matched by title, artist & duration"
     }
@@ -79,7 +79,7 @@ internal fun LocalFilesInAppSourceCard(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "Local Files · Built-in Source",
+                        "Offline · Built-in Source",
                         color = look.text,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -104,13 +104,13 @@ internal fun LocalFilesInAppSourceCard(
                 ) {
                     Column(Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(
-                            "Always prefer local matches",
+                            "Always prefer offline matches",
                             color = look.text,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                         )
                         Text(
-                            "Plays matched local files ahead of Obsidian & streaming.",
+                            "Plays matched offline files ahead of Obsidian & streaming.",
                             color = look.muted,
                             fontSize = 11.sp,
                         )
@@ -129,7 +129,7 @@ internal fun LocalFilesInAppSourceCard(
                     ) {
                         Column(Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(
-                                "Prefer local when higher quality",
+                                "Prefer offline when higher quality",
                                 color = look.text,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
@@ -161,7 +161,7 @@ internal fun LocalFilesInAppSourceCard(
                         fontWeight = FontWeight.Medium,
                     )
                     Text(
-                        "Pins Local Files beside Liked Songs in your Library.",
+                        "Pins Offline beside Liked Songs in your Library.",
                         color = look.muted,
                         fontSize = 11.sp,
                     )
@@ -181,13 +181,13 @@ internal fun LocalFilesInAppSourceCard(
                     border = BorderStroke(1.dp, accentTint.copy(alpha = 0.45f)),
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text(if (hasPerm) "Open Local Files" else "Grant access", color = look.accent, fontSize = 13.sp)
+                    Text(if (hasPerm) "Open Offline" else "Grant access", color = look.accent, fontSize = 13.sp)
                 }
                 if (hasPerm) {
                     OutlinedButton(
                         onClick = {
                             LocalLibraryBridge.rescanNow(ctx)
-                            Toast.makeText(ctx, "Rescanning local files…", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(ctx, "Rescanning offline songs…", Toast.LENGTH_SHORT).show()
                         },
                         border = BorderStroke(1.dp, look.muted.copy(alpha = 0.35f)),
                     ) {

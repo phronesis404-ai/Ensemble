@@ -130,14 +130,18 @@ class ZeekViewModel : ViewModel() {
     /** Refresh the now-playing context from Revera's existing player facade. */
     fun syncCurrent(): PlayingTrack {
         val state = Graph.currentSongState
-        val currentId = SongPlayer.currentTrackId.takeIf(::isSpotifyId).orEmpty()
+        val local = LocalPlayer.current().takeIf { LocalPlayer.active.value }
+        val currentId = SongPlayer.currentTrackId.takeIf(::isSpotifyId)
+            ?: local?.let(LocalPlayer::spotifyIdOf)?.takeIf(::isSpotifyId)
+            .orEmpty()
         val engineSong = SongPlayer.engineQueue.value.current
         val listSong = state.queue.value.getOrNull(state.songIndex.value)
         val song = listOfNotNull(engineSong, listSong).firstOrNull { it.spotifyTrackId == currentId }
             ?: engineSong ?: listSong
-        val local = LocalPlayer.current().takeIf { LocalPlayer.active.value }
         val analysis = local?.let { com.music.spotui.automix.AutoMix.analysis(it.uri) }
         val id = currentId.ifBlank { song?.spotifyTrackId.orEmpty() }
+        val cachedMeta = local?.let { com.music.spotui.data.local.TrackIdentityResolver.cached(it.uri.toString()) }
+        val resolvedArtists = song?.artistIds?.takeIf { it.isNotEmpty() } ?: cachedMeta?.artistIds.orEmpty()
         // A looked-up tempo belongs to the track it was found for; keep it while that track plays.
         val prior = current.value.takeIf { it.id == id && id.isNotBlank() }
         return PlayingTrack(
@@ -146,7 +150,7 @@ class ZeekViewModel : ViewModel() {
             artist = state.singer.value.ifBlank { song?.singer.orEmpty() }.ifBlank { local?.artist.orEmpty() },
             album = state.album.value.ifBlank { song?.album.orEmpty() }.ifBlank { local?.album.orEmpty() },
             cover = state.coverUri.value.ifBlank { song?.coverUri.orEmpty() },
-            artistIds = song?.artistIds.orEmpty(),
+            artistIds = resolvedArtists,
             bpm = analysis?.bpm,
             bpmVerified = false,
             key = analysis?.key?.takeIf { it >= 0 },
@@ -419,6 +423,29 @@ class ZeekViewModel : ViewModel() {
     ) {
         val playing = syncCurrent()
         if (!isSpotifyId(playing.id)) {
+            val local = LocalPlayer.current().takeIf { LocalPlayer.active.value && !it.isRadio && !it.speech }
+            if (local != null && local.title.isNotBlank() && local.artist.isNotBlank()) {
+                val myGen = ++discoveryGeneration
+                discoveryJob?.cancel()
+                rerankJob?.cancel()
+                loading.value = true
+                discoveryJob = viewModelScope.launch {
+                    val resolved = com.music.spotui.data.local.TrackIdentityResolver.resolve(
+                        requeueInContext?.applicationContext ?: Graph.app,
+                        local,
+                    )
+                    if (myGen != discoveryGeneration) return@launch
+                    if (resolved != null && LocalPlayer.current()?.id == local.id) {
+                        LocalPlayer.refreshPublishedState()
+                        refresh(mixItUp, requeueInContext, vibeShift, preserveExisting, debounceMs = 0L)
+                    } else {
+                        suggestions.clear()
+                        ZeekSetStore.replace(emptyList())
+                        loading.value = false
+                    }
+                }
+                return
+            }
             discoveryGeneration++
             rankGeneration++
             discoveryJob?.cancel()
@@ -447,7 +474,7 @@ class ZeekViewModel : ViewModel() {
                 val activeVibe = vibe.value
                 val activeCustom = CustomVibeStore.activeCustomVibe()
                 val discoveryBias = ZeekSetStore.discoveryBias.value
-                val currentSource = if (LocalPlayer.active.value) DjTrackSource.LOCAL_AUDIO else DjTrackSource.SPOTIFY_STREAM
+                val currentSource = if (playing.bpm != null || playing.key != null) DjTrackSource.LOCAL_AUDIO else DjTrackSource.SPOTIFY_STREAM
                 val queuedIds = queuedTrackIds()
                 val extraSeeds = if (mixItUp || vibeShift) {
                     activeFeedback.likedTracks.lastOrNull { it != playing.id && isSpotifyId(it) }?.let(::listOf).orEmpty()
@@ -541,8 +568,12 @@ class ZeekViewModel : ViewModel() {
 
     /** Session-only feedback about what's playing; it gently weights matching artists and genres. */
     fun rateCurrent(liked: Boolean, context: Context) {
-        val playing = current.value
-        if (playing.id.isBlank()) return
+        val playing = syncCurrent()
+        val trackId = playing.id.ifBlank {
+            if (playing.title.isBlank()) ""
+            else "local:${playing.title.trim().lowercase()}|${playing.artist.trim().lowercase()}"
+        }
+        if (trackId.isBlank()) return
         val keepDjRunning = ZeekSetStore.active.value
         val prior = feedback.value
         val likedTracks = prior.likedTracks.toMutableSet()
@@ -557,13 +588,13 @@ class ZeekViewModel : ViewModel() {
         val otherArtists = if (liked) dislikedArtists else likedArtists
         val chosenGenres = if (liked) likedGenres else dislikedGenres
         val otherGenres = if (liked) dislikedGenres else likedGenres
-        chosenTracks += playing.id
-        otherTracks -= playing.id
+        chosenTracks += trackId
+        otherTracks -= trackId
         chosenArtists += playing.artistIds
         otherArtists -= playing.artistIds.toSet()
         chosenGenres += currentGenres
         otherGenres -= currentGenres
-        feedbackStore.rateTrack(playing.id, playing.artistIds, liked, currentGenres)
+        feedbackStore.rateTrack(trackId, playing.artistIds, liked, currentGenres)
         feedback.value = ZeekFeedback(likedTracks, dislikedTracks, likedArtists, dislikedArtists, likedGenres, dislikedGenres)
         ZeekSetStore.feedback.value = feedback.value
         speechController.speakEvent(
@@ -741,7 +772,7 @@ class ZeekViewModel : ViewModel() {
             return
         }
         val seedGenres = currentGenres
-        val currentSource = if (LocalPlayer.active.value) DjTrackSource.LOCAL_AUDIO else DjTrackSource.SPOTIFY_STREAM
+        val currentSource = if (playing.bpm != null || playing.key != null) DjTrackSource.LOCAL_AUDIO else DjTrackSource.SPOTIFY_STREAM
         val activeVibe = vibe.value
         val activeCustom = CustomVibeStore.activeCustomVibe()
         val activeFeedback = feedback.value
