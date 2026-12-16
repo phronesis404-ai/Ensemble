@@ -39,6 +39,9 @@ class VoiceRepository(context: Context) {
     private val _style = MutableStateFlow(VoiceStyle.BALANCED)
     val style: StateFlow<VoiceStyle> = _style.asStateFlow()
 
+    private val _onlineConfig = MutableStateFlow(OnlineTtsConfig())
+    val onlineConfig: StateFlow<OnlineTtsConfig> = _onlineConfig.asStateFlow()
+
     init {
         migrateLegacyIfNeeded()
         _enabled.value = prefs.getBoolean(KEY_ENABLED, false)
@@ -54,6 +57,15 @@ class VoiceRepository(context: Context) {
         _style.value = prefs.getString(KEY_STYLE, VoiceStyle.BALANCED.name)
             ?.let { raw -> runCatching { VoiceStyle.valueOf(raw) }.getOrNull() }
             ?: VoiceStyle.BALANCED
+        _onlineConfig.value = OnlineTtsConfig(
+            baseUrl = prefs.getString(KEY_ONLINE_BASE_URL, OnlineTtsConfig.DEFAULT_BASE_URL)
+                .orEmpty().ifBlank { OnlineTtsConfig.DEFAULT_BASE_URL },
+            apiKey = prefs.getString(KEY_ONLINE_API_KEY, "").orEmpty(),
+            model = prefs.getString(KEY_ONLINE_MODEL, OnlineTtsConfig.DEFAULT_MODEL)
+                .orEmpty().ifBlank { OnlineTtsConfig.DEFAULT_MODEL },
+            voice = prefs.getString(KEY_ONLINE_VOICE, OnlineTtsConfig.DEFAULT_VOICE)
+                .orEmpty().ifBlank { OnlineTtsConfig.DEFAULT_VOICE },
+        )
     }
 
     private fun migrateLegacyIfNeeded() {
@@ -131,6 +143,23 @@ class VoiceRepository(context: Context) {
         prefs.edit().putString(KEY_STYLE, value.name).apply()
     }
 
+    /** Saves opt-in OpenAI-compatible TTS settings locally; API key is never included in backups. */
+    fun setOnlineConfig(config: OnlineTtsConfig) {
+        val clean = OnlineTtsConfig(
+            baseUrl = config.baseUrl.trim(),
+            apiKey = config.apiKey.trim(),
+            model = config.model.trim().ifBlank { OnlineTtsConfig.DEFAULT_MODEL },
+            voice = config.voice.trim().ifBlank { OnlineTtsConfig.DEFAULT_VOICE },
+        )
+        _onlineConfig.value = clean
+        prefs.edit()
+            .putString(KEY_ONLINE_BASE_URL, clean.baseUrl)
+            .putString(KEY_ONLINE_API_KEY, clean.apiKey)
+            .putString(KEY_ONLINE_MODEL, clean.model)
+            .putString(KEY_ONLINE_VOICE, clean.voice)
+            .apply()
+    }
+
     fun exportJson(): JSONObject = JSONObject().apply {
         put("enabled", _enabled.value)
         put("voiceId", _selectedVoiceId.value)
@@ -145,7 +174,10 @@ class VoiceRepository(context: Context) {
         if (json.has("enabled")) setEnabled(json.optBoolean("enabled", _enabled.value))
         val importedVoice = json.optString("voiceId", "")
         val importedSys = json.optString("systemVoice", "").takeIf { json.has("systemVoice") }
-        if (importedVoice.isNotBlank() && !importedVoice.startsWith("custom:")) {
+        if (importedVoice.isNotBlank() &&
+            !importedVoice.startsWith("custom:") &&
+            !importedVoice.startsWith(OnlineTtsConfig.VOICE_ID_PREFIX)
+        ) {
             selectVoice(importedVoice, importedSys)
         } else if (importedSys != null && importedSys.isNotBlank()) {
             _selectedSystemVoiceName.value = importedSys
@@ -173,6 +205,10 @@ class VoiceRepository(context: Context) {
         private const val KEY_PITCH = "speech_pitch"
         private const val KEY_FREQUENCY = "commentary_frequency"
         private const val KEY_STYLE = "voice_style"
+        private const val KEY_ONLINE_BASE_URL = "online_base_url"
+        private const val KEY_ONLINE_API_KEY = "online_api_key"
+        private const val KEY_ONLINE_MODEL = "online_model"
+        private const val KEY_ONLINE_VOICE = "online_voice"
         const val DEFAULT_RATE = 1.0f
         const val DEFAULT_PITCH = 1.0f
         const val MIN_RATE = 0.50f

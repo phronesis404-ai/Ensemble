@@ -1,12 +1,44 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 package app.ensemble.zeekvoice
 
-/** Supported local speech synthesis runtimes. Zero cloud APIs are permitted. */
+/** Supported speech synthesis runtimes. Offline engines are the default; online AI is opt-in. */
 enum class VoiceEngineType(val displayLabel: String) {
     KOKORO("Kokoro AI"),
     PIPER("Piper Lite"),
     POCKET_TTS("Pocket Clone"),
+    ONLINE_OPENAI("Online AI"),
     SYSTEM_FALLBACK("System Offline"),
+}
+
+/** User-configured OpenAI-compatible `/v1/audio/speech` endpoint for optional online AI voices. */
+data class OnlineTtsConfig(
+    val baseUrl: String = DEFAULT_BASE_URL,
+    val apiKey: String = "",
+    val model: String = DEFAULT_MODEL,
+    val voice: String = DEFAULT_VOICE,
+) {
+    val isConfigured: Boolean
+        get() {
+            val clean = baseUrl.trim()
+            val lower = clean.lowercase()
+            if (!lower.startsWith("https://") && !lower.startsWith("http://")) return false
+            val host = runCatching { java.net.URI(clean.trimEnd('/')).host }.getOrNull()
+            if (host.isNullOrBlank()) return false
+            if (voice.isBlank() || model.isBlank()) return false
+            val needsKey = host.lowercase() == "api.openai.com" || host.lowercase().endsWith(".api.openai.com")
+            return !needsKey || apiKey.isNotBlank()
+        }
+
+    companion object {
+        const val DEFAULT_BASE_URL = "https://api.openai.com/v1"
+        const val DEFAULT_MODEL = "gpt-4o-mini-tts"
+        const val DEFAULT_VOICE = "coral"
+        const val VOICE_ID_PREFIX = "online:"
+        val PRESET_VOICES = listOf(
+            "coral", "nova", "alloy", "ash", "ballad",
+            "echo", "fable", "onyx", "sage", "shimmer",
+        )
+    }
 }
 
 /** Delivery tone & energy preset applied to both spoken phrasing and prosody tuning. */

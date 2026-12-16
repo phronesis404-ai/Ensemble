@@ -80,6 +80,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -87,6 +88,8 @@ import androidx.core.content.ContextCompat
 import app.ensemble.zeekvoice.CommentaryFrequency
 import app.ensemble.zeekvoice.ModelInstallStatus
 import app.ensemble.zeekvoice.ModelProgress
+import app.ensemble.zeekvoice.OnlineAiVoiceEngine
+import app.ensemble.zeekvoice.OnlineTtsConfig
 import app.ensemble.zeekvoice.VoiceCatalog
 import app.ensemble.zeekvoice.VoiceDescriptor
 import app.ensemble.zeekvoice.VoiceEngineType
@@ -132,6 +135,7 @@ fun ZeekVoiceStudioSheet(
     val voiceStyle by controller.repository.style.collectAsState()
     val frequency by controller.repository.frequency.collectAsState()
     val status by controller.status.collectAsState()
+    val onlineConfig by controller.repository.onlineConfig.collectAsState()
     val modelProgress by controller.modelManager.progress.collectAsState()
     val systemVoices by controller.systemVoices.collectAsState()
     val profiles by controller.profileStore.profiles.collectAsState()
@@ -147,7 +151,13 @@ fun ZeekVoiceStudioSheet(
     var expandSystemCategory by remember { mutableStateOf(false) }
     var expandKokoroCategory by remember { mutableStateOf(false) }
     var expandPiperCategory by remember { mutableStateOf(false) }
+    var expandOnlineCategory by remember { mutableStateOf(false) }
     var expandCustomCategory by remember { mutableStateOf(false) }
+
+    var onlineBaseUrl by remember(onlineConfig) { mutableStateOf(onlineConfig.baseUrl) }
+    var onlineApiKey by remember(onlineConfig) { mutableStateOf(onlineConfig.apiKey) }
+    var onlineModel by remember(onlineConfig) { mutableStateOf(onlineConfig.model) }
+    var onlineVoice by remember(onlineConfig) { mutableStateOf(onlineConfig.voice) }
 
     LaunchedEffect(modelProgress, profiles) {
         storageBytes = controller.modelManager.totalStorageBytes() + controller.profileStore.storageBytes()
@@ -178,7 +188,7 @@ fun ZeekVoiceStudioSheet(
         }
     }
 
-    val activeVoice = remember(selectedVoiceId, selectedProfileId, systemVoices, profiles) {
+    val activeVoice = remember(selectedVoiceId, selectedProfileId, systemVoices, profiles, onlineConfig) {
         controller.resolveActiveVoiceDescriptor()
     }
     val kokoroPacks = remember {
@@ -212,9 +222,13 @@ fun ZeekVoiceStudioSheet(
                     Column(Modifier.weight(1f)) {
                         Text("Zeek Voice Studio", color = VsText, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Rounded.OfflinePin, contentDescription = null, tint = VsOk, modifier = Modifier.size(14.dp))
+                            Icon(Icons.Rounded.OfflinePin, contentDescription = null, tint = if (activeVoice.engine == VoiceEngineType.ONLINE_OPENAI) VsAccentLight else VsOk, modifier = Modifier.size(14.dp))
                             Text(
-                                "100% offline · ${Formatter.formatShortFileSize(context, storageBytes)} stored",
+                                if (activeVoice.engine == VoiceEngineType.ONLINE_OPENAI) {
+                                    "Online AI active · ${Formatter.formatShortFileSize(context, storageBytes)} models"
+                                } else {
+                                    "Offline-first · ${Formatter.formatShortFileSize(context, storageBytes)} stored"
+                                },
                                 color = VsMuted,
                                 fontSize = 12.sp,
                             )
@@ -614,6 +628,212 @@ fun ZeekVoiceStudioSheet(
                             onCancel = { controller.modelManager.cancel(spec.id) },
                             onDelete = { scope.launch { controller.modelManager.remove(spec.id) } },
                         )
+                    }
+                }
+            }
+
+            item(key = "category-online") {
+                val onlineActive = activeVoice.engine == VoiceEngineType.ONLINE_OPENAI
+                val draftConfig = OnlineTtsConfig(
+                    baseUrl = onlineBaseUrl,
+                    apiKey = onlineApiKey,
+                    model = onlineModel,
+                    voice = onlineVoice,
+                )
+                CollapsibleCategoryCard(
+                    title = "Online AI Voices (Cloud · Natural)",
+                    ramBadge = "Minimal RAM (streams audio)",
+                    summary = when {
+                        onlineActive -> "${onlineConfig.voice} · ${onlineConfig.model} (${OnlineAiVoiceEngine.hostLabel(onlineConfig.baseUrl)})"
+                        onlineConfig.isConfigured -> "Ready · ${onlineConfig.voice} · ${onlineConfig.model}"
+                        else -> "Optional · OpenAI-compatible /v1/audio/speech (BYO key or self-hosted)"
+                    },
+                    statusBadge = when {
+                        onlineActive -> "Active"
+                        onlineConfig.isConfigured -> "Ready"
+                        else -> "Optional"
+                    },
+                    statusColor = if (onlineActive || onlineConfig.isConfigured) VsOk else VsAccentLight,
+                    highlighted = onlineActive,
+                    expanded = expandOnlineCategory,
+                    onToggle = { expandOnlineCategory = !expandOnlineCategory },
+                ) {
+                    Text(
+                        "Off by default. Only sends the short DJ line to your endpoint when active. Use HTTPS for remote servers (HTTP works on localhost/127.0.0.1). Keys stay on this device and are excluded from backups.",
+                        color = VsMuted,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            onClick = {
+                                onlineBaseUrl = OnlineTtsConfig.DEFAULT_BASE_URL
+                                onlineModel = OnlineTtsConfig.DEFAULT_MODEL
+                                if (onlineVoice.isBlank()) onlineVoice = OnlineTtsConfig.DEFAULT_VOICE
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (onlineBaseUrl.contains("api.openai.com")) VsAccent.copy(alpha = 0.28f) else VsRaised,
+                            border = BorderStroke(1.dp, if (onlineBaseUrl.contains("api.openai.com")) VsAccent else VsBorder),
+                        ) {
+                            Text(
+                                "OpenAI",
+                                color = if (onlineBaseUrl.contains("api.openai.com")) VsAccentLight else VsMuted,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                        Surface(
+                            onClick = {
+                                if (onlineBaseUrl.contains("api.openai.com")) onlineBaseUrl = "https://"
+                                if (onlineModel == OnlineTtsConfig.DEFAULT_MODEL) onlineModel = "kokoro"
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (!onlineBaseUrl.contains("api.openai.com")) VsAccent.copy(alpha = 0.28f) else VsRaised,
+                            border = BorderStroke(1.dp, if (!onlineBaseUrl.contains("api.openai.com")) VsAccent else VsBorder),
+                        ) {
+                            Text(
+                                "Custom / Self-hosted",
+                                color = if (!onlineBaseUrl.contains("api.openai.com")) VsAccentLight else VsMuted,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = onlineBaseUrl,
+                        onValueChange = { onlineBaseUrl = it },
+                        singleLine = true,
+                        label = { Text("Base URL", fontSize = 12.sp) },
+                        placeholder = { Text("https://api.openai.com/v1", color = VsMuted, fontSize = 12.sp) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = VsText,
+                            unfocusedTextColor = VsText,
+                            focusedBorderColor = VsAccent,
+                            unfocusedBorderColor = VsBorder,
+                            focusedLabelColor = VsAccentLight,
+                            unfocusedLabelColor = VsMuted,
+                        ),
+                    )
+                    OutlinedTextField(
+                        value = onlineApiKey,
+                        onValueChange = { onlineApiKey = it },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        label = { Text("API key (optional for self-hosted)", fontSize = 12.sp) },
+                        placeholder = { Text("sk-...", color = VsMuted, fontSize = 12.sp) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = VsText,
+                            unfocusedTextColor = VsText,
+                            focusedBorderColor = VsAccent,
+                            unfocusedBorderColor = VsBorder,
+                            focusedLabelColor = VsAccentLight,
+                            unfocusedLabelColor = VsMuted,
+                        ),
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = onlineModel,
+                            onValueChange = { onlineModel = it },
+                            singleLine = true,
+                            label = { Text("Model", fontSize = 12.sp) },
+                            placeholder = { Text("gpt-4o-mini-tts", color = VsMuted, fontSize = 12.sp) },
+                            modifier = Modifier.weight(1f),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = VsText,
+                                unfocusedTextColor = VsText,
+                                focusedBorderColor = VsAccent,
+                                unfocusedBorderColor = VsBorder,
+                                focusedLabelColor = VsAccentLight,
+                                unfocusedLabelColor = VsMuted,
+                            ),
+                        )
+                        OutlinedTextField(
+                            value = onlineVoice,
+                            onValueChange = { onlineVoice = it },
+                            singleLine = true,
+                            label = { Text("Voice ID", fontSize = 12.sp) },
+                            placeholder = { Text("coral", color = VsMuted, fontSize = 12.sp) },
+                            modifier = Modifier.weight(1f),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = VsText,
+                                unfocusedTextColor = VsText,
+                                focusedBorderColor = VsAccent,
+                                unfocusedBorderColor = VsBorder,
+                                focusedLabelColor = VsAccentLight,
+                                unfocusedLabelColor = VsMuted,
+                            ),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        OnlineTtsConfig.PRESET_VOICES.forEach { preset ->
+                            val selected = onlineVoice.trim().equals(preset, ignoreCase = true)
+                            Surface(
+                                onClick = { onlineVoice = preset },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (selected) VsAccent.copy(alpha = 0.28f) else VsRaised,
+                                border = BorderStroke(1.dp, if (selected) VsAccent else VsBorder),
+                            ) {
+                                Text(
+                                    preset.replaceFirstChar { it.uppercaseChar() },
+                                    color = if (selected) VsAccentLight else VsMuted,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                controller.updateOnlineConfig(draftConfig)
+                                val descriptor = OnlineAiVoiceEngine.voiceDescriptor(draftConfig)
+                                if (!controller.previewVoice(descriptor)) {
+                                    Toast.makeText(
+                                        context,
+                                        controller.status.value.lastError ?: "Check your Online AI URL and API key.",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                            border = BorderStroke(1.dp, VsBorder),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = VsText, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Preview", color = VsText, fontSize = 12.sp)
+                        }
+                        Button(
+                            onClick = {
+                                controller.updateOnlineConfig(draftConfig)
+                                val descriptor = OnlineAiVoiceEngine.voiceDescriptor(draftConfig)
+                                if (controller.selectVoice(descriptor)) {
+                                    Toast.makeText(context, "Selected ${descriptor.name}", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        controller.status.value.lastError ?: "Add your Online AI URL and API key first.",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = VsAccent, contentColor = Color.White),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Use Online AI", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }

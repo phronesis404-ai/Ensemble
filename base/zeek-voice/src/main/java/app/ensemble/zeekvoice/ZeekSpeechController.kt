@@ -39,6 +39,7 @@ class ZeekSpeechController private constructor(
     val systemEngine = SystemFallbackVoiceEngine(appContext, onReady = { refreshSystemVoices() })
     private val neuralEngine = SherpaOnnxVoiceEngine(VoiceEngineType.KOKORO)
     private val piperEngine = SherpaOnnxVoiceEngine(VoiceEngineType.PIPER)
+    private val onlineEngine = OnlineAiVoiceEngine(appContext, configProvider = { repository.onlineConfig.value })
     private val audioOutput = VoiceAudioOutput(appContext, duckCallback)
     val recorder = AudioSampleRecorder(appContext, audioOutput)
 
@@ -109,6 +110,23 @@ class ZeekSpeechController private constructor(
     }
 
     fun selectVoice(voice: VoiceDescriptor): Boolean {
+        if (voice.engine == VoiceEngineType.ONLINE_OPENAI) {
+            if (!repository.onlineConfig.value.isConfigured) {
+                _status.update {
+                    it.copy(lastError = "Configure your Online AI base URL and API key first.")
+                }
+                return false
+            }
+            repository.selectVoice(voice.id)
+            _status.update {
+                it.copy(
+                    activeVoiceName = voice.name,
+                    activeEngine = VoiceEngineType.ONLINE_OPENAI,
+                    lastError = null,
+                )
+            }
+            return true
+        }
         if (voice.engine != VoiceEngineType.SYSTEM_FALLBACK && !canRunNeuralVoice(voice)) {
             _status.update {
                 it.copy(
@@ -133,6 +151,18 @@ class ZeekSpeechController private constructor(
             )
         }
         return true
+    }
+
+    fun updateOnlineConfig(config: OnlineTtsConfig) {
+        repository.setOnlineConfig(config)
+        val active = resolveActiveVoiceDescriptor()
+        _status.update {
+            it.copy(
+                activeVoiceName = active.name,
+                activeEngine = effectiveEngineFor(active),
+                lastError = null,
+            )
+        }
     }
 
     private fun canRunNeuralVoice(voice: VoiceDescriptor): Boolean {
@@ -192,6 +222,17 @@ class ZeekSpeechController private constructor(
     }
 
     fun previewVoice(voice: VoiceDescriptor, customLine: String? = null): Boolean {
+        if (voice.engine == VoiceEngineType.ONLINE_OPENAI) {
+            if (!repository.onlineConfig.value.isConfigured) {
+                _status.update {
+                    it.copy(lastError = "Configure your Online AI base URL and API key first to preview.")
+                }
+                return false
+            }
+            val line = customLine ?: "Hey, I'm Zeek speaking with ${voice.name}. I'll keep your set flowing with natural transitions."
+            enqueueLine(ZeekCommentaryPolicy.formatForSpeech(line), voice)
+            return true
+        }
         if (voice.engine != VoiceEngineType.SYSTEM_FALLBACK && !canRunNeuralVoice(voice)) {
             _status.update {
                 it.copy(
@@ -224,6 +265,7 @@ class ZeekSpeechController private constructor(
         systemEngine.stop()
         neuralEngine.stop()
         piperEngine.stop()
+        onlineEngine.stop()
         audioOutput.stop()
         _status.update { it.copy(speaking = false, synthesizing = false) }
     }
@@ -242,6 +284,10 @@ class ZeekSpeechController private constructor(
 
     fun resolveActiveVoiceDescriptor(): VoiceDescriptor {
         val selectedId = repository.selectedVoiceId.value
+        if (selectedId.startsWith(OnlineTtsConfig.VOICE_ID_PREFIX) && repository.onlineConfig.value.isConfigured) {
+            val chosen = selectedId.removePrefix(OnlineTtsConfig.VOICE_ID_PREFIX)
+            return OnlineAiVoiceEngine.voiceDescriptor(repository.onlineConfig.value, voiceOverride = chosen)
+        }
         // Custom Pocket TTS cloning remains disabled until upstream encoder export crops are fixed.
         VoiceCatalog.voiceById(selectedId)?.takeIf(::canRunNeuralVoice)?.let { return it }
         val sysName = repository.selectedSystemVoiceName.value
@@ -260,6 +306,9 @@ class ZeekSpeechController private constructor(
 
     private fun effectiveEngineFor(voice: VoiceDescriptor): VoiceEngineType {
         if (voice.engine == VoiceEngineType.SYSTEM_FALLBACK) return VoiceEngineType.SYSTEM_FALLBACK
+        if (voice.engine == VoiceEngineType.ONLINE_OPENAI) {
+            return if (repository.onlineConfig.value.isConfigured) VoiceEngineType.ONLINE_OPENAI else VoiceEngineType.SYSTEM_FALLBACK
+        }
         val spec = VoiceCatalog.modelById(voice.modelId)
         val installed = spec != null && modelManager.isInstalled(spec)
         return if (installed && SherpaOnnxVoiceEngine.isRuntimeBundled()) voice.engine else VoiceEngineType.SYSTEM_FALLBACK
@@ -270,6 +319,7 @@ class ZeekSpeechController private constructor(
         systemEngine.stop()
         neuralEngine.stop()
         piperEngine.stop()
+        onlineEngine.stop()
         audioOutput.stop()
 
         val style = repository.style.value
@@ -287,6 +337,45 @@ class ZeekSpeechController private constructor(
                 )
             }
             try {
+                if (voice.engine == VoiceEngineType.ONLINE_OPENAI && repository.onlineConfig.value.isConfigured) {
+                    val fetchRes = onlineEngine.fetchMp3(line, voice, rate)
+                    val latency = System.currentTimeMillis() - startedAt
+                    fetchRes.fold(
+                        onSuccess = { mp3 ->
+                            _status.update {
+                                it.copy(
+                                    synthesizing = false,
+                                    speaking = true,
+                                    activeEngine = VoiceEngineType.ONLINE_OPENAI,
+                                    lastLatencyMs = latency,
+                                )
+                            }
+                            var playErr: String? = null
+                            audioOutput.withDucking {
+                                playErr = (onlineEngine.playMp3(mp3) as? SynthesisResult.Error)?.message
+                            }
+                            _status.update { it.copy(lastError = playErr) }
+                        },
+                        onFailure = { err ->
+                            val fallbackVoice = _systemVoices.value.firstOrNull() ?: voice
+                            _status.update {
+                                it.copy(
+                                    synthesizing = false,
+                                    speaking = true,
+                                    activeEngine = VoiceEngineType.SYSTEM_FALLBACK,
+                                    lastError = err.message?.take(140) ?: "Online AI failed — using offline voice",
+                                    lastLatencyMs = latency,
+                                )
+                            }
+                            audioOutput.withDucking {
+                                withContext(synthDispatcher) {
+                                    systemEngine.synthesize(line, fallbackVoice, rate, pitch)
+                                }
+                            }
+                        },
+                    )
+                    return@launch
+                }
                 val targetEngine = chooseEngine(voice)
                 if (targetEngine === systemEngine) {
                     _status.update {
@@ -363,6 +452,7 @@ class ZeekSpeechController private constructor(
             VoiceEngineType.KOKORO -> neuralEngine
             VoiceEngineType.PIPER -> piperEngine
             VoiceEngineType.POCKET_TTS -> systemEngine // Activated once Pocket native export check lands.
+            VoiceEngineType.ONLINE_OPENAI -> systemEngine // Handled in enqueueLine before ducking.
             VoiceEngineType.SYSTEM_FALLBACK -> systemEngine
         }
     }

@@ -29,6 +29,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.ThumbDown
@@ -132,6 +134,7 @@ fun ImmersiveZeekScreen(navController: NavController) {
     val likedCurrent = hasTrack && current.id in feedback.likedTracks
     val dislikedCurrent = hasTrack && current.id in feedback.dislikedTracks
     var showKeyDialog by remember { mutableStateOf(false) }
+    var showMoreSettings by remember { mutableStateOf(false) }
     var showVoiceDialog by remember { mutableStateOf(false) }
     var showCustomVibeBuilder by remember { mutableStateOf(false) }
     var editingCustomVibe by remember { mutableStateOf<DjVibeSpec?>(null) }
@@ -268,98 +271,121 @@ fun ImmersiveZeekScreen(navController: NavController) {
                 }
             }
 
-            immersiveGroup(
-                key = "tempo",
-                header = "Tempo matching",
-                footer = "Zeek looks up each song's BPM on Deezer (and SonoVault when you add a key) and prefers " +
-                    "songs that blend with the one playing. A song with no known tempo is never guessed at; " +
-                    "it is ranked on genre, artist and your likes instead.",
-            ) {
+            immersiveGroup(key = "more-toggle") {
                 row {
-                    ImmersiveSwitchRow(
-                        title = "Match tempo",
-                        checked = ZeekTempoPrefs.enabled,
-                        onChecked = {
-                            ZeekTempoPrefs.setEnabled(it)
-                            vm.onTempoSettingsChanged(context)
+                    ImmersiveGroupRow(
+                        title = "More",
+                        detail = if (showMoreSettings) {
+                            "Hide tempo & voice settings"
+                        } else {
+                            "Tempo matching, voice studio & preferences"
                         },
-                        detail = "Sends song titles and artists to Deezer to read their BPM.",
-                    )
-                }
-                if (ZeekTempoPrefs.enabled) {
-                    row {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("BPM range", style = Immersive.Body, modifier = Modifier.weight(1f))
-                                Text("±${(ZeekTempoPrefs.tempoRange.tolerance * 100).toInt()}%", style = Immersive.Subhead)
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            ImmersiveSegmentedControl(
-                                options = listOf("Tight", "Normal", "Wide"),
-                                selectedIndex = ZeekTempoPrefs.range,
-                                onSelect = {
-                                    ZeekTempoPrefs.setRange(TempoRange.entries[it])
-                                    vm.onTempoSettingsChanged(context)
-                                },
-                                trackColor = Color.Black.copy(alpha = 0.28f),
+                        onClick = { showMoreSettings = !showMoreSettings },
+                        trailing = {
+                            Icon(
+                                if (showMoreSettings) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (showMoreSettings) "Collapse settings" else "Expand settings",
+                                tint = Immersive.TextSecondary,
                             )
-                        }
-                    }
-                    row {
-                        ImmersiveSwitchRow(
-                            title = "Half and double time",
-                            checked = ZeekTempoPrefs.halfDouble,
-                            onChecked = {
-                                ZeekTempoPrefs.setHalfDouble(it)
-                                vm.onTempoSettingsChanged(context)
-                            },
-                            detail = "Count 70 BPM as a match for 140 BPM.",
-                        )
-                    }
-                    row {
-                        ImmersiveGroupRow(
-                            title = "SonoVault key",
-                            detail = "Optional second source when Deezer has no BPM.",
-                            value = if (ZeekTempoPrefs.sonoVaultKey.isBlank()) "Not set" else "Set",
-                            chevron = true,
-                            onClick = { showKeyDialog = true },
-                        )
-                    }
+                        },
+                    )
                 }
             }
 
-            immersiveGroup(key = "voice", header = "Voice Studio & Preferences") {
-                row {
-                    ImmersiveSwitchRow(
-                        title = stringResource(R.string.zeek_voice),
-                        checked = vm.voiceEnabled.value,
-                        onChecked = vm::setVoice,
-                        detail = stringResource(R.string.zeek_voice_desc),
-                    )
+            if (showMoreSettings) {
+                immersiveGroup(
+                    key = "tempo",
+                    header = "Tempo matching",
+                    footer = "Zeek looks up each song's BPM on Deezer (and SonoVault when you add a key) and prefers " +
+                        "songs that blend with the one playing. A song with no known tempo is never guessed at; " +
+                        "it is ranked on genre, artist and your likes instead.",
+                ) {
+                    row {
+                        ImmersiveSwitchRow(
+                            title = "Match tempo",
+                            checked = ZeekTempoPrefs.enabled,
+                            onChecked = {
+                                ZeekTempoPrefs.setEnabled(it)
+                                vm.onTempoSettingsChanged(context)
+                            },
+                            detail = "Sends song titles and artists to Deezer to read their BPM.",
+                        )
+                    }
+                    if (ZeekTempoPrefs.enabled) {
+                        row {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("BPM range", style = Immersive.Body, modifier = Modifier.weight(1f))
+                                    Text("±${(ZeekTempoPrefs.tempoRange.tolerance * 100).toInt()}%", style = Immersive.Subhead)
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                ImmersiveSegmentedControl(
+                                    options = listOf("Tight", "Normal", "Wide"),
+                                    selectedIndex = ZeekTempoPrefs.range,
+                                    onSelect = {
+                                        ZeekTempoPrefs.setRange(TempoRange.entries[it])
+                                        vm.onTempoSettingsChanged(context)
+                                    },
+                                    trackColor = Color.Black.copy(alpha = 0.28f),
+                                )
+                            }
+                        }
+                        row {
+                            ImmersiveSwitchRow(
+                                title = "Half and double time",
+                                checked = ZeekTempoPrefs.halfDouble,
+                                onChecked = {
+                                    ZeekTempoPrefs.setHalfDouble(it)
+                                    vm.onTempoSettingsChanged(context)
+                                },
+                                detail = "Count 70 BPM as a match for 140 BPM.",
+                            )
+                        }
+                        row {
+                            ImmersiveGroupRow(
+                                title = "SonoVault key",
+                                detail = "Optional second source when Deezer has no BPM.",
+                                value = if (ZeekTempoPrefs.sonoVaultKey.isBlank()) "Not set" else "Set",
+                                chevron = true,
+                                onClick = { showKeyDialog = true },
+                            )
+                        }
+                    }
                 }
-                row {
-                    ImmersiveGroupRow(
-                        title = stringResource(R.string.zeek_voice_studio),
-                        detail = "Browse offline AI voices, download models, custom profiles · ${"%.2f".format(voiceRate)}x",
-                        chevron = true,
-                        onClick = { showVoiceDialog = true },
-                    )
-                }
-                row {
-                    ImmersiveSwitchRow(
-                        title = "Time-of-day Home hint",
-                        checked = ZeekTimeAware.enabled.value,
-                        onChecked = ZeekTimeAware::setEnabled,
-                        detail = "Show ${ZeekTimeAware.shortLabel()} on your Home shortcut.",
-                    )
-                }
-                if (vm.voiceEnabled.value) {
+
+                immersiveGroup(key = "voice", header = "Voice Studio & Preferences") {
+                    row {
+                        ImmersiveSwitchRow(
+                            title = stringResource(R.string.zeek_voice),
+                            checked = vm.voiceEnabled.value,
+                            onChecked = vm::setVoice,
+                            detail = stringResource(R.string.zeek_voice_desc),
+                        )
+                    }
                     row {
                         ImmersiveGroupRow(
-                            title = stringResource(R.string.zeek_voice_say),
+                            title = stringResource(R.string.zeek_voice_studio),
+                            detail = "Browse offline & online AI voices, models, custom profiles · ${"%.2f".format(voiceRate)}x",
                             chevron = true,
-                            onClick = vm::testVoice,
+                            onClick = { showVoiceDialog = true },
                         )
+                    }
+                    row {
+                        ImmersiveSwitchRow(
+                            title = "Time-of-day Home hint",
+                            checked = ZeekTimeAware.enabled.value,
+                            onChecked = ZeekTimeAware::setEnabled,
+                            detail = "Show ${ZeekTimeAware.shortLabel()} on your Home shortcut.",
+                        )
+                    }
+                    if (vm.voiceEnabled.value) {
+                        row {
+                            ImmersiveGroupRow(
+                                title = stringResource(R.string.zeek_voice_say),
+                                chevron = true,
+                                onClick = vm::testVoice,
+                            )
+                        }
                     }
                 }
             }
