@@ -197,3 +197,76 @@ object LocalFolders {
         p.edit().putStringSet(KEY_OUT, out).apply()
     }
 }
+
+/** Sort order for the Offline library screen (Classic and Immersive). */
+enum class LocalTrackSort {
+    /** Album A→Z (unknown/blank albums last), then disc/track number, then title. */
+    ALBUM,
+    /** Title A→Z, then artist, then album. */
+    ALPHABETICAL,
+    /** Artist A→Z (unknown/blank artists last), then album, then disc/track number, then title. */
+    ARTIST;
+
+    fun sort(tracks: List<LocalTrack>): List<LocalTrack> {
+        val text = textOrder.get()!!
+        fun cmpText(a: String, b: String): Int = text.compare(a, b)
+        fun cleanTag(value: String): String =
+            if (value.isBlank() || value.equals(MediaStore.UNKNOWN_STRING, ignoreCase = true)) "" else value
+        fun cmpTagBlankLast(a: String, b: String): Int {
+            val ca = cleanTag(a)
+            val cb = cleanTag(b)
+            return when {
+                ca.isEmpty() != cb.isEmpty() -> if (ca.isEmpty()) 1 else -1
+                ca.isEmpty() -> 0
+                else -> cmpText(ca, cb)
+            }
+        }
+        fun cmpTrackNo(a: LocalTrack, b: LocalTrack): Int {
+            val ta = a.trackNo.takeIf { it > 0 } ?: Int.MAX_VALUE
+            val tb = b.trackNo.takeIf { it > 0 } ?: Int.MAX_VALUE
+            return ta.compareTo(tb)
+        }
+        return when (this) {
+            ALBUM -> tracks.sortedWith { a, b ->
+                cmpTagBlankLast(a.album, b.album).takeIf { it != 0 }
+                    ?: cmpTrackNo(a, b).takeIf { it != 0 }
+                    ?: cmpText(a.title, b.title).takeIf { it != 0 }
+                    ?: cmpTagBlankLast(a.artist, b.artist)
+            }
+            ALPHABETICAL -> tracks.sortedWith { a, b ->
+                cmpText(a.title, b.title).takeIf { it != 0 }
+                    ?: cmpTagBlankLast(a.artist, b.artist).takeIf { it != 0 }
+                    ?: cmpTagBlankLast(a.album, b.album)
+            }
+            ARTIST -> tracks.sortedWith { a, b ->
+                cmpTagBlankLast(a.artist, b.artist).takeIf { it != 0 }
+                    ?: cmpTagBlankLast(a.album, b.album).takeIf { it != 0 }
+                    ?: cmpTrackNo(a, b).takeIf { it != 0 }
+                    ?: cmpText(a.title, b.title)
+            }
+        }
+    }
+
+    companion object {
+        private val textOrder = ThreadLocal.withInitial {
+            java.text.Collator.getInstance().apply { strength = java.text.Collator.PRIMARY }
+        }
+
+        fun fromStored(name: String?): LocalTrackSort =
+            entries.firstOrNull { it.name == name } ?: ALPHABETICAL
+    }
+}
+
+/** Persisted sort order for Offline tracks. */
+object LocalSortPref {
+    private const val PREFS = "local_sort"
+    private const val KEY_SORT = "sort"
+
+    fun load(context: Context): LocalTrackSort =
+        LocalTrackSort.fromStored(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SORT, null))
+
+    fun save(context: Context, sort: LocalTrackSort) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_SORT, sort.name).apply()
+    }
+}
+

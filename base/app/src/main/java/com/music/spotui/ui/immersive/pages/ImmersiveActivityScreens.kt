@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,6 +34,9 @@ import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,6 +54,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -60,7 +65,9 @@ import app.myspoti.api.FriendActivity
 import app.myspoti.engine.R
 import app.myspoti.host.android.MyspotiRuntime
 import com.music.spotui.data.local.LocalMusic
+import com.music.spotui.data.local.LocalSortPref
 import com.music.spotui.data.local.LocalTrack
+import com.music.spotui.data.local.LocalTrackSort
 import com.music.spotui.di.LocalPlayer
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.ui.components.EpisodeDownloadButton
@@ -84,10 +91,13 @@ import com.music.spotui.ui.immersive.components.immersiveClickable
 import com.music.spotui.ui.immersive.components.immersiveSongListSkeleton
 import com.music.spotui.ui.immersive.motion.immersiveItemPlacement
 import com.music.spotui.ui.immersive.shell.ImmersiveBarAction
+import com.music.spotui.ui.immersive.sheets.ImmersiveGlassSheet
 import com.music.spotui.ui.navigation.profileRoute
 import com.music.spotui.ui.navigation.showRoute
 import com.music.spotui.ui.screens.AddLocalToPlaylistSheet
 import com.music.spotui.ui.screens.LocalFoldersSheet
+import com.music.spotui.ui.screens.localTrackSortLabel
+import com.music.spotui.ui.screens.localTrackSubtitle
 import com.music.spotui.ui.viewmodel.EpisodeViewModel
 import kotlinx.coroutines.launch
 
@@ -179,6 +189,9 @@ fun ImmersiveLocalFilesScreen(navController: NavController) {
     var askedOnce by remember { mutableStateOf(false) }
     var tracks by remember { mutableStateOf<List<LocalTrack>?>(null) }
     var find by remember { mutableStateOf("") }
+    var sort by remember { mutableStateOf(LocalSortPref.load(context)) }
+    var sorting by remember { mutableStateOf(false) }
+    val sortedTracks = remember(tracks, sort) { sort.sort(tracks.orEmpty()) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> granted = ok; askedOnce = true }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { granted = LocalMusic.hasPermission(context) }
     LaunchedEffect(granted) { if (granted) tracks = LocalMusic.tracks(context, refresh = true) }
@@ -187,6 +200,15 @@ fun ImmersiveLocalFilesScreen(navController: NavController) {
     val playingLocal = LocalPlayer.active.value
     var adding by remember { mutableStateOf<LocalTrack?>(null) }
     adding?.let { t -> AddLocalToPlaylistSheet(t, onDismiss = { adding = null }) }
+    if (sorting) ImmersiveLocalSortSheet(
+        current = sort,
+        onSelect = { chosen ->
+            sort = chosen
+            LocalSortPref.save(context, chosen)
+            sorting = false
+        },
+        onDismiss = { sorting = false },
+    )
     var choosingFolders by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     if (choosingFolders) LocalFoldersSheet(
@@ -226,10 +248,10 @@ fun ImmersiveLocalFilesScreen(navController: NavController) {
                             when {
                                 playingLocal && SongPlayer.isPlaying() -> SongPlayer.pause()
                                 playingLocal -> SongPlayer.play()
-                                else -> tracks?.let { LocalPlayer.play(it, 0, continues = true) }
+                                sortedTracks.isNotEmpty() -> LocalPlayer.play(sortedTracks, 0, continues = true)
                             }
                         },
-                        onShuffle = { tracks?.let { if (it.isNotEmpty()) LocalPlayer.play(it, it.indices.random(), shuffle = true, continues = true) } },
+                        onShuffle = { if (sortedTracks.isNotEmpty()) LocalPlayer.play(sortedTracks, sortedTracks.indices.random(), shuffle = true, continues = true) },
                         modifier = Modifier.padding(bottom = 12.dp),
                     )
                 }
@@ -240,7 +262,25 @@ fun ImmersiveLocalFilesScreen(navController: NavController) {
                         modifier = Modifier.padding(horizontal = Immersive.Gutter, vertical = 6.dp),
                     )
                 }
-                val shown = tracks.orEmpty().filter { com.music.spotui.ui.components.matchesFind(find, it.title, it.artist, it.album) }
+                item(key = "sort") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = Immersive.Gutter, vertical = 2.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.immersiveClickable(onClick = { sorting = true }).padding(vertical = 6.dp),
+                        ) {
+                            Icon(Icons.Rounded.SwapVert, contentDescription = null, tint = Immersive.Text, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = stringResource(localTrackSortLabel(sort)),
+                                style = Immersive.Subhead.copy(color = Immersive.Text),
+                                modifier = Modifier.padding(start = 6.dp),
+                            )
+                        }
+                    }
+                }
+                val shown = sortedTracks.filter { com.music.spotui.ui.components.matchesFind(find, it.title, it.artist, it.album) }
                 if (shown.isEmpty() && find.isNotBlank()) item(key = "find-empty") {
                     ImmersiveMessageState(stringResource(R.string.assisted_curation_search_empty_view_no_result_title, find.trim()))
                 }
@@ -248,12 +288,49 @@ fun ImmersiveLocalFilesScreen(navController: NavController) {
                     val current = playingLocal && (np.uri == "local:${t.id}" || LocalPlayer.current()?.id == t.id)
                     Column(immersiveItemPlacement()) {
                         ImmersiveListRow(
-                            title = t.title, subtitle = t.artist.ifBlank { null }, imageUrl = t.artUri.toString(), round = false,
+                            title = t.title, subtitle = localTrackSubtitle(t, sort).ifBlank { null }, imageUrl = t.artUri.toString(), round = false,
                             playing = current,
-                            // The whole folder plays from this song, even when the list is filtered.
-                            onClick = { tracks?.let { all -> LocalPlayer.play(all, all.indexOf(t).coerceAtLeast(0), continues = true) } },
+                            // The whole folder plays from this song in the selected sort order, even when filtered.
+                            onClick = { LocalPlayer.play(sortedTracks, sortedTracks.indexOf(t).coerceAtLeast(0), continues = true) },
                             onMore = { adding = t },
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ImmersiveLocalSortSheet(
+    current: LocalTrackSort,
+    onSelect: (LocalTrackSort) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ImmersiveGlassSheet(onDismiss) {
+        Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp)) {
+            Text(
+                text = stringResource(R.string.filter_and_sort_sort_section_title),
+                style = Immersive.Title,
+                modifier = Modifier.padding(horizontal = Immersive.Gutter, vertical = 8.dp),
+            )
+            for (option in LocalTrackSort.entries) {
+                val selected = option == current
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button) { onSelect(option) }
+                        .padding(horizontal = Immersive.Gutter, vertical = 14.dp),
+                ) {
+                    Text(
+                        text = stringResource(localTrackSortLabel(option)),
+                        style = Immersive.Body.copy(color = if (selected) Immersive.Accent else Immersive.Text),
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (selected) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, tint = Immersive.Accent, modifier = Modifier.size(20.dp))
                     }
                 }
             }
