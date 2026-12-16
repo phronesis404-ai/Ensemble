@@ -941,8 +941,10 @@ object Extensions {
      * Where [track]'s audio is, from the first extension (in priority order) that knows. [ahead]:
      * asked before the song plays (the next one of the queue), which the extension is told. Each
      * call is one [PlayAttempt] ([attempts]): the sources asked or skipped, and the one chosen.
+     * [graceMs]: optional grace window for higher-priority providers when a lower-priority source
+     * has already answered (avoids stalling preloading behind a hung provider).
      */
-    suspend fun audio(track: TrackInfo, timeoutMs: Long = AUDIO_MS, ahead: Boolean = false): AudioStream? {
+    suspend fun audio(track: TrackInfo, timeoutMs: Long = AUDIO_MS, ahead: Boolean = false, graceMs: Long? = null): AudioStream? {
         if (!isReady) return null
         val attempt = attempts.start(track.id, track.title, ahead)
         // None had it a moment ago: not asked again (a queue reaching it, a replay, a resume).
@@ -983,10 +985,15 @@ object Extensions {
         val t0 = System.currentTimeMillis()
         val answers = ConcurrentHashMap<String, PlayAttempt.Ask>()
 
-        val found = HookDispatch.audioSource(asked) { (id, rt) ->
+        val askProvider: suspend (Pair<String, ExtensionRuntime>) -> AudioStream? = { (id, rt) ->
             val a = ask(id, rt, Hook.AUDIO_SOURCE, input, timeoutMs, AudioStream::parse)
             answers[id] = PlayAttempt.Ask(id, a.outcome.key, a.ms, detail = a.outcome.detail)
             a.value
+        }
+        val found = if (graceMs != null && asked.size > 1) {
+            HookDispatch.firstInOrderWithin(asked, graceMs, askProvider)
+        } else {
+            HookDispatch.audioSource(asked, askProvider)
         }
         val ms = System.currentTimeMillis() - t0
         // A source cut short because one above it answered was not needed.
@@ -1051,6 +1058,26 @@ object Extensions {
 
     private val isrcs = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+    /** Returns an already-cached normalized ISRC from memory or disk without hitting the network. */
+    fun cachedIsrc(trackId: String): String? {
+        if (trackId.isBlank()) return null
+        return isrcs[trackId] ?: savedIsrc(trackId)?.also { isrcs[trackId] = it }
+    }
+
+    /** Looks up a track's ISRC via memory/disk cache, then Spotify's catalog within [waitMs]. */
+    suspend fun lookupIsrc(trackId: String, waitMs: Long = ISRC_COLD_WAIT_MS): String? {
+        if (trackId.isBlank()) return null
+        cachedIsrc(trackId)?.let { return it }
+        return runCatching {
+            kotlinx.coroutines.withTimeout(waitMs) {
+                val api = app.myspoti.host.android.MyspotiRuntime.api
+                api.ready.first { it }
+                api.catalog.isrc("spotify:track:$trackId")
+            }
+        }.getOrNull()?.let(com.music.spotui.data.offline.OfflineDownloader::normalizeIsrc)
+            ?.also { isrcs[trackId] = it; saveIsrc(trackId, it) }
+    }
+
     /** [track] with its ISRC from Spotify's catalogue when it lacks one (kept; at most 3 s to ask). */
     private suspend fun withIsrc(track: TrackInfo): TrackInfo {
         if (!track.isrc.isNullOrBlank() || track.id.isBlank()) return track
@@ -1059,13 +1086,7 @@ object Extensions {
         // at once: the resume went to Spotify (reported, again and again). A song never seen waits
         // for Spotify to be ready instead.
         val waitMs = if (app.myspoti.host.android.MyspotiRuntime.api.ready.value) ISRC_WAIT_MS else ISRC_COLD_WAIT_MS
-        val known = isrcs[track.id] ?: savedIsrc(track.id)?.also { isrcs[track.id] = it } ?: runCatching {
-            kotlinx.coroutines.withTimeout(waitMs) {
-                val api = app.myspoti.host.android.MyspotiRuntime.api
-                api.ready.first { it }
-                api.catalog.isrc("spotify:track:${track.id}")
-            }
-        }.getOrNull()?.let(com.music.spotui.data.offline.OfflineDownloader::normalizeIsrc)?.also { isrcs[track.id] = it; saveIsrc(track.id, it) }
+        val known = lookupIsrc(track.id, waitMs)
         if (known == null) AppLog.d("audio: no ISRC for ${track.title} (Spotify not ready)")
         return if (known == null) track else track.copy(isrc = known)
     }
@@ -1084,7 +1105,8 @@ object Extensions {
     private const val ISRC_COLD_WAIT_MS = 2_500L
 
     /** For the player's loading thread (never the main one). */
-    fun audioBlocking(track: TrackInfo, ahead: Boolean = false): AudioStream? = runBlocking(Dispatchers.IO) { audio(track, ahead = ahead) }
+    fun audioBlocking(track: TrackInfo, ahead: Boolean = false, graceMs: Long? = null): AudioStream? =
+        runBlocking(Dispatchers.IO) { audio(track, ahead = ahead, graceMs = graceMs) }
 
     // ── How a source call ended: outcomes, cooldowns, sign-in ──
 

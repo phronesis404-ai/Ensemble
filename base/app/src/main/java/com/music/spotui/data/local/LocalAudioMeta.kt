@@ -32,6 +32,8 @@ data class LocalAudioInfo(
     val bitrateKbps: Int? = null,
     val bytes: Long = 0L,
     val isLossless: Boolean = false,
+    val isrc: String? = null,
+    val isrcChecked: Boolean = false,
 ) {
     /** Crisp user-facing summary such as "FLAC · 24-bit · 96 kHz" or "MP3 · 320 kbps". */
     fun summaryLabel(): String = buildList {
@@ -75,6 +77,8 @@ data class LocalAudioInfo(
         .put("kbps", bitrateKbps ?: -1)
         .put("bytes", bytes)
         .put("lossless", isLossless)
+        .apply { if (!isrc.isNullOrBlank()) put("isrc", isrc) }
+        .put("isrcChecked", isrcChecked)
 
     companion object {
         fun fromJson(o: JSONObject): LocalAudioInfo = LocalAudioInfo(
@@ -86,6 +90,8 @@ data class LocalAudioInfo(
             bitrateKbps = o.optInt("kbps", -1).takeIf { it > 0 },
             bytes = o.optLong("bytes"),
             isLossless = o.optBoolean("lossless"),
+            isrc = LocalAudioMetaParser.normalizeIsrc(o.optString("isrc").takeIf { it.isNotBlank() }),
+            isrcChecked = o.optBoolean("isrcChecked", false),
         )
 
         /** Conservative Web Player bitrate estimates (kbit/s) matching QualityPref.kt documentation. */
@@ -190,6 +196,172 @@ object LocalAudioMetaParser {
         )
     }
 
+    /** Max bytes scanned from the beginning of a local audio file header when reading ISRC tags. */
+    const val ISRC_HEADER_CAP_BYTES = 64 * 1024
+    private val ISRC_PATTERN = Regex("^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$")
+
+    /** Normalizes `"US-UM7-17-03861"` / `"usum71703861"` → `"USUM71703861"`; null if not a valid ISRC. */
+    fun normalizeIsrc(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val cleaned = raw.uppercase(Locale.ROOT).filter { it.isLetterOrDigit() }
+        return cleaned.takeIf { ISRC_PATTERN.matches(it) }
+    }
+
+    /**
+     * Extracts a normalized ISRC strictly from bounded audio file header bytes (zero full-file read):
+     * FLAC Vorbis comment `ISRC=`, MP3 ID3v2.3/v2.4 `TSRC` frame, or MP4/M4A `isrc` metadata atom.
+     */
+    fun extractIsrcFromHeader(bytes: ByteArray, mimeType: String? = null, displayName: String? = null): String? {
+        if (bytes.size < 16) return null
+        val codec = codecFromMimeOrName(mimeType, displayName)
+        return when {
+            bytes[0] == 0x66.toByte() && bytes[1] == 0x4C.toByte() && bytes[2] == 0x61.toByte() && bytes[3] == 0x43.toByte() ->
+                extractFlacIsrc(bytes)
+            bytes[0] == 'I'.code.toByte() && bytes[1] == 'D'.code.toByte() && bytes[2] == '3'.code.toByte() ->
+                extractId3v2Isrc(bytes)
+            codec == "AAC" || codec == "ALAC" || hasMp4Ftyp(bytes) ->
+                extractMp4Isrc(bytes)
+            else -> null
+        }
+    }
+
+    private fun extractFlacIsrc(bytes: ByteArray): String? {
+        var pos = 4
+        while (pos + 4 <= bytes.size) {
+            val header = bytes[pos].toInt() and 0xFF
+            val isLast = (header and 0x80) != 0
+            val blockType = header and 0x7F
+            val length = ((bytes[pos + 1].toInt() and 0xFF) shl 16) or
+                ((bytes[pos + 2].toInt() and 0xFF) shl 8) or
+                (bytes[pos + 3].toInt() and 0xFF)
+            pos += 4
+            if (length < 0 || pos + length > bytes.size) break
+            if (blockType == 4) { // VORBIS_COMMENT
+                parseVorbisCommentIsrc(bytes, pos, pos + length)?.let { return it }
+            }
+            pos += length
+            if (isLast) break
+        }
+        return null
+    }
+
+    private fun parseVorbisCommentIsrc(bytes: ByteArray, start: Int, end: Int): String? {
+        fun u32le(offset: Int): Int {
+            if (offset + 4 > end) return -1
+            return (bytes[offset].toInt() and 0xFF) or
+                ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
+                ((bytes[offset + 2].toInt() and 0xFF) shl 16) or
+                ((bytes[offset + 3].toInt() and 0xFF) shl 24)
+        }
+        var pos = start
+        val vendorLen = u32le(pos)
+        if (vendorLen < 0 || pos + 4 + vendorLen > end) return null
+        pos += 4 + vendorLen
+        val count = u32le(pos)
+        if (count < 0 || count > 4096) return null
+        pos += 4
+        repeat(count) {
+            val len = u32le(pos)
+            if (len < 0 || pos + 4 + len > end) return null
+            pos += 4
+            if (len in 5..64) {
+                val entry = String(bytes, pos, len, Charsets.UTF_8)
+                val eq = entry.indexOf('=')
+                if (eq > 0 && entry.substring(0, eq).equals("ISRC", ignoreCase = true)) {
+                    normalizeIsrc(entry.substring(eq + 1))?.let { return it }
+                }
+            }
+            pos += len
+        }
+        return null
+    }
+
+    private fun extractId3v2Isrc(bytes: ByteArray): String? {
+        if (bytes.size < 10) return null
+        val major = bytes[3].toInt() and 0xFF
+        if (major !in 3..4) return null
+        val flags = bytes[5].toInt() and 0xFF
+        val tagSize = synchsafe(bytes, 6)
+        if (tagSize <= 0) return null
+        val end = minOf(bytes.size, 10 + tagSize)
+        var pos = 10
+        // Skip extended header if present
+        if ((flags and 0x40) != 0 && pos + 4 <= end) {
+            val extSize = if (major == 4) synchsafe(bytes, pos) else u32be(bytes, pos)
+            if (extSize <= 0) return null
+            pos += extSize
+        }
+        while (pos + 10 <= end) {
+            if (bytes[pos] == 0.toByte()) break
+            val frameId = String(bytes, pos, 4, Charsets.ISO_8859_1)
+            val frameSize = if (major == 4) synchsafe(bytes, pos + 4) else u32be(bytes, pos + 4)
+            pos += 10
+            if (frameSize <= 0 || pos + frameSize > end) break
+            if (frameId == "TSRC" && frameSize >= 2) {
+                val text = decodeId3Text(bytes, pos, frameSize)
+                normalizeIsrc(text)?.let { return it }
+            }
+            pos += frameSize
+        }
+        return null
+    }
+
+    private fun decodeId3Text(bytes: ByteArray, offset: Int, length: Int): String {
+        val encoding = bytes[offset].toInt() and 0xFF
+        val payloadLen = length - 1
+        val start = offset + 1
+        if (payloadLen <= 0) return ""
+        val raw = when (encoding) {
+            1 -> String(bytes, start, payloadLen, Charsets.UTF_16)
+            2 -> String(bytes, start, payloadLen, Charsets.UTF_16BE)
+            3 -> String(bytes, start, payloadLen, Charsets.UTF_8)
+            else -> String(bytes, start, payloadLen, Charsets.ISO_8859_1)
+        }
+        return raw.substringBefore('\u0000').trim()
+    }
+
+    private fun hasMp4Ftyp(bytes: ByteArray): Boolean =
+        bytes.size >= 12 &&
+            bytes[4] == 'f'.code.toByte() && bytes[5] == 't'.code.toByte() &&
+            bytes[6] == 'y'.code.toByte() && bytes[7] == 'p'.code.toByte()
+
+    private fun extractMp4Isrc(bytes: ByteArray): String? {
+        // Look for "isrc" marker (case-insensitive) followed closely by a "data" atom payload.
+        val ascii = String(bytes, 0, bytes.size, Charsets.ISO_8859_1)
+        var idx = ascii.indexOf("isrc", ignoreCase = true)
+        while (idx >= 0) {
+            val windowEnd = minOf(bytes.size, idx + 80)
+            val dataAt = ascii.indexOf("data", idx + 4)
+            if (dataAt in (idx + 4) until windowEnd - 16) {
+                val atomLen = u32be(bytes, dataAt - 4)
+                val payloadStart = dataAt + 12
+                val payloadEnd = minOf(bytes.size, dataAt - 4 + atomLen)
+                if (atomLen in 20..80 && payloadEnd > payloadStart) {
+                    val value = String(bytes, payloadStart, payloadEnd - payloadStart, Charsets.UTF_8)
+                    normalizeIsrc(value)?.let { return it }
+                }
+            }
+            idx = ascii.indexOf("isrc", idx + 4, ignoreCase = true)
+        }
+        return null
+    }
+
+    private fun synchsafe(bytes: ByteArray, offset: Int): Int {
+        if (offset + 4 > bytes.size) return -1
+        return ((bytes[offset].toInt() and 0x7F) shl 21) or
+            ((bytes[offset + 1].toInt() and 0x7F) shl 14) or
+            ((bytes[offset + 2].toInt() and 0x7F) shl 7) or
+            (bytes[offset + 3].toInt() and 0x7F)
+    }
+
+    private fun u32be(bytes: ByteArray, offset: Int): Int {
+        if (offset + 4 > bytes.size) return -1
+        return ((bytes[offset].toInt() and 0xFF) shl 24) or
+            ((bytes[offset + 1].toInt() and 0xFF) shl 16) or
+            ((bytes[offset + 2].toInt() and 0xFF) shl 8) or
+            (bytes[offset + 3].toInt() and 0xFF)
+    }
+
     fun bitDepthFromPcmEncoding(encoding: Int): Int? = when (encoding) {
         AudioFormat.ENCODING_PCM_8BIT -> 8
         AudioFormat.ENCODING_PCM_16BIT -> 16
@@ -235,23 +407,53 @@ object LocalAudioProbe {
 
     fun cached(track: LocalTrack): LocalAudioInfo? = cache[cacheKey(track)]
 
-    /** Strictly read-only inspection of [track]'s audio codec, sample rate, bit depth, and bitrate. */
+    /** Strictly read-only inspection of [track]'s audio codec, sample rate, bit depth, bitrate, and header ISRC. */
     fun probe(context: Context, track: LocalTrack): LocalAudioInfo? {
         loadCache(context)
         val key = cacheKey(track)
-        cache[key]?.let { return it }
+        cache[key]?.takeIf { it.isrcChecked }?.let { return it }
 
+        val existing = cache[key]
         val hint = LocalAudioMetaParser.hintFromMediaStore(
             track.mimeType, track.displayName, track.sizeBytes, track.durationMs, track.bitrateBps,
         )
-        val probed = runCatching { readFlacHeader(context, track) }.getOrNull()
+        val base = existing
+            ?: runCatching { readFlacHeader(context, track) }.getOrNull()
             ?: runCatching { readViaExtractor(context, track, hint) }.getOrNull()
             ?: hint
+        val isrc = existing?.isrc ?: runCatching { readHeaderIsrc(context, track) }.getOrNull()
+        val probed = (base ?: hint)?.copy(isrc = isrc, isrcChecked = true)
+            ?: isrc?.let {
+                LocalAudioInfo(
+                    codec = LocalAudioMetaParser.codecFromMimeOrName(track.mimeType, track.displayName),
+                    mimeType = track.mimeType.orEmpty(),
+                    bytes = track.sizeBytes,
+                    isrc = it,
+                    isrcChecked = true,
+                )
+            }
         if (probed != null) {
             cache[key] = probed
             saveCache(context)
         }
         return probed
+    }
+
+    /** Reads at most [LocalAudioMetaParser.ISRC_HEADER_CAP_BYTES] from [track] strictly read-only for ISRC tags. */
+    private fun readHeaderIsrc(context: Context, track: LocalTrack): String? {
+        val buf = ByteArray(LocalAudioMetaParser.ISRC_HEADER_CAP_BYTES)
+        val read = context.contentResolver.openInputStream(track.uri)?.use { input ->
+            var total = 0
+            while (total < buf.size) {
+                val n = input.read(buf, total, buf.size - total)
+                if (n <= 0) break
+                total += n
+            }
+            total
+        } ?: return null
+        if (read < 16) return null
+        val slice = if (read == buf.size) buf else buf.copyOf(read)
+        return LocalAudioMetaParser.extractIsrcFromHeader(slice, track.mimeType, track.displayName)
     }
 
     private fun readFlacHeader(context: Context, track: LocalTrack): LocalAudioInfo? {

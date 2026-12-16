@@ -52,7 +52,7 @@ object LocalLibraryBridge {
         private set
     var preferLocalWhenBetter by mutableStateOf(true)
         private set
-    var preferLocalAlways by mutableStateOf(false)
+    var preferLocalAlways by mutableStateOf(true)
         private set
     var indexedCount by mutableIntStateOf(0)
         private set
@@ -85,7 +85,7 @@ object LocalLibraryBridge {
             val p = app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
             matchEnabled = p.getBoolean(KEY_MATCH_ENABLED, true)
             preferLocalWhenBetter = p.getBoolean(KEY_PREFER_LOCAL_BETTER, true)
-            preferLocalAlways = p.getBoolean(KEY_PREFER_LOCAL_ALWAYS, false)
+            preferLocalAlways = p.getBoolean(KEY_PREFER_LOCAL_ALWAYS, true)
             LocalAudioProbe.loadCache(app)
         }
         refreshAsync(app, force = false)
@@ -165,6 +165,42 @@ object LocalLibraryBridge {
                 losslessCount = lossless
                 version++
             }
+            // Gently fill missing ISRC header tags off the main thread for tracks not yet scanned.
+            probeMissingIsrcAsync(app, rebuilt.allTracks)
+        }
+    }
+
+    private val isrcBackfillRunning = AtomicBoolean(false)
+    private const val MAX_ISRC_PROBES_PER_REFRESH = 120
+
+    /**
+     * Incrementally extracts read-only header ISRC tags for local files not yet marked
+     * `isrcChecked`, capped per refresh so battery and I/O stay minimal.
+     */
+    private fun probeMissingIsrcAsync(app: Context, tracks: List<LocalTrack>) {
+        if (!matchEnabled || tracks.isEmpty()) return
+        if (!isrcBackfillRunning.compareAndSet(false, true)) return
+        scope.launch {
+            try {
+                val pending = tracks.asSequence()
+                    .filter { !it.isRadio && !it.speech && LocalAudioProbe.cached(it)?.isrcChecked != true }
+                    .take(MAX_ISRC_PROBES_PER_REFRESH)
+                    .toList()
+                if (pending.isEmpty()) return@launch
+                var foundAny = false
+                for (t in pending) {
+                    if (!matchEnabled) break
+                    val info = runCatching { LocalAudioProbe.probe(app, t) }.getOrNull()
+                    if (info?.isrc != null) foundAny = true
+                }
+                if (foundAny) {
+                    val rebuilt = LocalLibraryIndex.build(tracks) { t -> LocalAudioProbe.cached(t) }
+                    index = rebuilt
+                    bumpVersionDebounced()
+                }
+            } finally {
+                isrcBackfillRunning.set(false)
+            }
         }
     }
 
@@ -188,14 +224,20 @@ object LocalLibraryBridge {
         }
     }
 
-    /** Finds a matching file in the user's Local Library for streaming track [song]. */
-    fun localMatch(song: SongsModel): LocalLibraryMatch? {
+    /** Finds a matching file in the user's Local Library for streaming track [song], prioritizing ISRC. */
+    fun localMatch(song: SongsModel, isrc: String? = null): LocalLibraryMatch? {
         if (!matchEnabled) return null
-        val hit = LocalLibraryIndex.match(song, index) ?: return null
+        val resolvedIsrc = isrc ?: runCatching { com.music.spotui.extensions.Extensions.cachedIsrc(song.spotifyTrackId) }.getOrNull()
+        val hit = LocalLibraryIndex.match(song, index, isrc = resolvedIsrc) ?: return null
         if (song.spotifyTrackId.isNotBlank()) {
             uriToSpotifyId[hit.track.uri.toString()] = song.spotifyTrackId
         }
         return hit
+    }
+
+    /** Removes a stale URI mapping (e.g. a local file deleted from disk before playback). */
+    fun forgetUri(uri: String) {
+        uriToSpotifyId.remove(uri)
     }
 
     /** Looks up a Spotify track id when a matched local file is currently playing. */
@@ -277,15 +319,19 @@ object LocalLibraryBridge {
      * Returns the user's untouched local file (with streaming metadata/art filling any missing
      * tags) whenever [song] should resolve to Local Files as an audio source.
      */
-    fun playbackLocalTrack(song: SongsModel): LocalTrack? {
+    fun playbackLocalTrack(song: SongsModel, isrc: String? = null): LocalTrack? {
         val ctx = runCatching { Graph.app }.getOrNull() ?: return null
         if (!matchEnabled || song.title.isBlank()) return null
         val offline = !com.music.spotui.data.offline.OfflineStore.isOnline(ctx)
         val dataSaver = com.music.spotui.data.DataSaver.active
-        if (!shouldPlayLocal(ctx, song, offline = offline, dataSaver = dataSaver)) return null
-        val hit = localMatch(song) ?: return null
-        val local = hit.track
-        return local.copy(
+        if (!shouldPlayLocal(ctx, song, offline = offline, dataSaver = dataSaver, isrc = isrc)) return null
+        val hit = localMatch(song, isrc = isrc) ?: return null
+        return toPlaybackLocalTrack(song, hit.track)
+    }
+
+    /** Merges catalog metadata/artwork onto a matched untouched local file without modifying the file. */
+    fun toPlaybackLocalTrack(song: SongsModel, local: LocalTrack): LocalTrack =
+        local.copy(
             title = local.title.ifBlank { song.title },
             artist = local.artist.ifBlank { song.singer },
             album = local.album.ifBlank { song.album },
@@ -293,7 +339,6 @@ object LocalLibraryBridge {
                 ?: song.coverUri.takeIf { it.isNotBlank() }?.let(android.net.Uri::parse)
                 ?: local.artUri,
         )
-    }
 
     /**
      * Decides whether [song] should play from its matching local file instead of streaming.
@@ -305,8 +350,9 @@ object LocalLibraryBridge {
         song: SongsModel,
         offline: Boolean,
         dataSaver: Boolean,
+        isrc: String? = null,
     ): Boolean {
-        val hit = localMatch(song) ?: return false
+        val hit = localMatch(song, isrc = isrc) ?: return false
         val choice = trackChoice(context, song.spotifyTrackId)
         if (choice == LocalSourceChoice.LOCAL) return true
         if (choice == LocalSourceChoice.STREAMING && !offline && !dataSaver) return false

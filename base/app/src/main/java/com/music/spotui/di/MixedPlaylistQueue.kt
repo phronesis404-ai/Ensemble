@@ -21,6 +21,15 @@ internal class MixedQueuePlan(
 
     fun current(): SongsModel? = entries.getOrNull(index)
 
+    fun peekNext(repeatMode: Int): SongsModel? {
+        if (entries.isEmpty()) return null
+        return when {
+            index + 1 < entries.size -> entries[index + 1]
+            repeatMode == 1 -> entries[0]
+            else -> null
+        }
+    }
+
     fun upcoming(): List<SongsModel> =
         if (index + 1 < entries.size) entries.subList(index + 1, entries.size) else emptyList()
 
@@ -118,6 +127,8 @@ object MixedPlaylistQueue {
     @Volatile private var lastAdvancedKey: String = ""
 
     val active: Boolean get() = plan != null
+
+    fun peekNext(): SongsModel? = plan?.peekNext(SongPlayer.repeatMode.value)
 
     fun isMixed(tracks: List<SongsModel>): Boolean = MixedQueuePlan.isMixed(tracks)
 
@@ -268,6 +279,7 @@ object MixedPlaylistQueue {
                 spotifyRunUris = emptySet()
                 sawPlayingCurrentSpotify = false
                 val localTrack = deviceFiles[entry.url]
+                    ?: entry.spotifyTrackId.takeIf { it.isNotBlank() }?.let(NextTrackPreloader::consumePreparedLocal)
                 if (localTrack == null) {
                     dispatching = false
                     if (!step(forward = true)) clear()

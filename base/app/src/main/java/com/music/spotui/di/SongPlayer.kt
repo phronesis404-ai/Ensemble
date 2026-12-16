@@ -321,6 +321,14 @@ object SongPlayer {
             }
         }
         scope.launch { api.player.queue.collect { q -> if (acceptsSessionUpdates()) applyQueue(q) } }
+        // Immediately notify preloader when Spotify/DJ queue changes (reorder, remove, Zeek refill/regeneration).
+        scope.launch {
+            androidx.compose.runtime.snapshotFlow {
+                _queue.value.let { (it.queued + it.nextUp).firstOrNull()?.let { q -> q.song.spotifyTrackId.ifBlank { q.uri } }.orEmpty() }
+            }.collect {
+                if (!LocalPlayer.active.value) main.post { checkPreload() }
+            }
+        }
         // Android Auto's queue follows the one on screen (Spotify's or the local player's), sent
         // only when it changes: the position reports never reach it.
         scope.launch {
@@ -583,6 +591,7 @@ object SongPlayer {
         wantPlayingUntil = 0L; wantPausedUntil = 0L
         // Its own end puts nothing back on screen: the seq it ends with is no longer the last.
         seekSeq++; seekJob?.cancel(); seekUntil = 0L; seekUri = ""
+        NextTrackPreloader.reset()
         stateSeen = false
         playing = false; bufferingState.value = false; adState.value = false; durationMs = 0L; positionMs = 0L
         currentTrackId = ""; currentContextUri = ""
@@ -935,6 +944,18 @@ object SongPlayer {
         pushNotification(song, liked)
         saveLastTrack(song, uri, liked, effectiveContextUri, effectiveContextName, queue = spotifyQueueOf(id))
         trackListen(uri, song, com.music.spotui.data.local.ListenHistory.Source.SPOTIFY, playing)
+        if (!LocalPlayer.active.value && !adState.value) {
+            val nextSong = if (repeatMode.value == LocalRepeat.ONE) null
+                else _nowPlaying.value.next ?: _queue.value.let { it.queued + it.nextUp }.firstOrNull()?.song
+            NextTrackPreloader.onSpotifyState(
+                isPlaying = playing,
+                currentTrackId = id,
+                positionMs = getCurrentPosition(),
+                durationMs = durationMs,
+                nextSong = nextSong,
+                remoteDevice = _activeDevice.value != null,
+            )
+        }
         // A song never asked about (the one restored at launch is not a change): its state is asked
         // once, not read as "not liked" until the next song. A failed ask is not repeated by every state.
         if (!trackChanged && library[uri] == null) refreshCurrentLiked(fromState = true)
@@ -2090,6 +2111,21 @@ object SongPlayer {
      * the main thread): they had nothing, the engine goes on. False: the engine goes on as usual.
      * Going [forward] off a song of the local queue, the song after it there is asked, not the engine's.
      */
+    /** Public wakeup hook invoked by [NextTrackPreloader]'s scheduled remaining-time poll for Spotify playback. */
+    internal fun checkPreload() {
+        if (LocalPlayer.active.value || adState.value) return
+        val nextSong = if (repeatMode.value == com.music.spotui.di.LocalRepeat.ONE) null
+            else _nowPlaying.value.next ?: _queue.value.let { it.queued + it.nextUp }.firstOrNull()?.song
+        NextTrackPreloader.onSpotifyState(
+            isPlaying = playing,
+            currentTrackId = currentTrackId,
+            positionMs = getCurrentPosition(),
+            durationMs = durationMs,
+            nextSong = nextSong,
+            remoteDevice = _activeDevice.value != null,
+        )
+    }
+
     private fun backToExtensions(
         asked: SongsModel, leftId: String, songs: List<SongsModel>, forward: Boolean = true,
         spotifyFirst: Boolean = true, fallback: () -> Unit,
@@ -2097,6 +2133,46 @@ object SongPlayer {
         val target = fallbackRest?.takeIf { forward && it.first == leftId }?.second?.firstOrNull() ?: asked
         val id = target.spotifyTrackId
         val remote = _activeDevice.value != null || routing || LocalPlayer.active.value
+        // If preloading already verified a Local Library match for this track, hand off immediately
+        // with zero network wait or metadata scan, keeping the remaining queue intact.
+        if (!remote && id.isNotBlank() && forward) {
+            val preparedLocal = NextTrackPreloader.consumePreparedLocal(id)
+            if (preparedLocal != null) {
+                val ctx = _nowPlaying.value.contextUri
+                val local = fallbackRest?.takeIf { it.first == leftId }?.let { (_, rest, name) ->
+                    com.music.spotui.extensions.AudioRoute.resumeList(rest, id)?.let { it to name }
+                }
+                val name = local?.second ?: knownContextName(ctx)
+                val routeList = local?.first ?: songs
+                val hasExt = com.music.spotui.extensions.Extensions.hasAudioSource()
+                val queueRest = routeList
+                    .filter { it.spotifyTrackId.isNotBlank() && it.spotifyTrackId != id }
+                    .filter {
+                        hasExt ||
+                            com.music.spotui.data.offline.OfflineStore.isDownloaded(it.spotifyTrackId) ||
+                            com.music.spotui.data.local.LocalLibraryBridge.playbackLocalTrack(it) != null
+                    }
+                    .map(com.music.spotui.extensions.ExtensionAudio::localTrack)
+                AppLog.d("preload: instant local handoff for ${target.title}")
+                LocalPlayer.play(
+                    listOf(preparedLocal) + queueRest,
+                    0,
+                    shuffle = isShuffleOn(),
+                    context = name.ifBlank { target.album },
+                    contextUri = ctx,
+                    continues = hasExt,
+                )
+                return true
+            }
+            // If preloading already exhausted local + extensions with no hit, avoid blocking transition on dead providers.
+            if (NextTrackPreloader.isPreparedSpotifyFallback(id)) {
+                spotifyFallbackId = id
+                fallbackRest = fallbackRest?.takeIf { it.first == leftId }?.let { (_, rest, n) ->
+                    com.music.spotui.extensions.AudioRoute.resumeList(rest, id)?.let { Triple(id, it.drop(1), n) }
+                }
+                return false
+            }
+        }
         if (!com.music.spotui.extensions.AudioRoute.backFromFallback(spotifyFallbackId, leftId, id,
                 com.music.spotui.extensions.Extensions.hasAudioSource(), remote)) return false
         if (id in spotifyPlayed || com.music.spotui.extensions.Extensions.missedLately(id)) {

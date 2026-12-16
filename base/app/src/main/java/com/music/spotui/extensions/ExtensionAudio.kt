@@ -239,8 +239,9 @@ object ExtensionAudio {
      * For the player's data source: the audio of a `myspoti-ext:` item, or null. Blocks.
      * [again]: the answer kept is dropped and the extensions are asked anew (its address was refused).
      * [ahead]: asked before the song plays (the extension is told so).
+     * [graceMs]: optional grace window for higher-priority providers during preloading.
      */
-    fun resolve(u: Uri, again: Boolean = false, ahead: Boolean = false): AudioStream? {
+    fun resolve(u: Uri, again: Boolean = false, ahead: Boolean = false, graceMs: Long? = null): AudioStream? {
         Saved.load()
         val key = u.lastPathSegment.orEmpty()
         if (again) {
@@ -258,7 +259,40 @@ object ExtensionAudio {
         val mine = java.util.concurrent.CompletableFuture<AudioStream?>()
         asking[key] = mine
         return try {
-            Extensions.audioBlocking(track(u), ahead)?.also { keep(key, it) }.also { mine.complete(it) }
+            Extensions.audioBlocking(track(u), ahead, graceMs)?.also { keep(key, it) }.also { mine.complete(it) }
+        } catch (t: Throwable) {
+            mine.complete(null); throw t
+        } finally {
+            asking.remove(key, mine)
+        }
+    }
+
+    /** Suspends to resolve [u] (deduplicated against in-flight requests, caching fresh answers). */
+    suspend fun resolveAsync(u: Uri, ahead: Boolean = true, graceMs: Long? = null): AudioStream? =
+        withContext(Dispatchers.IO) { resolve(u, ahead = ahead, graceMs = graceMs) }
+
+    /** Suspends to resolve a [SongsModel] via the audio-source extensions (used by [NextTrackPreloader]). */
+    suspend fun resolveSongAhead(s: SongsModel, isrc: String? = null, graceMs: Long? = null): AudioStream? {
+        if (s.spotifyTrackId.isBlank()) return null
+        Saved.load()
+        val key = s.spotifyTrackId
+        known[key]?.takeIf { it.fresh }?.let { return it.stream }
+        asking[key]?.let { pending ->
+            runCatching {
+                withTimeoutOrNull(Extensions.AUDIO_MS) {
+                    withContext(Dispatchers.IO) { pending.get(Extensions.AUDIO_MS, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                }
+            }.getOrNull()?.let { return it }
+        }
+        val mine = java.util.concurrent.CompletableFuture<AudioStream?>()
+        asking[key] = mine
+        return try {
+            val info = Extensions.trackInfo(
+                key, s.title, s.singer, s.album, s.durationMs.toLong(), s.coverUri,
+            ).let { if (!isrc.isNullOrBlank()) it.copy(isrc = isrc) else it }
+            Extensions.audio(info, timeoutMs = Extensions.AUDIO_MS, ahead = true, graceMs = graceMs)
+                ?.also { keep(key, it) }
+                .also { mine.complete(it) }
         } catch (t: Throwable) {
             mine.complete(null); throw t
         } finally {

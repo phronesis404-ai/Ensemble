@@ -166,4 +166,94 @@ class LocalLibraryMatcherTest {
         assertTrue(mp3High.beatsStreaming(StreamingQuality.VERY_HIGH))
         assertEquals("MP3 · 320 kbps", mp3High.summaryLabel())
     }
+
+    @Test fun matchesByIsrcEvenWithDifferentMetadataAndPicksHighestQuality() {
+        val mp3 = local(10, "Localized Title", "Other Script Artist", "Album A", 210_000L, mime = "audio/mpeg", displayName = "t.mp3", bitrateBps = 192_000)
+            .copy(isrc = "US-UM7-17-03861")
+        val flac = local(11, "Another Localized Name", "Different Alias", "Album A", 210_500L, mime = "audio/flac", displayName = "t.flac")
+            .copy(isrc = "usum71703861")
+        val index = LocalLibraryIndex.build(listOf(mp3, flac))
+
+        val hit = LocalLibraryIndex.match(
+            song("s-isrc", "Original English Title", "Canonical Artist", "Album A", 210_000),
+            index,
+            isrc = "USUM71703861",
+        )
+        assertNotNull(hit)
+        assertEquals(11L, hit!!.track.id)
+        assertEquals(LocalMatchMethod.ISRC, hit.method)
+        assertEquals(100, hit.score)
+    }
+
+    @Test fun rejectsConflictingIsrcAndTruncatedIsrcRip() {
+        val wrongIsrc = local(20, "Dreams", "Fleetwood Mac", "Rumours", 257_000L).copy(isrc = "GBAAA0000001")
+        val truncated = local(21, "Time", "Pink Floyd", "Dark Side", 120_000L).copy(isrc = "GBAYE7300007")
+        val index = LocalLibraryIndex.build(listOf(wrongIsrc, truncated))
+
+        assertNull(LocalLibraryIndex.match(song("d", "Dreams", "Fleetwood Mac", "Rumours", 257_000), index, isrc = "USRH10400002"))
+        assertNull(LocalLibraryIndex.match(song("t", "Time", "Pink Floyd", "Dark Side", 413_000), index, isrc = "GBAYE7300007"))
+    }
+
+    @Test fun rejectsTitleOnlyMatchesAndMissingDurationWithoutAlbum() {
+        val noArtist = local(30, "Home", "", "", 200_000L)
+        val withArtistNoDur = local(31, "Intro", "The xx", "", 0L)
+        val withArtistAndAlbum = local(32, "Intro", "The xx", "xx", 0L)
+        val index = LocalLibraryIndex.build(listOf(noArtist, withArtistNoDur, withArtistAndAlbum))
+
+        assertNull(LocalLibraryIndex.match(song("a", "Home", "Edward Sharpe", "", 200_000), index))
+        assertNull(LocalLibraryIndex.match(song("b", "Home", "", "", 200_000), index))
+        assertNull(LocalLibraryIndex.match(song("c", "Intro", "The xx", "", 127_000), index))
+        val albumVerified = LocalLibraryIndex.match(song("d", "Intro", "The xx", "xx", 127_000), index)
+        assertNotNull(albumVerified)
+        assertEquals(32L, albumVerified!!.track.id)
+        assertEquals(LocalMatchMethod.METADATA, albumVerified.method)
+    }
+
+    @Test fun extractsIsrcFromFlacVorbisCommentId3AndMp4Headers() {
+        // FLAC with STREAMINFO (skipped) + Vorbis comment block containing ISRC=USUM71703861
+        val comment = "ISRC=US-UM7-17-03861".toByteArray(Charsets.UTF_8)
+        val vendor = "Lavf".toByteArray(Charsets.UTF_8)
+        val vorbisLen = 4 + vendor.size + 4 + 4 + comment.size
+        val flac = ByteArray(4 + 4 + 34 + 4 + vorbisLen)
+        flac[0] = 'f'.code.toByte(); flac[1] = 'L'.code.toByte(); flac[2] = 'a'.code.toByte(); flac[3] = 'C'.code.toByte()
+        flac[4] = 0; flac[7] = 34 // STREAMINFO (not last)
+        val vOff = 42
+        flac[vOff] = 0x84.toByte() // last=1, type=4 (VORBIS_COMMENT)
+        flac[vOff + 1] = ((vorbisLen ushr 16) and 0xFF).toByte()
+        flac[vOff + 2] = ((vorbisLen ushr 8) and 0xFF).toByte()
+        flac[vOff + 3] = (vorbisLen and 0xFF).toByte()
+        var p = vOff + 4
+        flac[p] = vendor.size.toByte(); p += 4
+        System.arraycopy(vendor, 0, flac, p, vendor.size); p += vendor.size
+        flac[p] = 1; p += 4 // 1 comment
+        flac[p] = comment.size.toByte(); p += 4
+        System.arraycopy(comment, 0, flac, p, comment.size)
+        assertEquals("USUM71703861", LocalAudioMetaParser.extractIsrcFromHeader(flac, "audio/flac", "a.flac"))
+
+        // MP3 ID3v2.4 with TSRC frame
+        val tsrcPayload = byteArrayOf(3) + "GBAYE0601498".toByteArray(Charsets.UTF_8)
+        val tagSize = 10 + tsrcPayload.size
+        val mp3 = ByteArray(10 + tagSize)
+        mp3[0] = 'I'.code.toByte(); mp3[1] = 'D'.code.toByte(); mp3[2] = '3'.code.toByte()
+        mp3[3] = 4; mp3[4] = 0; mp3[5] = 0
+        mp3[9] = tagSize.toByte()
+        System.arraycopy("TSRC".toByteArray(Charsets.ISO_8859_1), 0, mp3, 10, 4)
+        mp3[17] = tsrcPayload.size.toByte()
+        System.arraycopy(tsrcPayload, 0, mp3, 20, tsrcPayload.size)
+        assertEquals("GBAYE0601498", LocalAudioMetaParser.extractIsrcFromHeader(mp3, "audio/mpeg", "b.mp3"))
+
+        // MP4/M4A with ftyp + isrc + data atom
+        val isrcVal = "USRC17607839".toByteArray(Charsets.UTF_8)
+        val dataAtomLen = 16 + isrcVal.size
+        val mp4 = ByteArray(12 + 4 + 4 + dataAtomLen)
+        mp4[4] = 'f'.code.toByte(); mp4[5] = 't'.code.toByte(); mp4[6] = 'y'.code.toByte(); mp4[7] = 'p'.code.toByte()
+        System.arraycopy("isrc".toByteArray(Charsets.ISO_8859_1), 0, mp4, 12, 4)
+        mp4[19] = dataAtomLen.toByte()
+        System.arraycopy("data".toByteArray(Charsets.ISO_8859_1), 0, mp4, 20, 4)
+        System.arraycopy(isrcVal, 0, mp4, 32, isrcVal.size)
+        assertEquals("USRC17607839", LocalAudioMetaParser.extractIsrcFromHeader(mp4, "audio/mp4", "c.m4a"))
+
+        // Invalid / garbage header returns null
+        assertNull(LocalAudioMetaParser.extractIsrcFromHeader(ByteArray(32), "audio/flac", "x.flac"))
+    }
 }

@@ -43,6 +43,8 @@ data class LocalTrack(
     val dateModifiedSec: Long = 0L,
     /** MediaStore display file name, e.g. "01 - Track.flac" (empty when unknown). */
     val displayName: String = "",
+    /** Normalized 12-char ISRC read strictly read-only from file header tags, when available. */
+    val isrc: String? = null,
 )
 
 /** The device's music files, read through MediaStore (no file access beyond audio). */
