@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -74,7 +75,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.ensemble.zeekvoice.CommentaryFrequency
@@ -163,13 +166,14 @@ fun ZeekVoiceStudioSheet(
         Column(
             Modifier
                 .fillMaxWidth()
+                .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding(),
         ) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
@@ -192,6 +196,7 @@ fun ZeekVoiceStudioSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                Spacer(Modifier.width(8.dp))
                 Switch(
                     checked = enabled,
                     onCheckedChange = { controller.setEnabled(it) },
@@ -202,17 +207,18 @@ fun ZeekVoiceStudioSheet(
                         uncheckedBorderColor = VsBorder,
                     ),
                 )
+                Spacer(Modifier.width(4.dp))
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Rounded.Close, "Close", tint = VsMuted)
                 }
             }
 
-            HorizontalDivider(color = VsBorder, modifier = Modifier.padding(top = 6.dp))
+            HorizontalDivider(color = VsBorder)
 
             LazyColumn(
                 modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 item(key = "selected-card") {
                     ActiveVoiceCard(
@@ -252,10 +258,10 @@ fun ZeekVoiceStudioSheet(
                             fontWeight = FontWeight.SemiBold,
                             letterSpacing = 0.8.sp,
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
                         Row(
                             Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             CommentaryFrequency.entries.forEach { freq ->
                                 val selected = freq == frequency
@@ -267,19 +273,26 @@ fun ZeekVoiceStudioSheet(
                                     color = if (selected) VsAccent else VsRaised,
                                     border = BorderStroke(1.dp, if (selected) VsAccentLight else VsBorder),
                                 ) {
-                                    Text(
-                                        freq.displayName,
-                                        color = if (selected) Color.White else VsText,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        modifier = Modifier.padding(vertical = 8.dp),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 6.dp, vertical = 10.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            freq.displayName,
+                                            color = if (selected) Color.White else VsText,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                         }
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(8.dp))
                         Text(frequency.description, color = VsMuted, fontSize = 12.sp)
                     }
                 }
@@ -485,6 +498,7 @@ private fun ActiveVoiceCard(
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = 0.8.sp,
                 )
+                Spacer(Modifier.height(2.dp))
                 Text(
                     voiceName,
                     color = VsText,
@@ -493,6 +507,7 @@ private fun ActiveVoiceCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(Modifier.height(6.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -503,11 +518,12 @@ private fun ActiveVoiceCard(
                     if (synthesizing) StatusChip("Generating…", VsAccentLight)
                 }
             }
+            Spacer(Modifier.width(12.dp))
             if (speaking || synthesizing) {
                 OutlinedButton(
                     onClick = onStop,
                     border = BorderStroke(1.dp, VsBorder),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 ) {
                     Icon(Icons.Rounded.Stop, null, tint = VsText, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
@@ -517,7 +533,7 @@ private fun ActiveVoiceCard(
                 Button(
                     onClick = onHear,
                     colors = ButtonDefaults.buttonColors(containerColor = VsAccent),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
@@ -527,12 +543,24 @@ private fun ActiveVoiceCard(
         }
 
         if (!lastError.isNullOrBlank()) {
-            Spacer(Modifier.height(8.dp))
-            Text(lastError, color = VsWarn, fontSize = 12.sp)
+            Spacer(Modifier.height(10.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                color = VsWarn.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, VsWarn.copy(alpha = 0.35f)),
+            ) {
+                Text(
+                    lastError,
+                    color = VsWarn,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
         }
 
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             VoiceStyle.entries.forEach { preset ->
                 val selected = preset == style
                 Surface(
@@ -543,23 +571,33 @@ private fun ActiveVoiceCard(
                     color = if (selected) VsAccent else VsRaised,
                     border = BorderStroke(1.dp, if (selected) VsAccentLight else VsBorder),
                 ) {
-                    Text(
-                        preset.displayName,
-                        color = if (selected) Color.White else VsText,
-                        fontSize = 12.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        modifier = Modifier.padding(vertical = 6.dp),
-                    )
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 9.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            preset.displayName,
+                            color = if (selected) Color.White else VsText,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         SliderRow(
             label = "Pace",
             valueLabel = String.format(Locale.US, "%.2f×", rate),
             value = rate,
             range = VoiceRepository.MIN_RATE..VoiceRepository.MAX_RATE,
+            labelWidth = 46.dp,
             onChange = onRate,
         )
         SliderRow(
@@ -567,6 +605,7 @@ private fun ActiveVoiceCard(
             valueLabel = String.format(Locale.US, "%.2f×", pitch),
             value = pitch,
             range = VoiceRepository.MIN_PITCH..VoiceRepository.MAX_PITCH,
+            labelWidth = 46.dp,
             onChange = onPitch,
         )
     }
@@ -587,10 +626,10 @@ private fun ProviderSelectorCard(
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.8.sp,
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         Row(
             Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             TtsProvider.entries.forEach { option ->
                 val active = option == selected
@@ -603,7 +642,9 @@ private fun ProviderSelectorCard(
                     border = BorderStroke(1.dp, if (active) VsAccentLight else VsBorder),
                 ) {
                     Column(
-                        Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp, horizontal = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Icon(
@@ -612,12 +653,13 @@ private fun ProviderSelectorCard(
                             tint = if (active) Color.White else VsAccentLight,
                             modifier = Modifier.size(16.dp),
                         )
-                        Spacer(Modifier.height(3.dp))
+                        Spacer(Modifier.height(4.dp))
                         Text(
                             option.shortLabel,
                             color = if (active) Color.White else VsText,
                             fontSize = 12.sp,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -625,11 +667,11 @@ private fun ProviderSelectorCard(
                 }
             }
         }
-        Spacer(Modifier.height(6.dp))
-        Text(selected.subtitle, color = VsMuted, fontSize = 12.sp)
-        Spacer(Modifier.height(10.dp))
-        HorizontalDivider(color = VsBorder)
         Spacer(Modifier.height(8.dp))
+        Text(selected.subtitle, color = VsMuted, fontSize = 12.sp)
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider(color = VsBorder)
+        Spacer(Modifier.height(10.dp))
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -641,13 +683,14 @@ private fun ProviderSelectorCard(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                 )
+                Spacer(Modifier.height(2.dp))
                 Text(
                     "Switch between Edge TTS and Éist if one fails. Never silently drops to offline TTS.",
                     color = VsMuted,
                     fontSize = 11.sp,
                 )
             }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(12.dp))
             Switch(
                 checked = autoFallbackOnline,
                 onCheckedChange = onToggleFallback,
@@ -684,7 +727,7 @@ private fun SystemSectionHeader(
                 Icon(Icons.Rounded.Refresh, "Refresh", tint = VsMuted, modifier = Modifier.size(18.dp))
             }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         LanguageFilterRow(languages, selectedFilter, onFilter)
     }
 }
@@ -718,12 +761,13 @@ private fun EdgeSettingsCard(
                 }
             }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         SliderRow(
             label = "Edge rate",
             valueLabel = EdgeTtsSettings.formatRatePercent(settings.ratePercent),
             value = settings.ratePercent.toFloat(),
             range = EdgeTtsSettings.MIN_RATE_PERCENT.toFloat()..EdgeTtsSettings.MAX_RATE_PERCENT.toFloat(),
+            labelWidth = 64.dp,
             onChange = { onUpdate(settings.copy(ratePercent = it.toInt())) },
         )
         SliderRow(
@@ -731,9 +775,10 @@ private fun EdgeSettingsCard(
             valueLabel = EdgeTtsSettings.formatPitchHz(settings.pitchHz),
             value = settings.pitchHz.toFloat(),
             range = EdgeTtsSettings.MIN_PITCH_HZ.toFloat()..EdgeTtsSettings.MAX_PITCH_HZ.toFloat(),
+            labelWidth = 64.dp,
             onChange = { onUpdate(settings.copy(pitchHz = it.toInt())) },
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(8.dp))
         LanguageFilterRow(languages, selectedLang, onFilterLang)
     }
 }
@@ -917,7 +962,7 @@ private fun VoiceOptionRow(
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -937,10 +982,12 @@ private fun VoiceOptionRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            Spacer(Modifier.width(8.dp))
             IconButton(onClick = onPreview, modifier = Modifier.size(34.dp)) {
                 Icon(Icons.Rounded.PlayArrow, "Preview", tint = VsAccentLight, modifier = Modifier.size(18.dp))
             }
             if (selected) {
+                Spacer(Modifier.width(4.dp))
                 Box(
                     Modifier
                         .size(22.dp)
@@ -961,10 +1008,18 @@ private fun SliderRow(
     valueLabel: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
+    labelWidth: Dp = 64.dp,
     onChange: (Float) -> Unit,
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = VsMuted, fontSize = 11.sp, modifier = Modifier.width(68.dp))
+        Text(
+            label,
+            color = VsMuted,
+            fontSize = 11.sp,
+            modifier = Modifier.width(labelWidth),
+            maxLines = 1,
+        )
+        Spacer(Modifier.width(8.dp))
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = onChange,
@@ -976,10 +1031,12 @@ private fun SliderRow(
             ),
             modifier = Modifier.weight(1f),
         )
+        Spacer(Modifier.width(8.dp))
         Text(
             valueLabel,
             color = VsText,
             fontSize = 11.sp,
+            textAlign = TextAlign.End,
             modifier = Modifier.width(46.dp),
             maxLines = 1,
         )
@@ -997,7 +1054,7 @@ private fun StatusChip(label: String, color: Color) {
             color = color,
             fontSize = 10.sp,
             fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             maxLines = 1,
         )
     }
@@ -1018,6 +1075,6 @@ private fun StudioCard(content: @Composable ColumnScope.() -> Unit) {
         color = VsCard,
         border = BorderStroke(1.dp, VsBorder),
     ) {
-        Column(Modifier.padding(14.dp), content = content)
+        Column(Modifier.padding(16.dp), content = content)
     }
 }

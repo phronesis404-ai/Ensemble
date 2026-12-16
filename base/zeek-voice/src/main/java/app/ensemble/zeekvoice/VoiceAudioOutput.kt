@@ -8,6 +8,8 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.MediaPlayer
+import android.os.Handler
+import android.os.Looper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -19,6 +21,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.math.min
 
@@ -31,9 +34,10 @@ class VoiceAudioOutput(
     private val duckCallback: (Float) -> Unit = {},
 ) {
     private val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val playMutex = Mutex()
     @Volatile private var activeTrack: AudioTrack? = null
-    @Volatile private var activeMediaPlayer: MediaPlayer? = null
+    private val activeMediaPlayer = AtomicReference<MediaPlayer?>(null)
     @Volatile private var stopRequested = false
 
     private val speechAttributes = AudioAttributes.Builder()
@@ -138,53 +142,60 @@ class VoiceAudioOutput(
         }
     }
 
-    private suspend fun playMediaFileLocked(file: File): Result<Unit> = suspendCancellableCoroutine { cont ->
-        val player = MediaPlayer()
-        activeMediaPlayer = player
+    private suspend fun playMediaFileLocked(file: File): Result<Unit> =
+        withContext(Dispatchers.Main.immediate) {
+            suspendCancellableCoroutine { cont ->
+                val player = MediaPlayer()
+                activeMediaPlayer.set(player)
 
-        fun cleanup() {
-            activeMediaPlayer = null
-            runCatching { player.stop() }
-            runCatching { player.release() }
-        }
+                fun cleanup() {
+                    if (activeMediaPlayer.compareAndSet(player, null)) {
+                        runOnMain {
+                            runCatching {
+                                if (player.isPlaying) player.stop()
+                            }
+                            runCatching { player.reset() }
+                            runCatching { player.release() }
+                        }
+                    }
+                }
 
-        player.setAudioAttributes(speechAttributes)
-        player.setOnPreparedListener { mp ->
-            if (stopRequested || !cont.isActive) {
-                cleanup()
-                if (cont.isActive) cont.resume(Result.success(Unit))
-                return@setOnPreparedListener
+                player.setAudioAttributes(speechAttributes)
+                player.setOnPreparedListener { mp ->
+                    if (stopRequested || !cont.isActive) {
+                        cleanup()
+                        if (cont.isActive) cont.resume(Result.success(Unit))
+                        return@setOnPreparedListener
+                    }
+                    runCatching { mp.start() }.onFailure { err ->
+                        cleanup()
+                        if (cont.isActive) cont.resume(Result.failure(err))
+                    }
+                }
+                player.setOnCompletionListener {
+                    cleanup()
+                    if (cont.isActive) cont.resume(Result.success(Unit))
+                }
+                player.setOnErrorListener { _, what, extra ->
+                    cleanup()
+                    if (cont.isActive) {
+                        cont.resume(Result.failure(IllegalStateException("Audio playback failed ($what/$extra).")))
+                    }
+                    true
+                }
+                cont.invokeOnCancellation {
+                    stopRequested = true
+                    cleanup()
+                }
+                try {
+                    player.setDataSource(file.absolutePath)
+                    player.prepareAsync()
+                } catch (t: Throwable) {
+                    cleanup()
+                    if (cont.isActive) cont.resume(Result.failure(t))
+                }
             }
-            runCatching { mp.start() }.onFailure { err ->
-                cleanup()
-                if (cont.isActive) cont.resume(Result.failure(err))
-            }
         }
-        player.setOnCompletionListener {
-            cleanup()
-            if (cont.isActive) cont.resume(Result.success(Unit))
-        }
-        player.setOnErrorListener { _, what, extra ->
-            cleanup()
-            if (cont.isActive) {
-                cont.resume(Result.failure(IllegalStateException("Audio playback failed ($what/$extra).")))
-            }
-            true
-        }
-        cont.invokeOnCancellation {
-            stopRequested = true
-            cleanup()
-        }
-        try {
-            FileInputStream(file).use { fis ->
-                player.setDataSource(fis.fd)
-            }
-            player.prepareAsync()
-        } catch (t: Throwable) {
-            cleanup()
-            if (cont.isActive) cont.resume(Result.failure(t))
-        }
-    }
 
     /** Streams raw 16-bit LE mono PCM from disk in 8 KB chunks without allocating the whole file. */
     private suspend fun playPcm16FileLocked(file: File, sampleRate: Int): Result<Unit> = withContext(Dispatchers.IO) {
@@ -241,13 +252,25 @@ class VoiceAudioOutput(
             activeTrack?.pause()
             activeTrack?.flush()
         }
-        runCatching {
-            val mp = activeMediaPlayer
-            activeMediaPlayer = null
-            mp?.stop()
-            mp?.release()
+        val mp = activeMediaPlayer.getAndSet(null)
+        if (mp != null) {
+            runOnMain {
+                runCatching {
+                    if (mp.isPlaying) mp.stop()
+                }
+                runCatching { mp.reset() }
+                runCatching { mp.release() }
+            }
         }
         runCatching { duckCallback(1.0f) }
+    }
+
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
     }
 
     private suspend fun rampGain(from: Float, to: Float, durationMs: Long) {

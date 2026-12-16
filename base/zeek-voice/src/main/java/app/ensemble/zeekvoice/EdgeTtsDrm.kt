@@ -122,7 +122,6 @@ object EdgeTtsDrm {
         "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/$CHROMIUM_MAJOR_VERSION.0.0.0 Safari/537.36 " +
             "Edg/$CHROMIUM_MAJOR_VERSION.0.0.0",
-        "Accept-Encoding" to "gzip, deflate, br",
         "Accept-Language" to "en-US,en;q=0.9",
     )
 
@@ -130,7 +129,8 @@ object EdgeTtsDrm {
         put("Pragma", "no-cache")
         put("Cache-Control", "no-cache")
         put("Origin", "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold")
-        put("Sec-WebSocket-Version", "13")
+        // Do not set Sec-WebSocket-Version or Accept-Encoding manually: OkHttp manages the
+        // HTTP/1.1 WebSocket upgrade headers and compression negotiation itself.
         putAll(baseHeaders())
         put("Cookie", "muid=${generateMuid()};")
     }

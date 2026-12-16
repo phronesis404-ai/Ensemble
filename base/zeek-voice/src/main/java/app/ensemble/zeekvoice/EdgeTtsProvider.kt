@@ -3,10 +3,12 @@ package app.ensemble.zeekvoice
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -14,8 +16,12 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import org.json.JSONArray
 import java.io.BufferedOutputStream
+import java.io.EOFException
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
+import java.net.SocketException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -25,6 +31,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.SSLException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -69,6 +76,7 @@ class EdgeTtsProvider(
         val rateStr = EdgeTtsSettings.formatRatePercent(effectiveRatePercent(settings, request.rateMultiplier))
         val pitchStr = EdgeTtsSettings.formatPitchHz(effectivePitchHz(settings, request.pitchMultiplier))
         val chunks = splitTextForSsml(cleanText, MAX_CHUNK_BYTES)
+        val partFile = File(targetFile.absoluteFile.parentFile, ".${targetFile.name}.part")
 
         return try {
             withTimeout(TOTAL_TIMEOUT_MS) {
@@ -77,29 +85,46 @@ class EdgeTtsProvider(
                     BufferedOutputStream(FileOutputStream(targetFile), 8192).use { out ->
                         var totalBytes = 0L
                         for (chunk in chunks) {
-                            try {
-                                totalBytes += streamChunk(
-                                    text = chunk,
-                                    voiceShortName = settings.voice,
-                                    rate = rateStr,
-                                    pitch = pitchStr,
-                                    volume = "+0%",
-                                    output = out,
-                                    alreadyWrittenBytes = totalBytes,
-                                )
-                            } catch (e: TtsProviderException) {
-                                if (!retriedClockSkew && e.httpCode == 403 && e.errorCode == "clock_skew_adjusted") {
-                                    retriedClockSkew = true
-                                    totalBytes += streamChunk(
-                                        text = chunk,
-                                        voiceShortName = settings.voice,
-                                        rate = rateStr,
-                                        pitch = pitchStr,
-                                        volume = "+0%",
-                                        output = out,
-                                        alreadyWrittenBytes = totalBytes,
-                                    )
-                                } else {
+                            var transientRetries = 0
+                            while (true) {
+                                partFile.delete()
+                                try {
+                                    val chunkBytes = BufferedOutputStream(FileOutputStream(partFile), 8192).use { chunkOut ->
+                                        val written = streamChunk(
+                                            text = chunk,
+                                            voiceShortName = settings.voice,
+                                            rate = rateStr,
+                                            pitch = pitchStr,
+                                            volume = "+0%",
+                                            output = chunkOut,
+                                            alreadyWrittenBytes = totalBytes,
+                                        )
+                                        chunkOut.flush()
+                                        written
+                                    }
+                                    if (chunkBytes > 0L) {
+                                        FileInputStream(partFile).use { input ->
+                                            val buf = ByteArray(8192)
+                                            while (true) {
+                                                val read = input.read(buf)
+                                                if (read <= 0) break
+                                                out.write(buf, 0, read)
+                                            }
+                                        }
+                                        totalBytes += chunkBytes
+                                    }
+                                    break
+                                } catch (e: TtsProviderException) {
+                                    partFile.delete()
+                                    if (!retriedClockSkew && e.httpCode == 403 && e.errorCode == "clock_skew_adjusted") {
+                                        retriedClockSkew = true
+                                        continue
+                                    }
+                                    if (isRetryableError(e) && transientRetries < MAX_TRANSIENT_RETRIES) {
+                                        delay(RETRY_BASE_DELAY_MS * (1L shl transientRetries))
+                                        transientRetries++
+                                        continue
+                                    }
                                     throw e
                                 }
                             }
@@ -130,17 +155,19 @@ class EdgeTtsProvider(
             targetFile.delete()
             Result.failure(
                 TtsProviderException(
-                    message = t.message?.take(160) ?: "Microsoft Edge TTS connection failed.",
+                    message = formatFailureMessage(t),
                     provider = provider,
                     cause = t,
                 ),
             )
+        } finally {
+            partFile.delete()
         }
     }
 
     /**
-     * Fetches the live Microsoft Edge neural voice catalog with a 24 h memory cache
-     * and one automatic clock-skew retry on HTTP 403.
+     * Fetches the live Microsoft Edge neural voice catalog with a 24 h memory cache,
+     * one automatic clock-skew retry on HTTP 403, and one retry on transient network reset.
      */
     suspend fun fetchVoices(forceRefresh: Boolean = false): Result<List<EdgeTtsVoice>> {
         val now = System.currentTimeMillis()
@@ -148,9 +175,9 @@ class EdgeTtsProvider(
             return Result.success(cachedVoices)
         }
         return withContext(Dispatchers.IO) {
-            var attempt = 0
-            while (attempt < 2) {
-                attempt++
+            var clockSkewRetried = false
+            var transientRetries = 0
+            while (true) {
                 val gec = EdgeTtsDrm.generateSecMsGecV2()
                 val url = "${EdgeTtsDrm.VOICE_LIST_BASE_URL}" +
                     "?trustedclienttoken=${EdgeTtsDrm.TRUSTED_CLIENT_TOKEN}" +
@@ -161,9 +188,10 @@ class EdgeTtsProvider(
                 activeVoiceCall.set(call)
                 try {
                     call.execute().use { resp ->
-                        if (resp.code == 403 && attempt == 1 &&
+                        if (resp.code == 403 && !clockSkewRetried &&
                             EdgeTtsDrm.adjustClockSkewFromDateHeader(resp.header("Date"))
                         ) {
+                            clockSkewRetried = true
                             return@use
                         }
                         if (!resp.isSuccessful) {
@@ -189,6 +217,11 @@ class EdgeTtsProvider(
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (t: Throwable) {
+                    if (t is IOException && transientRetries < 1) {
+                        transientRetries++
+                        delay(400L)
+                        continue
+                    }
                     return@withContext Result.failure(
                         TtsProviderException(
                             message = t.message?.take(140) ?: "Failed to load Edge voice list.",
@@ -200,7 +233,6 @@ class EdgeTtsProvider(
                     activeVoiceCall.compareAndSet(call, null)
                 }
             }
-            Result.failure(TtsProviderException("Edge voice list request was rejected (HTTP 403).", provider, httpCode = 403))
         }
     }
 
@@ -208,8 +240,8 @@ class EdgeTtsProvider(
     fun availableVoices(): List<EdgeTtsVoice> = cachedVoices.ifEmpty { FALLBACK_VOICES }
 
     override fun cancelActive() {
+        // Only cancel active synthesis sockets so previewing a voice never aborts voice-list fetches.
         activeSocket.getAndSet(null)?.cancel()
-        activeVoiceCall.getAndSet(null)?.cancel()
     }
 
     private suspend fun streamChunk(
@@ -310,6 +342,7 @@ class EdgeTtsProvider(
                         TtsProviderException(
                             message = reason.ifBlank { "Edge TTS closed stream before completing ($code)." },
                             provider = provider,
+                            errorCode = "stream_closed_early",
                         ),
                     )
                 }
@@ -330,10 +363,16 @@ class EdgeTtsProvider(
                     )
                 } else {
                     val retryAfter = response?.header("Retry-After")?.trim()?.toLongOrNull()
+                    val isReset = code == null && (
+                        t is SocketException ||
+                            t is EOFException ||
+                            t is SSLException ||
+                            t.message?.contains("Connection reset", ignoreCase = true) == true
+                        )
                     val msg = when (code) {
                         429 -> "Microsoft Edge TTS is rate-limiting requests right now."
                         503 -> "Microsoft Edge TTS is temporarily busy."
-                        null -> t.message?.take(140) ?: "Microsoft Edge TTS connection failed."
+                        null -> formatFailureMessage(t)
                         else -> "Microsoft Edge TTS error (HTTP $code)."
                     }
                     fail(
@@ -341,6 +380,11 @@ class EdgeTtsProvider(
                             message = msg,
                             provider = provider,
                             httpCode = code,
+                            errorCode = when {
+                                isReset -> "connection_reset"
+                                code == 503 -> "busy"
+                                else -> null
+                            },
                             retryAfterSeconds = retryAfter,
                             cause = t,
                         ),
@@ -360,19 +404,43 @@ class EdgeTtsProvider(
 
     companion object {
         const val OUTPUT_FORMAT = "audio-24khz-48kbitrate-mono-mp3"
-        private const val TOTAL_TIMEOUT_MS = 25_000L
+        private const val TOTAL_TIMEOUT_MS = 35_000L
         private const val MAX_CHUNK_BYTES = 3_500
+        private const val MAX_TRANSIENT_RETRIES = 2
+        private const val RETRY_BASE_DELAY_MS = 600L
         private const val VOICE_LIST_TTL_MS = 24L * 60L * 60L * 1000L
 
-        private val SHORT_NAME_REGEX = Regex("^([a-z]{2,}(?:-[A-Z][a-z]{3})?)-([A-Z]{2,})-(.+Neural)$")
+        private val SHORT_NAME_REGEX = Regex("^([a-z]{2,}(?:-[A-Z][a-z]{3})?)-([A-Z]{2,})-(.+)$")
 
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
-            .pingInterval(15, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true)
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .pingInterval(0, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
             .build()
+
+        internal fun isRetryableError(e: TtsProviderException): Boolean =
+            e.errorCode == "connection_reset" ||
+                e.errorCode == "stream_closed_early" ||
+                e.errorCode == "busy" ||
+                e.httpCode == 503 ||
+                (e.httpCode == null && e.cause is IOException)
+
+        internal fun formatFailureMessage(t: Throwable): String {
+            val raw = t.message.orEmpty()
+            return if (
+                t is SocketException ||
+                t is EOFException ||
+                t is SSLException ||
+                raw.contains("Connection reset", ignoreCase = true)
+            ) {
+                "Edge TTS connection was reset. Try another voice, check your network/VPN, or switch to Éist TTS."
+            } else {
+                raw.take(160).ifBlank { "Microsoft Edge TTS connection failed." }
+            }
+        }
 
         internal fun effectiveRatePercent(settings: EdgeTtsSettings, rateMultiplier: Float): Int =
             (settings.ratePercent + EdgeTtsSettings.ratePercentDelta(rateMultiplier))
@@ -430,7 +498,7 @@ class EdgeTtsProvider(
                 "Content-Type:application/json; charset=utf-8\r\n" +
                 "Path:speech.config\r\n\r\n" +
                 "{\"context\":{\"synthesis\":{\"audio\":{" +
-                "\"metadataoptions\":{\"sentenceBoundaryEnabled\":\"false\",\"wordBoundaryEnabled\":\"false\"}," +
+                "\"metadataoptions\":{\"sentenceBoundaryEnabled\":\"true\",\"wordBoundaryEnabled\":\"false\"}," +
                 "\"outputFormat\":\"$OUTPUT_FORMAT\"" +
                 "}}}}\r\n"
 

@@ -59,8 +59,35 @@ class TtsProvidersTest {
             EdgeTtsProvider.formatVoiceFullName("en-US-AndrewMultilingualNeural"),
         )
         assertEquals(
+            "Microsoft Server Speech Text to Speech Voice (en-AU, WilliamMultilingualNeural)",
+            EdgeTtsProvider.formatVoiceFullName("en-AU-WilliamMultilingualNeural"),
+        )
+        assertEquals(
             "Microsoft Server Speech Text to Speech Voice (en-GB, RyanNeural)",
             EdgeTtsProvider.formatVoiceFullName("en-GB-RyanNeural"),
+        )
+        val wssHeaders = EdgeTtsDrm.wssHeaders()
+        assertFalse("OkHttp must manage Sec-WebSocket-Version itself", wssHeaders.containsKey("Sec-WebSocket-Version"))
+        assertFalse("WS upgrade must not send manual Accept-Encoding", wssHeaders.containsKey("Accept-Encoding"))
+        assertFalse("HTTP voice list must let OkHttp manage gzip Accept-Encoding", EdgeTtsDrm.voiceListHeaders().containsKey("Accept-Encoding"))
+
+        val speechConfig = EdgeTtsProvider.buildSpeechConfigMessage("Tue Nov 14 2023 22:13:20 GMT+0000 (Coordinated Universal Time)")
+        assertTrue(speechConfig.contains("\"sentenceBoundaryEnabled\":\"true\""))
+        assertTrue(speechConfig.contains("\"wordBoundaryEnabled\":\"false\""))
+
+        val resetErr = TtsProviderException(
+            message = "reset",
+            provider = TtsProvider.EDGE_TTS,
+            errorCode = "connection_reset",
+            cause = java.net.SocketException("Connection reset"),
+        )
+        assertTrue(EdgeTtsProvider.isRetryableError(resetErr))
+        assertTrue(EdgeTtsProvider.isRetryableError(TtsProviderException("closed", TtsProvider.EDGE_TTS, errorCode = "stream_closed_early")))
+        assertTrue(EdgeTtsProvider.isRetryableError(TtsProviderException("busy", TtsProvider.EDGE_TTS, httpCode = 503)))
+        assertFalse(EdgeTtsProvider.isRetryableError(TtsProviderException("forbidden", TtsProvider.EDGE_TTS, httpCode = 403, errorCode = "forbidden")))
+        assertTrue(
+            EdgeTtsProvider.formatFailureMessage(java.net.SocketException("Connection reset"))
+                .contains("connection was reset", ignoreCase = true),
         )
         assertEquals("Up next: Rock &amp; Roll &lt;Live&gt; &quot;99&quot; &apos;s", EdgeTtsProvider.escapeXml("Up next: Rock & Roll <Live> \"99\" 's"))
         assertEquals("hello world", EdgeTtsProvider.removeIncompatibleCharacters("hello\u000Bworld"))
