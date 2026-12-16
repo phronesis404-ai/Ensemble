@@ -220,9 +220,21 @@ object YouRadioController {
             store?.saveSession(session)
         }
         publishUiState()
-        val keepCurrent = !playImmediately || currentPlayingId.isNotBlank()
-        replenishAsync(context.applicationContext, replaceUpcoming = true, playFirst = !keepCurrent)
+        val hasLoadedTrack = currentPlayingId.isNotBlank() ||
+            (LocalPlayer.active.value && LocalPlayer.current() != null) ||
+            SongPlayer.nowPlaying.value.uri.isNotBlank()
+        val playFirst = shouldPlayFirstTrack(
+            playImmediately = playImmediately,
+            hasLoadedTrack = hasLoadedTrack,
+        )
+        replenishAsync(context.applicationContext, replaceUpcoming = true, playFirst = playFirst)
     }
+
+    /** Pure rule: only auto-play the first radio track when nothing is already loaded in the player. */
+    internal fun shouldPlayFirstTrack(
+        playImmediately: Boolean,
+        hasLoadedTrack: Boolean,
+    ): Boolean = playImmediately && !hasLoadedTrack
 
     fun switchStation(context: Context, stationType: StationType) {
         init(context)

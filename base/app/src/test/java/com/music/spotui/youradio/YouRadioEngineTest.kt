@@ -308,4 +308,12 @@ class YouRadioEngineTest {
         assertEquals(0.85, restoredSession.config.discovery, 1e-6)
         assertTrue(restoredSession.active)
     }
+
+    @Test
+    fun startingStationOnlyAutoPlaysWhenNothingIsLoaded() {
+        assertFalse(YouRadioController.shouldPlayFirstTrack(playImmediately = true, hasLoadedTrack = true))
+        assertFalse(YouRadioController.shouldPlayFirstTrack(playImmediately = false, hasLoadedTrack = false))
+        assertFalse(YouRadioController.shouldPlayFirstTrack(playImmediately = false, hasLoadedTrack = true))
+        assertTrue(YouRadioController.shouldPlayFirstTrack(playImmediately = true, hasLoadedTrack = false))
+    }
 }

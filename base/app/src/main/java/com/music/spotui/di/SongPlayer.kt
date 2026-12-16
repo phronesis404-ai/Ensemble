@@ -156,9 +156,28 @@ object SongPlayer {
     // After play / pause the player reports the old state for a moment; keep the requested one.
     @Volatile private var wantPlayingUntil = 0L
     @Volatile private var wantPausedUntil = 0L
+    // After a queue edit started while paused (e.g. DJ Mode / YouRadio), keep playback paused if the engine unexpectedly resumes.
+    @Volatile private var queuePauseGuardUntil = 0L
 
-    private fun intendPlaying() { wantPlayingUntil = SystemClock.elapsedRealtime() + 4000; wantPausedUntil = 0; reconcileAfter(intentEnded, 4000) }
+    private fun intendPlaying() {
+        queuePauseGuardUntil = 0L
+        wantPlayingUntil = SystemClock.elapsedRealtime() + 4000
+        wantPausedUntil = 0
+        reconcileAfter(intentEnded, 4000)
+    }
     private fun intendPaused() { wantPausedUntil = SystemClock.elapsedRealtime() + 1500; wantPlayingUntil = 0; reconcileAfter(intentEnded, 1500) }
+
+    /**
+     * Pure rule: after a queue edit started while paused, re-pause if the engine unexpectedly flips
+     * to playing before the guard window expires and the user has not explicitly asked to play.
+     */
+    internal fun shouldRepauseAfterQueueEdit(
+        guardUntilMs: Long,
+        nowMs: Long,
+        userIntendedPlay: Boolean,
+        engineIsPaused: Boolean,
+        localActive: Boolean,
+    ): Boolean = !localActive && !engineIsPaused && !userIntendedPlay && nowMs < guardUntilMs
 
     private val mirrorPauseGuard = MirrorPauseGuard()
 
@@ -759,6 +778,20 @@ object SongPlayer {
             resumeWhenReady = false
             // The Web Player restored the last session paused: play what was tapped.
             if (s.isPaused) transport { api.player.resume() }
+        }
+        if (shouldRepauseAfterQueueEdit(
+                guardUntilMs = queuePauseGuardUntil,
+                nowMs = SystemClock.elapsedRealtime(),
+                userIntendedPlay = engineIntended(),
+                engineIsPaused = s.isPaused,
+                localActive = LocalPlayer.active.value,
+            )
+        ) {
+            AppLog.d("queue edit resumed paused track ${s.item?.name}: pausing again")
+            playing = false
+            bufferingState.value = false
+            transport(pullBack = false) { api.player.pause() }
+            return
         }
         val item = s.item
         val uri = item?.uri.orEmpty()
@@ -2262,6 +2295,7 @@ object SongPlayer {
     }
 
     private const val BY_CALL = "phone call"
+    private const val QUEUE_PAUSE_GUARD_MS = 4_000L
     private val callPause = CallPause()
     // Read by the native player's thread. Do not change audio usage or request a call route.
     @Volatile internal var relaxCallFocus: Boolean = false
@@ -3661,6 +3695,10 @@ object SongPlayer {
         Haptics.confirm()
         scope.launch {
             val local = LocalPlayer.active.value
+            val wasPaused = withContext(Dispatchers.Main) {
+                !engineIntended() && !isPlaying() &&
+                    if (local) !LocalPlayer.playWhenReady() else api.player.state.value?.isPaused != false
+            }
             if (replaceExisting && local) withContext(Dispatchers.Main) { LocalPlayer.clearQueued() }
             val rows = songs.filter { it.playable && !it.isUnmatchedLocal }
             val files = if (local && rows.any { it.isDeviceFile })
@@ -3679,6 +3717,11 @@ object SongPlayer {
                 if (own != null) toLocal += own else toSpotify += uri
             }
             if (toSpotify.isNotEmpty()) {
+                val armPauseGuard = wasPaused && !engineIntended()
+                if (armPauseGuard) {
+                    queuePauseGuardUntil = maxOf(queuePauseGuardUntil, SystemClock.elapsedRealtime() + QUEUE_PAUSE_GUARD_MS)
+                    if (MyspotiRuntime.isStarted) MyspotiRuntime.spotify.player.holdPauseForQueueEdit(QUEUE_PAUSE_GUARD_MS, force = true)
+                }
                 val batches = toSpotify.chunked(QUEUE_BATCH)
                 // Keep replacement clear + insert under the same queue lock, and wait for this
                 // operation before reporting completion. DJ Mode relies on the old queue being
@@ -3696,6 +3739,13 @@ object SongPlayer {
                         }
                     }
                 }.onFailure { Log.w(TAG, "queue edit failed: ${it.message}") }
+                if (armPauseGuard && !engineIntended()) {
+                    queuePauseGuardUntil = maxOf(queuePauseGuardUntil, SystemClock.elapsedRealtime() + QUEUE_PAUSE_GUARD_MS)
+                    if (MyspotiRuntime.isStarted) MyspotiRuntime.spotify.player.holdPauseForQueueEdit(QUEUE_PAUSE_GUARD_MS, force = true)
+                    if (!local && api.player.state.value?.isPaused == false) {
+                        transport(pullBack = false) { api.player.pause() }
+                    }
+                }
             }
             if (toLocal.isNotEmpty()) withContext(Dispatchers.Main) { LocalPlayer.enqueueAll(toLocal, next) }
             val count = toLocal.size + toSpotify.size
@@ -3974,6 +4024,11 @@ object SongPlayer {
         if (s.item?.uri == engineUriBeforeLocal && !engineRepaused) {
             engineRepaused = true
             Log.i(TAG, "engine still playing under a local file: pausing it again")
+            command { api.player.pause() }
+            return true
+        }
+        if (SystemClock.elapsedRealtime() < queuePauseGuardUntil && !engineIntended()) {
+            Log.i(TAG, "engine started playing after paused queue edit: pausing it again")
             command { api.player.pause() }
             return true
         }

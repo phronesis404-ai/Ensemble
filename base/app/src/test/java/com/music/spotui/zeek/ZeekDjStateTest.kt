@@ -63,4 +63,52 @@ class ZeekDjStateTest {
         assertEquals(DjVibe.CHILL, ZeekSetStore.settledVibeIfComplete(DjVibe.DESCEND, playedInArc = 8, maxSetSize = 8))
         assertNull(ZeekSetStore.settledVibeIfComplete(DjVibe.PARTY, playedInArc = 12, maxSetSize = 8))
     }
+
+    @Test fun queuePauseGuardRepausesOnlyUnexpectedResumeDuringWindow() {
+        assertTrue(
+            SongPlayer.shouldRepauseAfterQueueEdit(
+                guardUntilMs = 5_000L,
+                nowMs = 2_000L,
+                userIntendedPlay = false,
+                engineIsPaused = false,
+                localActive = false,
+            ),
+        )
+        assertFalse(
+            SongPlayer.shouldRepauseAfterQueueEdit(
+                guardUntilMs = 5_000L,
+                nowMs = 5_000L,
+                userIntendedPlay = false,
+                engineIsPaused = false,
+                localActive = false,
+            ),
+        )
+        assertFalse(
+            SongPlayer.shouldRepauseAfterQueueEdit(
+                guardUntilMs = 5_000L,
+                nowMs = 2_000L,
+                userIntendedPlay = true,
+                engineIsPaused = false,
+                localActive = false,
+            ),
+        )
+        assertFalse(
+            SongPlayer.shouldRepauseAfterQueueEdit(
+                guardUntilMs = 5_000L,
+                nowMs = 2_000L,
+                userIntendedPlay = false,
+                engineIsPaused = true,
+                localActive = false,
+            ),
+        )
+        assertFalse(
+            SongPlayer.shouldRepauseAfterQueueEdit(
+                guardUntilMs = 5_000L,
+                nowMs = 2_000L,
+                userIntendedPlay = false,
+                engineIsPaused = false,
+                localActive = true,
+            ),
+        )
+    }
 }
