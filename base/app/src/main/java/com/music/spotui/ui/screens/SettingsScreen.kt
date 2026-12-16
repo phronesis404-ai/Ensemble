@@ -516,6 +516,11 @@ fun SettingsScreen(navController: NavController) {
                 look = SourceLook.Classic,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
+            LocalFilesInAppSourceCard(
+                look = SourceLook.Classic,
+                onOpenLocalFiles = { navController.navigate(com.music.spotui.ui.navigation.Routes.LocalFiles.route) },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
             val anySource = com.music.spotui.extensions.Extensions.sources(app.myspoti.extensions.Action.AUDIO_SOURCE).isNotEmpty() ||
                 com.music.spotui.extensions.Extensions.sources(app.myspoti.extensions.Action.DOWNLOAD_SOURCE).isNotEmpty()
             if (!anySource) Text(stringResource(R.string.settings_sources_none), color = AppMuted, fontSize = 13.sp,
@@ -1326,6 +1331,20 @@ private fun AboutRow() {
             }
         }
     }
+    OptionRow(
+        label = stringResource(R.string.settings_nightly_updates_title),
+        detail = stringResource(R.string.settings_nightly_updates_detail),
+        checked = com.music.spotui.data.preferences.NightlyUpdatesPref.on,
+        onChecked = { enabled ->
+            com.music.spotui.data.preferences.NightlyUpdatesPref.set(ctx, enabled)
+            android.widget.Toast.makeText(
+                ctx,
+                ctx.getString(if (enabled) R.string.settings_nightly_updates_enabled else R.string.settings_nightly_updates_disabled),
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+            scope.launch { check.run() }
+        },
+    )
 }
 
 /**

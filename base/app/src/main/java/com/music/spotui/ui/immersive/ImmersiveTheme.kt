@@ -50,30 +50,31 @@ object Immersive {
 
     val Accent: Color get() = com.music.spotui.extensions.ExtensionLook.color(app.myspoti.extensions.UiStyle.ACCENT)
         ?: com.music.spotui.data.api.SupportReminder.run { if (immersiveAccentChosen) immersiveAccent.color else (trackAccent ?: Color(0xFFFF4F7B)) }
-    val GlassFill = Color(0xFF2C2C34).copy(alpha = 0.88f)
-    val GlassEdge = Color.White.copy(alpha = 0.12f)
+    val GlassFill = Color(0xFF222228).copy(alpha = 0.72f)
+    val GlassEdge = Color.White.copy(alpha = 0.18f)
     /** The red of a destructive swipe, menu entry or confirmation (Leave, Remove, an error). */
     val Destructive = Color(0xFFFF453A)
 
-    // Shapes.
-    val CoverSmall: Shape = RoundedCornerShape(6.dp)
-    val CoverMedium: Shape = RoundedCornerShape(10.dp)
-    val CoverLarge: Shape = RoundedCornerShape(14.dp)
-    val Card: Shape = RoundedCornerShape(14.dp)
-    val Button: Shape = RoundedCornerShape(14.dp)
+    // Shapes (Apple Music / iOS 26 rounded hierarchy).
+    val CoverSmall: Shape = RoundedCornerShape(8.dp)
+    val CoverMedium: Shape = RoundedCornerShape(12.dp)
+    val CoverLarge: Shape = RoundedCornerShape(16.dp)
+    val Card: Shape = RoundedCornerShape(18.dp)
+    val Button: Shape = RoundedCornerShape(16.dp)
 
     // Type (Inter, or the phone's system font when chosen in the settings: AppFontPref).
+    // Tight negative tracking on display sizes mirrors SF Pro Display optical sizing.
     private class Type(val sans: androidx.compose.ui.text.font.FontFamily, display: androidx.compose.ui.text.font.FontFamily) {
         private val base = TextStyle(fontFamily = sans, color = Text)
         private val shown = TextStyle(fontFamily = display, color = Text)
-        val largeTitle = shown.copy(fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold)
-        val title = shown.copy(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)
-        val headline = shown.copy(fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold)
-        val body = base.copy(fontSize = 16.sp, lineHeight = 21.sp)
+        val largeTitle = shown.copy(fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp)
+        val title = shown.copy(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp)
+        val headline = shown.copy(fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.25).sp)
+        val body = base.copy(fontSize = 16.sp, lineHeight = 21.sp, letterSpacing = (-0.15).sp)
         val bodyStrong = body.copy(fontWeight = FontWeight.SemiBold)
-        val subhead = base.copy(fontSize = 14.sp, lineHeight = 19.sp, color = TextSecondary)
+        val subhead = base.copy(fontSize = 14.sp, lineHeight = 19.sp, color = TextSecondary, letterSpacing = (-0.1).sp)
         val caption = base.copy(fontSize = 12.sp, lineHeight = 16.sp, color = TextSecondary)
-        val lyric = shown.copy(fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold)
+        val lyric = shown.copy(fontSize = 31.sp, lineHeight = 37.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.45).sp)
     }
     // The styles of the font in use, made again only when the font changes. Reading the font reads
     // its setting: a screen drawn with these styles redraws when it changes.

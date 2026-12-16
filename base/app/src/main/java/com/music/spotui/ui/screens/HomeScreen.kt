@@ -252,7 +252,8 @@ private fun HomeHeaderRow(navController: NavController, facet: String, onFacet: 
             modifier = Modifier
                 .size(34.dp)
                 .clip(CircleShape)
-                .background(Color(0xFFE8622C)),
+                .background(Color(0xFFE8622C))
+                .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape),
         ) {
             if (avatarUrl != null) {
                 GlideImage(
@@ -276,9 +277,9 @@ private fun HomeHeaderRow(navController: NavController, facet: String, onFacet: 
         // header (the sheets already carry one).
         Box(
             modifier = Modifier
-                .padding(vertical = 10.dp)
-                .size(width = 1.dp, height = 22.dp)
-                .background(tone(0xFF3E3E3E)),
+                .padding(vertical = 12.dp)
+                .size(width = 1.dp, height = 20.dp)
+                .background(Color.White.copy(alpha = 0.10f)),
         )
         // Scrolls sideways if the pills don't fit, like Spotify's.
         Row(
@@ -345,11 +346,14 @@ private fun HomePill(label: String, selected: Boolean = false, shape: androidx.c
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .clip(shape)
-            .background(if (selected) com.music.spotui.ui.theme.AppAccent else tone(0xFF2A2A2A))
+            .background(if (selected) com.music.spotui.ui.theme.AppAccent else tone(0xFF1E1E24))
+            .then(
+                if (selected) Modifier else Modifier.border(0.75.dp, Color.White.copy(alpha = 0.08f), shape)
+            )
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 15.dp, vertical = 7.dp),
     ) {
-        Text(text = label, color = if (selected) Color.Black else AppText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Text(text = label, color = if (selected) Color.Black else AppText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -376,26 +380,22 @@ private fun HomeShortcutGrid(navController: NavController, items: List<HomeItem>
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.pressable(0.96f, onPressHint = { prefetchHomeItem(item) }) { onHomeItemClick(navController, item) }
                             .weight(1f)
-                            .height(48.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .height(56.dp)
+                            .clip(RoundedCornerShape(8.dp))
                             .background(tileBg)
-                            .then(
-                                if (item is HomeItem.Zeek) {
-                                    Modifier.border(
-                                        0.75.dp,
-                                        Color(0xFF9B6BFF).copy(alpha = 0.28f),
-                                        RoundedCornerShape(4.dp),
-                                    )
-                                } else Modifier
+                            .border(
+                                0.75.dp,
+                                if (item is HomeItem.Zeek) Color(0xFF9B6BFF).copy(alpha = 0.30f) else Color.White.copy(alpha = 0.05f),
+                                RoundedCornerShape(8.dp),
                             ),
                     ) {
                         if (item is HomeItem.Zeek) {
-                            com.music.spotui.ui.components.ZeekShortcutArt(Modifier.size(48.dp))
+                            com.music.spotui.ui.components.ZeekShortcutArt(Modifier.size(56.dp))
                         } else if (item is HomeItem.YouRadio) {
-                            com.music.spotui.ui.components.YouRadioShortcutArt(Modifier.size(48.dp))
+                            com.music.spotui.ui.components.YouRadioShortcutArt(Modifier.size(56.dp))
                         } else {
                             GlideImage(
-                                modifier = Modifier.size(48.dp),
+                                modifier = Modifier.size(56.dp),
                                 contentScale = ContentScale.Crop,
                                 model = item.imageUrl,
                                 loading = placeholder(R.drawable.placeholder),

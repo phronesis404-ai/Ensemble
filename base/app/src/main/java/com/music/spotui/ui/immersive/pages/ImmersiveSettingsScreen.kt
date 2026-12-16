@@ -268,6 +268,15 @@ private fun SourcesPage(navController: NavController, back: () -> Unit) {
                 )
             }
         }
+        immersiveGroup("local-files-source") {
+            row {
+                com.music.spotui.ui.screens.LocalFilesInAppSourceCard(
+                    look = ImmersiveSourceLook,
+                    onOpenLocalFiles = { navController.navigate(com.music.spotui.ui.navigation.Routes.LocalFiles.route) },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                )
+            }
+        }
         sourcesGroup(app.myspoti.extensions.Action.AUDIO_SOURCE, navController)
         sourcesGroup(app.myspoti.extensions.Action.DOWNLOAD_SOURCE, navController)
         // Where searches, albums and artists come from: the metadata providers, in their order.
@@ -1281,6 +1290,22 @@ private fun AppPage(navController: NavController, back: () -> Unit) {
             row {
                 ImmersiveSwitchRow(stringResource(R.string.settings_auto_update_title), checked = com.music.spotui.data.preferences.AutoUpdateCheckPref.on,
                     onChecked = { com.music.spotui.data.preferences.AutoUpdateCheckPref.set(ctx, it) }, detail = stringResource(R.string.settings_auto_update_detail))
+            }
+            row {
+                ImmersiveSwitchRow(
+                    stringResource(R.string.settings_nightly_updates_title),
+                    checked = com.music.spotui.data.preferences.NightlyUpdatesPref.on,
+                    onChecked = { enabled ->
+                        com.music.spotui.data.preferences.NightlyUpdatesPref.set(ctx, enabled)
+                        android.widget.Toast.makeText(
+                            ctx,
+                            ctx.getString(if (enabled) R.string.settings_nightly_updates_enabled else R.string.settings_nightly_updates_disabled),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                        scope.launch { check.run() }
+                    },
+                    detail = stringResource(R.string.settings_nightly_updates_detail),
+                )
             }
             row {
                 val known = com.music.spotui.updateRelease.value ?: remember { com.music.spotui.data.api.UpdateChecker.known(ctx) }

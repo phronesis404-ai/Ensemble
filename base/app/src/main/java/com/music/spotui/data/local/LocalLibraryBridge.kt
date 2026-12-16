@@ -36,6 +36,7 @@ object LocalLibraryBridge {
     private const val PREF = "local_library_bridge"
     private const val KEY_MATCH_ENABLED = "match_enabled"
     private const val KEY_PREFER_LOCAL_BETTER = "prefer_local_better"
+    private const val KEY_PREFER_LOCAL_ALWAYS = "prefer_local_always"
     private const val KEY_CHOICE_PREFIX = "source_choice_"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -50,6 +51,12 @@ object LocalLibraryBridge {
     var matchEnabled by mutableStateOf(true)
         private set
     var preferLocalWhenBetter by mutableStateOf(true)
+        private set
+    var preferLocalAlways by mutableStateOf(false)
+        private set
+    var indexedCount by mutableIntStateOf(0)
+        private set
+    var losslessCount by mutableIntStateOf(0)
         private set
     var version by mutableIntStateOf(0)
         private set
@@ -78,6 +85,7 @@ object LocalLibraryBridge {
             val p = app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
             matchEnabled = p.getBoolean(KEY_MATCH_ENABLED, true)
             preferLocalWhenBetter = p.getBoolean(KEY_PREFER_LOCAL_BETTER, true)
+            preferLocalAlways = p.getBoolean(KEY_PREFER_LOCAL_ALWAYS, false)
             LocalAudioProbe.loadCache(app)
         }
         refreshAsync(app, force = false)
@@ -99,6 +107,19 @@ object LocalLibraryBridge {
         app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_PREFER_LOCAL_BETTER, enabled).apply()
         version++
+    }
+
+    fun setPreferLocalAlways(context: Context, enabled: Boolean) {
+        val app = context.applicationContext
+        preferLocalAlways = enabled
+        app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_PREFER_LOCAL_ALWAYS, enabled).apply()
+        version++
+    }
+
+    /** Triggers a fresh MediaStore scan off the main thread. */
+    fun rescanNow(context: Context) {
+        refreshAsync(context.applicationContext, force = true)
     }
 
     fun trackChoice(context: Context, spotifyTrackId: String): LocalSourceChoice {
@@ -123,13 +144,27 @@ object LocalLibraryBridge {
         scope.launch {
             if (!LocalMusic.hasPermission(app)) {
                 index = LocalLibraryIndex.build(emptyList())
-                withContext(Dispatchers.Main) { version++ }
+                withContext(Dispatchers.Main) {
+                    indexedCount = 0
+                    losslessCount = 0
+                    version++
+                }
                 return@launch
             }
             val tracks = runCatching { LocalMusic.tracks(app, refresh = force) }.getOrDefault(emptyList())
             val rebuilt = LocalLibraryIndex.build(tracks) { t -> LocalAudioProbe.cached(t) }
+            val lossless = rebuilt.allTracks.count { t ->
+                val info = LocalAudioProbe.cached(t) ?: LocalAudioMetaParser.hintFromMediaStore(
+                    t.mimeType, t.displayName, t.sizeBytes, t.durationMs, t.bitrateBps,
+                )
+                info?.isLossless == true
+            }
             index = rebuilt
-            withContext(Dispatchers.Main) { version++ }
+            withContext(Dispatchers.Main) {
+                indexedCount = rebuilt.allTracks.size
+                losslessCount = lossless
+                version++
+            }
         }
     }
 
@@ -138,8 +173,18 @@ object LocalLibraryBridge {
         val snapshot = tracks.toList()
         scope.launch(Dispatchers.Default) {
             val rebuilt = LocalLibraryIndex.build(snapshot) { t -> LocalAudioProbe.cached(t) }
+            val lossless = rebuilt.allTracks.count { t ->
+                val info = LocalAudioProbe.cached(t) ?: LocalAudioMetaParser.hintFromMediaStore(
+                    t.mimeType, t.displayName, t.sizeBytes, t.durationMs, t.bitrateBps,
+                )
+                info?.isLossless == true
+            }
             index = rebuilt
-            withContext(Dispatchers.Main) { version++ }
+            withContext(Dispatchers.Main) {
+                indexedCount = rebuilt.allTracks.size
+                losslessCount = lossless
+                version++
+            }
         }
     }
 
@@ -229,8 +274,31 @@ object LocalLibraryBridge {
     }
 
     /**
+     * Returns the user's untouched local file (with streaming metadata/art filling any missing
+     * tags) whenever [song] should resolve to Local Files as an audio source.
+     */
+    fun playbackLocalTrack(song: SongsModel): LocalTrack? {
+        val ctx = runCatching { Graph.app }.getOrNull() ?: return null
+        if (!matchEnabled || song.title.isBlank()) return null
+        val offline = !com.music.spotui.data.offline.OfflineStore.isOnline(ctx)
+        val dataSaver = com.music.spotui.data.DataSaver.active
+        if (!shouldPlayLocal(ctx, song, offline = offline, dataSaver = dataSaver)) return null
+        val hit = localMatch(song) ?: return null
+        val local = hit.track
+        return local.copy(
+            title = local.title.ifBlank { song.title },
+            artist = local.artist.ifBlank { song.singer },
+            album = local.album.ifBlank { song.album },
+            artUri = local.artUri.takeUnless { it == android.net.Uri.EMPTY }
+                ?: song.coverUri.takeIf { it.isNotBlank() }?.let(android.net.Uri::parse)
+                ?: local.artUri,
+        )
+    }
+
+    /**
      * Decides whether [song] should play from its matching local file instead of streaming.
-     * Respects explicit per-track Local/Streaming choice, offline/data-saver mode, and quality comparison.
+     * Respects explicit per-track Local/Streaming choice, offline/data-saver mode,
+     * [preferLocalAlways], and quality comparison.
      */
     fun shouldPlayLocal(
         context: Context,
@@ -243,6 +311,7 @@ object LocalLibraryBridge {
         if (choice == LocalSourceChoice.LOCAL) return true
         if (choice == LocalSourceChoice.STREAMING && !offline && !dataSaver) return false
         if (offline || dataSaver) return true
+        if (preferLocalAlways) return true
         if (!preferLocalWhenBetter) return false
         val info = LocalAudioProbe.cached(hit.track)
             ?: hit.audioHint

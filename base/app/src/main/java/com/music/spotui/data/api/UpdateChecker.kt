@@ -112,17 +112,40 @@ object UpdateChecker {
         }
     } catch (e: Exception) { Fetch.Err(false) }
 
+    /** Clears the stored update answer when switching between stable and nightly channels. */
+    fun clearCache(context: Context) {
+        context.getSharedPreferences("updates", Context.MODE_PRIVATE).edit()
+            .remove("checked_at").remove("tried_at").remove("version")
+            .remove("url").remove("notes").remove("apk").remove("dismissed")
+            .apply()
+    }
+
+    /** True when pre-release nightly builds should be considered by the updater. */
+    private fun includeNightlies(): Boolean =
+        runCatching { com.music.spotui.data.preferences.NightlyUpdatesPref.on }.getOrDefault(isBeta)
+
     /**
-     * The newest release of this app and channel in [releases] (GitHub's list): a stable build takes
-     * releases, a beta pre-releases, and only those that carry this app's APK for this phone. The
-     * repository also holds Myspoti's releases (2.x, numbered above this app's 1.x, with Myspoti APKs
-     * this app cannot install): read as this app's, they were offered as updates opening their page.
+     * The newest release of this app and channel in [releases] (GitHub's list): when [beta] is
+     * false, only stable releases are considered; when [beta] is true, both pre-releases and
+     * stable releases are considered (so a newer stable release like 1.2.0 always supersedes
+     * 1.2.0-nightly.X). Only releases carrying this app's APK for this phone qualify.
      */
-    internal fun newest(releases: List<JSONObject>, beta: Boolean = isBeta, abis: List<String> = deviceAbis, name: String = BuildConfig.APK_NAME, directBase: String? = null): Release? =
-        releases.filter { !it.optBoolean("draft") && it.optBoolean("prerelease") == beta && isVersionTag(it.optString("tag_name")) }
+    internal fun newest(
+        releases: List<JSONObject>,
+        beta: Boolean = includeNightlies(),
+        abis: List<String> = deviceAbis,
+        name: String = BuildConfig.APK_NAME,
+        directBase: String? = null,
+    ): Release? =
+        releases.filter { r ->
+            !r.optBoolean("draft") &&
+                (beta || !r.optBoolean("prerelease")) &&
+                isVersionTag(r.optString("tag_name"))
+        }
             .map { release ->
                 val tag = release.getString("tag_name")
-                val asset = apkAsset(release, beta, abis, name)
+                val relPrerelease = release.optBoolean("prerelease")
+                val asset = apkAsset(release, relPrerelease, abis, name)
                 Release(tag.removePrefix("v"), release.optString("html_url"), cleanNotes(release.optString("body")),
                     if (directBase == null) asset else directAsset(asset, tag, directBase))
             }

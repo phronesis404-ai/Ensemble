@@ -125,5 +125,14 @@ class UpdateCheckerTest {
         assertEquals(null, UpdateChecker.newest(list, beta = false, abis = arm64, name = "Orpheon"))
         val stable = list + rel("v1.0.0", false, "Orpheon-1.0.0-ARMv8.apk")
         assertEquals("1.0.0", UpdateChecker.newest(stable, beta = false, abis = arm64, name = "Orpheon")?.version)
+        val nightlyThenStable = listOf(
+            rel("v1.2.0-nightly.33", true, "Ensemble-Nightly-1.2.0-nightly.33-ARMv8.apk"),
+            rel("v1.2.0", false, "Ensemble-1.2.0-ARMv8.apk"),
+        )
+        assertEquals("1.2.0", UpdateChecker.newest(nightlyThenStable, beta = true, abis = arm64, name = "Ensemble")?.version)
+        assertEquals("1.2.0", UpdateChecker.newest(nightlyThenStable, beta = false, abis = arm64, name = "Ensemble")?.version)
+        val nightlyOnly = listOf(rel("v1.2.0-nightly.33", true, "Ensemble-Nightly-1.2.0-nightly.33-ARMv8.apk"))
+        assertEquals("1.2.0-nightly.33", UpdateChecker.newest(nightlyOnly, beta = true, abis = arm64, name = "Ensemble")?.version)
+        assertEquals(null, UpdateChecker.newest(nightlyOnly, beta = false, abis = arm64, name = "Ensemble"))
     }
 }
