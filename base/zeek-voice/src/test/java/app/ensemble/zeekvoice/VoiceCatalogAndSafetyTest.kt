@@ -88,6 +88,8 @@ class VoiceCatalogAndSafetyTest {
         assertEquals(42, VoiceCatalog.voiceById("kokoro:ana")?.speakerId)
         assertEquals(2, VoiceCatalog.voiceById("kokoro-int8:bella")?.speakerId)
         assertEquals(11, VoiceCatalog.voiceById("kokoro-int8:adam")?.speakerId)
+        assertEquals(VoiceCatalog.MODEL_PIPER_EN_US_RYAN, VoiceCatalog.voiceById("piper:ryan")?.modelId)
+        assertEquals("3–4 GB+ phone RAM", VoiceCatalog.modelById(VoiceCatalog.MODEL_PIPER_EN_US_RYAN)?.recommendedPhoneRam)
 
         val kokoroVoices = VoiceCatalog.voices.filter { it.engine == VoiceEngineType.KOKORO }
         kokoroVoices.groupBy { it.modelId }.values.forEach { group ->

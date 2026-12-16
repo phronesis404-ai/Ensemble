@@ -10,6 +10,7 @@ object VoiceCatalog {
     const val MODEL_KOKORO_INT8 = "kokoro-v1-int8"
     const val MODEL_PIPER_EN_US_AMY = "piper-en-amy"
     const val MODEL_PIPER_EN_US_LESSAC = "piper-en-lessac"
+    const val MODEL_PIPER_EN_US_RYAN = "piper-en-ryan"
     const val MODEL_POCKET_CLONE = "pocket-tts-en-int8"
 
     const val SYSTEM_DEFAULT_ID = "system:default"
@@ -88,6 +89,25 @@ object VoiceCatalog {
             fileFormat = "tar.bz2",
             quantizationNote = "Compact, fast synthesis for older hardware.",
             modelFileName = "en_US-lessac-medium.onnx",
+            voicesFileName = "",
+            tokensFileName = "tokens.txt",
+            recommendedPhoneRam = "3–4 GB+ phone RAM",
+        ),
+        VoiceModelSpec(
+            id = MODEL_PIPER_EN_US_RYAN,
+            displayName = "Piper Lite · Ryan (Male)",
+            engine = VoiceEngineType.PIPER,
+            archiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-ryan-medium.tar.bz2",
+            archiveBytes = 67_213_100L,
+            sha256 = "c546af78b6395b4e7c4ce1ed899438b64426a362f5d4ec5fecd090ded9ad7505",
+            requiredFiles = listOf("en_US-ryan-medium.onnx", "tokens.txt", "espeak-ng-data"),
+            license = "MIT / CC0 (Piper voice) · GPL-3.0 (eSpeak NG data)",
+            minRamMb = 256,
+            supportedAbis = listOf("arm64-v8a", "armeabi-v7a"),
+            requiresEspeakData = true,
+            fileFormat = "tar.bz2",
+            quantizationNote = "Lightweight male voice suited for lower-RAM and ARMv7 phones.",
+            modelFileName = "en_US-ryan-medium.onnx",
             voicesFileName = "",
             tokensFileName = "tokens.txt",
             recommendedPhoneRam = "3–4 GB+ phone RAM",
@@ -261,6 +281,18 @@ object VoiceCatalog {
             modelId = MODEL_PIPER_EN_US_LESSAC,
             license = "MIT / CC0",
             accentTag = "Clear",
+        ),
+        VoiceDescriptor(
+            id = "piper:ryan",
+            name = "Ryan (Lite)",
+            description = "Natural male offline voice built for low-RAM devices.",
+            languageTag = "en-US",
+            languageLabel = "English (US)",
+            engine = VoiceEngineType.PIPER,
+            speakerId = 0,
+            modelId = MODEL_PIPER_EN_US_RYAN,
+            license = "MIT / CC0",
+            accentTag = "Male · Lite",
         ),
     )
 
