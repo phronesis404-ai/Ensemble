@@ -277,13 +277,15 @@ object OfflineStore {
      */
     fun statusOf(song: SongsModel): OfflineStatus? {
         if (isDownloaded(song.spotifyTrackId)) return OfflineStatus.Done
+        val active = status[song.spotifyTrackId]
+        if (active == OfflineStatus.Queued || active is OfflineStatus.Downloading) return active
         // Read version so Compose recomposes when background Local Library scanning finishes.
         val ver = com.music.spotui.data.local.LocalLibraryBridge.version
         if (ver >= 0) {
             val summary = com.music.spotui.data.local.LocalLibraryBridge.badgeSummary(song)
             if (summary != null) return OfflineStatus.LocalLibrary(summary)
         }
-        return status[song.spotifyTrackId]
+        return active
     }
 
     fun add(t: OfflineTrack) {

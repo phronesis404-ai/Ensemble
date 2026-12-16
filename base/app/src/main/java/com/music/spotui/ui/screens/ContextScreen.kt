@@ -562,24 +562,28 @@ class ContextViewModel(
             if (pickedResolved.url.startsWith(com.music.spotui.data.local.LocalFileMatch.DEVICE_PREFIX)) {
                 val allLocalPlayable = resolved.all { s ->
                     s.url.startsWith(com.music.spotui.data.local.LocalFileMatch.DEVICE_PREFIX) ||
-                        s.url.startsWith(com.music.spotui.data.local.LocalFileMatch.SPOTIFY_PREFIX) ||
                         store.isDownloaded(s.spotifyTrackId)
                 }
                 if (allLocalPlayable) {
                     viewModelScope.launch {
                         val files = com.music.spotui.data.local.LocalMusic.tracks(Graph.app).associateBy { com.music.spotui.data.local.LocalFileMatch.key(it) }
-                        val list = resolved.mapNotNull { s ->
+                        val playable = resolved.filter {
+                            (it.url.startsWith(com.music.spotui.data.local.LocalFileMatch.DEVICE_PREFIX) && files.containsKey(it.url)) ||
+                                store.isDownloaded(it.spotifyTrackId)
+                        }
+                        val list = playable.mapNotNull { s ->
                             when {
                                 s.url.startsWith(com.music.spotui.data.local.LocalFileMatch.DEVICE_PREFIX) -> files[s.url]
                                 store.isDownloaded(s.spotifyTrackId) -> store.tracks[s.spotifyTrackId]?.let(store::toLocalTrack)
                                 else -> null
                             }
                         }
-                        val at = resolved.filter {
-                            (it.url.startsWith(com.music.spotui.data.local.LocalFileMatch.DEVICE_PREFIX) && files.containsKey(it.url)) ||
-                                store.isDownloaded(it.spotifyTrackId)
-                        }.indexOfFirst { it.id == song.id && it.rowUid == song.rowUid }.coerceAtLeast(0)
-                        if (list.isNotEmpty()) com.music.spotui.di.LocalPlayer.play(list, at, shuffle = state.shuffle.value, context = p.name, contextUri = p.uri)
+                        val idx = playable.indexOfFirst { it.id == song.id && it.rowUid == song.rowUid }
+                        if (list.isNotEmpty() && idx >= 0) {
+                            com.music.spotui.di.LocalPlayer.play(list, idx, shuffle = state.shuffle.value, context = p.name, contextUri = p.uri)
+                        } else if (!limited) {
+                            SongPlayer.playSong(song.url, context = app, contextUri = p.uri, songs = p.tracks, askExtensions = false)
+                        }
                     }
                     return
                 }
@@ -1104,12 +1108,13 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                                         com.music.spotui.ui.components.DownloadAsk.start(context) { q ->
                                             com.music.spotui.di.Haptics.confirm()
                                             com.music.spotui.data.offline.OfflineCollections.download(p, q)
-                                            val msg = if (localOnlyIds.isNotEmpty()) {
-                                                context.getString(R.string.local_offline_skipped_some, localOnlyIds.size)
-                                            } else {
-                                                context.getString(R.string.download_notification_downloading)
+                                            if (localOnlyIds.isEmpty()) {
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    context.getString(R.string.download_notification_downloading),
+                                                    android.widget.Toast.LENGTH_SHORT,
+                                                ).show()
                                             }
-                                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
                                         }
                                     }
                                 }

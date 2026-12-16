@@ -54,14 +54,14 @@ class LocalLibraryIndex internal constructor(
         private val COMBINING_MARKS = Regex("\\p{Mn}+")
         private val FEAT_SUFFIX = Regex("""(?i)\s*[\(\[]\s*(?:feat|ft|featuring)\b[^\)\]]*[\)\]]""")
         private val FEAT_INLINE = Regex("""(?i)\s+(?:feat|ft|featuring)\.?\s+.*$""")
-        private val REMASTER_TAG = Regex("""(?i)\s*(?:[\(\[]\s*(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?\s*[\)\]]|-\s*(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?)$""")
+        private val REMASTER_TAG = Regex("""(?i)\s*(?:[\(\[]\s*(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?\s*[\)\]]|[-–—]\s*(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?)""")
         private val EDITION_MARKERS = listOf(
             "live", "acoustic", "remix", "instrumental", "demo",
             "karaoke", "acapella", "a cappella", "slowed", "sped up", "nightcore", "radio edit", "extended",
         )
         private val EDITION_PATTERN_STR = EDITION_MARKERS.joinToString("|") { Regex.escape(it) }
         private val EDITION_PAREN = Regex("""(?i)\s*[\(\[][^\)\]]*\b(?:$EDITION_PATTERN_STR)\b[^\)\]]*[\)\]]""")
-        private val EDITION_DASH = Regex("""(?i)\s+-\s+[^-]*\b(?:$EDITION_PATTERN_STR)\b.*$""")
+        private val EDITION_DASH = Regex("""(?i)\s+[-–—]\s+[^-–—]*\b(?:$EDITION_PATTERN_STR)\b.*$""")
         private val ARTIST_SPLIT = Regex("""(?i)\s*(?:,|&|;|/|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bx\b)\s*""")
 
         /** Builds an in-memory title-bucketed index ignoring radio streams and empty titles. */
@@ -182,7 +182,7 @@ class LocalLibraryIndex internal constructor(
                 candArtists.any { ca -> sa == ca || (sa.length >= 4 && ca.length >= 4 && (sa in ca || ca in sa)) }
             }
             if (overlap) return 24
-            if (songNorm in candNorm || candNorm in songNorm) return 20
+            if (minOf(songNorm.length, candNorm.length) >= 4 && (songNorm in candNorm || candNorm in songNorm)) return 20
             // Distinct non-empty artists -> reject false match (e.g. cover song with same title/length).
             return -1
         }
@@ -198,8 +198,8 @@ class LocalLibraryIndex internal constructor(
         internal fun coreTitle(raw: String): String {
             var s = foldAccents(raw).trim()
             s = s.replace(FEAT_SUFFIX, "").replace(FEAT_INLINE, "")
-            s = s.replace(REMASTER_TAG, "")
             s = s.replace(EDITION_PAREN, "").replace(EDITION_DASH, "")
+            s = s.replace(REMASTER_TAG, "")
             return alphaNum(s)
         }
 

@@ -1386,26 +1386,15 @@ object SongPlayer {
     ) {
         userActed()
         MixedPlaylistQueue.clear()
-        // Data saver on mobile data: Spotify can't stream, only downloads and Local Files play.
-        if (com.music.spotui.data.DataSaver.active) {
-            main.post {
-                android.widget.Toast.makeText(Graph.app, app.myspoti.engine.R.string.data_saver_blocked, android.widget.Toast.LENGTH_SHORT).show()
-            }
-            return
-        }
         // A song of another provider (the catalog's): played as its Spotify recording once found, alone.
-        if (song.startsWith(com.music.spotui.data.catalog.CatalogRuntime.PLAY_PREFIX)) { playCatalogSong(song, context, askExtensions); return }
+        val catalogSong = song.startsWith(com.music.spotui.data.catalog.CatalogRuntime.PLAY_PREFIX)
         val spoken = song.startsWith("episode:") || song.startsWith("chapter:")
-        val routedId = if (spoken) null else spotifyTrackIdForPlayback(song)
+        val routedId = if (spoken || catalogSong) null else spotifyTrackIdForPlayback(song)
         val djStandalone = com.music.spotui.zeek.ZeekSetStore.standaloneContext.value
-        if (routedId != null && com.music.spotui.zeek.ZeekSetStore.active.value) {
-            val inDjQueue = _queue.value.let { it.queued + it.nextUp }.any { it.song.spotifyTrackId == routedId } ||
-                com.music.spotui.zeek.ZeekSetStore.isInDjQueue(routedId)
-            if (!inDjQueue) com.music.spotui.zeek.ZeekSetStore.markExternalTrack(routedId)
-        }
         // Single-song local library preference (Search, Home, Artist, etc.): play matching local
-        // file untouched when higher quality, explicitly chosen, or offline/data-saver.
-        if (askExtensions && _activeDevice.value == null && routedId != null) {
+        // file untouched when higher quality, explicitly chosen, or offline/data-saver — even when
+        // Data Saver blocks Spotify streaming.
+        if (askExtensions && _activeDevice.value == null && routedId != null && (alone || songs?.size == 1)) {
             val candidateSong = songs?.firstOrNull { it.spotifyTrackId == routedId }
             if (candidateSong != null &&
                 !candidateSong.url.startsWith(com.music.spotui.data.local.LocalFileMatch.DEVICE_PREFIX) &&
@@ -1418,6 +1407,11 @@ object SongPlayer {
             ) {
                 val hit = com.music.spotui.data.local.LocalLibraryBridge.localMatch(candidateSong)
                 if (hit != null) {
+                    if (com.music.spotui.zeek.ZeekSetStore.active.value) {
+                        val inDjQueue = _queue.value.let { it.queued + it.nextUp }.any { it.song.spotifyTrackId == routedId } ||
+                            com.music.spotui.zeek.ZeekSetStore.isInDjQueue(routedId)
+                        if (!inDjQueue) com.music.spotui.zeek.ZeekSetStore.markExternalTrack(routedId)
+                    }
                     val ctx = if (alone || djStandalone) "" else (contextUri ?: contextRegistry[song]).orEmpty()
                     com.music.spotui.di.LocalPlayer.play(
                         listOf(hit.track),
@@ -1429,6 +1423,19 @@ object SongPlayer {
                     return
                 }
             }
+        }
+        // Data saver on mobile data: Spotify can't stream, only downloads and Local Files play.
+        if (com.music.spotui.data.DataSaver.active) {
+            main.post {
+                android.widget.Toast.makeText(Graph.app, app.myspoti.engine.R.string.data_saver_blocked, android.widget.Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        if (catalogSong) { playCatalogSong(song, context, askExtensions); return }
+        if (routedId != null && com.music.spotui.zeek.ZeekSetStore.active.value) {
+            val inDjQueue = _queue.value.let { it.queued + it.nextUp }.any { it.song.spotifyTrackId == routedId } ||
+                com.music.spotui.zeek.ZeekSetStore.isInDjQueue(routedId)
+            if (!inDjQueue) com.music.spotui.zeek.ZeekSetStore.markExternalTrack(routedId)
         }
         if (_activeDevice.value == null && askExtensions && com.music.spotui.extensions.AudioRoute.asks(routedId, com.music.spotui.extensions.Extensions.hasAudioSource())) {
             val ctx = if (alone || djStandalone) "" else (contextUri ?: contextRegistry[song]).orEmpty()

@@ -128,7 +128,9 @@ object OfflineCollections {
     fun download(page: ContextPageModel, quality: com.music.spotui.data.preferences.DownloadQuality? = null) {
         // An episode in a list is not a track: it stays out of the collection, and the
         // list download never enqueues it (its own menu row is the way to download an episode).
-        val eligible = page.tracks.filter { it.spotifyTrackId.isNotBlank() && !isEpisodeKey(it.spotifyTrackId) }
+        val eligible = page.tracks
+            .filter { it.spotifyTrackId.isNotBlank() && !isEpisodeKey(it.spotifyTrackId) }
+            .distinctBy { it.spotifyTrackId }
         val needDownload = eligible.filter { com.music.spotui.data.local.LocalLibraryBridge.localMatch(it) == null }
         if (eligible.isNotEmpty() && needDownload.isEmpty()) {
             android.os.Handler(android.os.Looper.getMainLooper()).post {

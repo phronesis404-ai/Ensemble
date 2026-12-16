@@ -208,21 +208,32 @@ fun ImmersiveSongOptionsSheet(
                         com.music.spotui.data.local.LocalSourceChoice.STREAMING -> R.string.local_offline_source_streaming
                     },
                 )
-                toast(context.getString(R.string.local_offline_source_switched, nextLabel))
+                val offlineNow = !com.music.spotui.data.offline.OfflineStore.isOnline(context)
+                val dataSaverNow = com.music.spotui.data.DataSaver.active
+                if (next == com.music.spotui.data.local.LocalSourceChoice.STREAMING && (offlineNow || dataSaverNow)) {
+                    toast(context.getString(R.string.local_offline_source_switched, "$nextLabel (playing local while offline)"))
+                } else {
+                    toast(context.getString(R.string.local_offline_source_switched, nextLabel))
+                }
                 if (nowPlaying && song.spotifyTrackId.isNotBlank()) {
                     val isPlayingLocal = com.music.spotui.di.LocalPlayer.active.value
                     val posMs = if (isPlayingLocal) com.music.spotui.di.LocalPlayer.position() else SongPlayer.getCurrentPosition()
                     val wantLocal = com.music.spotui.data.local.LocalLibraryBridge.shouldPlayLocal(
                         context,
                         song,
-                        offline = !com.music.spotui.data.offline.OfflineStore.isOnline(context),
-                        dataSaver = com.music.spotui.data.DataSaver.active,
+                        offline = offlineNow,
+                        dataSaver = dataSaverNow,
                     )
                     if (wantLocal && !isPlayingLocal) {
                         com.music.spotui.di.LocalPlayer.play(listOf(localMatch.track), 0, context = song.album, startMs = posMs)
                     } else if (!wantLocal && isPlayingLocal) {
+                        val streamUri = if (song.url.startsWith("spotify:") || song.url.startsWith("http")) {
+                            song.url
+                        } else {
+                            "spotify:track:${song.spotifyTrackId}"
+                        }
                         com.music.spotui.di.LocalPlayer.stop()
-                        SongPlayer.playSong(song.url, context = context, positionMs = posMs, askExtensions = false, spotifyFirst = true)
+                        SongPlayer.playSong(streamUri, context = context, positionMs = posMs, askExtensions = false, spotifyFirst = true)
                     }
                 }
             }

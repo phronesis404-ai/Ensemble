@@ -8,10 +8,16 @@ import android.media.MediaFormat
 import android.os.Build
 import com.music.spotui.data.preferences.StreamingQuality
 import com.music.spotui.data.writeTextSafely
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Technical audio properties of a user's existing local file, read strictly read-only.
@@ -202,6 +208,8 @@ object LocalAudioProbe {
     private const val MAX_CACHE_ENTRIES = 4_000
     private val cache = ConcurrentHashMap<String, LocalAudioInfo>()
     private val persistLock = Any()
+    private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val saveScheduled = AtomicBoolean(false)
     @Volatile private var loaded = false
 
     private fun cacheKey(track: LocalTrack): String =
@@ -305,11 +313,17 @@ object LocalAudioProbe {
     }
 
     private fun saveCache(context: Context) {
-        synchronized(persistLock) {
-            runCatching {
-                val obj = JSONObject()
-                cache.entries.take(MAX_CACHE_ENTRIES).forEach { (k, v) -> obj.put(k, v.toJson()) }
-                writeTextSafely(File(context.filesDir, CACHE_FILE), obj.toString())
+        if (!saveScheduled.compareAndSet(false, true)) return
+        val app = context.applicationContext
+        saveScope.launch {
+            delay(1_500L)
+            saveScheduled.set(false)
+            synchronized(persistLock) {
+                runCatching {
+                    val obj = JSONObject()
+                    cache.entries.take(MAX_CACHE_ENTRIES).forEach { (k, v) -> obj.put(k, v.toJson()) }
+                    writeTextSafely(File(app.filesDir, CACHE_FILE), obj.toString())
+                }
             }
         }
     }

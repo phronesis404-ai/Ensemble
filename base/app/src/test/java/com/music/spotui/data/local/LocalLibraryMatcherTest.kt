@@ -79,14 +79,18 @@ class LocalLibraryMatcherTest {
         assertEquals(2L, LocalLibraryIndex.match(song("rmx", "Midnight City (Remix)", "M83", "Remixes", 243_000), index)?.track?.id)
         assertEquals(2L, LocalLibraryIndex.match(song("rmx2", "Midnight City (Eric Prydz Remix)", "M83", "Remixes", 243_000), index)?.track?.id)
         assertEquals(3L, LocalLibraryIndex.match(song("ac", "Midnight City - Acoustic", "M83", "Sessions", 243_000), index)?.track?.id)
+        assertEquals(3L, LocalLibraryIndex.match(song("ac2", "Midnight City – Acoustic", "M83", "Sessions", 243_000), index)?.track?.id)
+        assertEquals(1L, LocalLibraryIndex.match(song("liverem", "Midnight City (Remastered 2009) (Live)", "M83", "Hurry Up", 243_000), index)?.track?.id)
     }
 
     @Test fun rejectsDurationOutsideToleranceAndDifferentArtist() {
         val flac = local(1, "Dreams", "Fleetwood Mac", "Rumours", 257_000L)
-        val index = LocalLibraryIndex.build(listOf(flac))
+        val alice = local(2, "Rooster", "Alice in Chains", "Dirt", 375_000L)
+        val index = LocalLibraryIndex.build(listOf(flac, alice))
 
         assertNull(LocalLibraryIndex.match(song("s-dur", "Dreams", "Fleetwood Mac", "Rumours", 265_000), index))
         assertNull(LocalLibraryIndex.match(song("s-art", "Dreams", "The Cranberries", "No Need", 257_000), index))
+        assertNull(LocalLibraryIndex.match(song("s-short-art", "Rooster", "Al", "Dirt", 375_000), index))
         assertNotNull(LocalLibraryIndex.match(song("s-ok", "Dreams", "Fleetwood Mac", "Rumours", 259_500), index))
     }
 

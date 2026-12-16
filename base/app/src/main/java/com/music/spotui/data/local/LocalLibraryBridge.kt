@@ -2,6 +2,8 @@
 package com.music.spotui.data.local
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -12,9 +14,11 @@ import com.music.spotui.di.Graph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Per-track playback preference when both a local file and streaming version exist. */
 enum class LocalSourceChoice {
@@ -37,6 +41,7 @@ object LocalLibraryBridge {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val probingUris = ConcurrentHashMap.newKeySet<String>()
     private val uriToSpotifyId = ConcurrentHashMap<String, String>()
+    private val bumpScheduled = AtomicBoolean(false)
 
     @Volatile private var initialized = false
     @Volatile private var index: LocalLibraryIndex = LocalLibraryIndex.build(emptyList())
@@ -48,6 +53,23 @@ object LocalLibraryBridge {
         private set
     var version by mutableIntStateOf(0)
         private set
+
+    private fun bumpVersionDebounced() {
+        if (!bumpScheduled.compareAndSet(false, true)) return
+        scope.launch {
+            delay(250L)
+            bumpScheduled.set(false)
+            withContext(Dispatchers.Main) { version++ }
+        }
+    }
+
+    private fun isCellular(context: Context): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
 
     fun init(context: Context) {
         val app = context.applicationContext
@@ -66,6 +88,7 @@ object LocalLibraryBridge {
         matchEnabled = enabled
         app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_MATCH_ENABLED, enabled).apply()
+        if (!enabled) uriToSpotifyId.clear()
         version++
         if (enabled) refreshAsync(app, force = true)
     }
@@ -110,10 +133,14 @@ object LocalLibraryBridge {
         }
     }
 
-    /** Updates the index immediately from an already-loaded LocalMusic track list. */
+    /** Updates the index asynchronously from an already-loaded LocalMusic track list. */
     fun updateFromTracks(tracks: List<LocalTrack>) {
-        index = LocalLibraryIndex.build(tracks) { t -> LocalAudioProbe.cached(t) }
-        version++
+        val snapshot = tracks.toList()
+        scope.launch(Dispatchers.Default) {
+            val rebuilt = LocalLibraryIndex.build(snapshot) { t -> LocalAudioProbe.cached(t) }
+            index = rebuilt
+            withContext(Dispatchers.Main) { version++ }
+        }
     }
 
     /** Finds a matching file in the user's Local Library for streaming track [song]. */
@@ -127,7 +154,8 @@ object LocalLibraryBridge {
     }
 
     /** Looks up a Spotify track id when a matched local file is currently playing. */
-    fun spotifyTrackIdForUri(uri: String): String? = uriToSpotifyId[uri]
+    fun spotifyTrackIdForUri(uri: String): String? =
+        if (!matchEnabled) null else uriToSpotifyId[uri]
 
     /** Match check for downloader callers that only hold metadata fields. */
     fun localMatch(
@@ -179,7 +207,7 @@ object LocalLibraryBridge {
                 try {
                     val info = LocalAudioProbe.probe(app, track)
                     if (info != null) {
-                        withContext(Dispatchers.Main) { version++ }
+                        bumpVersionDebounced()
                     }
                 } finally {
                     probingUris.remove(key)
@@ -193,6 +221,7 @@ object LocalLibraryBridge {
 
     /** Returns a compact badge summary for [song] (e.g. "FLAC · 24-bit · 96 kHz"), or null if unmatched. */
     fun badgeSummary(song: SongsModel): String? {
+        if (!matchEnabled) return null
         val hit = localMatch(song) ?: return null
         val ctx = runCatching { Graph.app }.getOrNull()
         val info = ctx?.let { audioInfo(it, hit.track) } ?: hit.audioHint
@@ -220,7 +249,7 @@ object LocalLibraryBridge {
             ?: LocalAudioMetaParser.hintFromMediaStore(
                 hit.track.mimeType, hit.track.displayName, hit.track.sizeBytes, hit.track.durationMs, hit.track.bitrateBps,
             )
-        val streamingQuality = getStreamingQuality(context, cellular = false)
+        val streamingQuality = getStreamingQuality(context, cellular = isCellular(context))
         return info?.beatsStreaming(streamingQuality) ?: false
     }
 }

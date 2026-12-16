@@ -884,7 +884,7 @@ private fun ContextHeader(
             val localCollection = remember(p.tracks, localVer) {
                 com.music.spotui.data.local.LocalLibraryBridge.matchCollection(p.tracks)
             }
-            val downloadedOnlyCount = remember(p.tracks, OfflineStore.tracks.size) {
+            val downloadedOnlyCount = remember(p.tracks, OfflineStore.tracks.keys.toSet()) {
                 p.tracks.map { it.spotifyTrackId }.filter { it.isNotBlank() }.distinct().count { OfflineStore.isDownloaded(it) }
             }
             if (onSpotify || onShare != null) Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -920,12 +920,13 @@ private fun ContextHeader(
                             else -> DownloadAsk.start(context) { q ->
                                 com.music.spotui.di.Haptics.confirm()
                                 OfflineCollections.download(p, q)
-                                val msg = if (localOnlyIds.isNotEmpty()) {
-                                    context.getString(R.string.local_offline_skipped_some, localOnlyIds.size)
-                                } else {
-                                    context.getString(R.string.download_notification_downloading)
+                                if (localOnlyIds.isEmpty()) {
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.download_notification_downloading),
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
                                 }
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
                         }
                     }

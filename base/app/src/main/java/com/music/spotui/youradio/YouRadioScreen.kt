@@ -68,6 +68,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -132,7 +133,7 @@ fun YouRadioScreen(
         else -> Color(0xFF080A0F)
     }
     val surface = if (immersive) Immersive.Raised else Color(0xFF11131A)
-    val surfaceElevated = if (immersive) Immersive.Raised else Color(0xFF181B24)
+    val surfaceElevated = if (immersive) Color.White.copy(alpha = 0.08f) else Color(0xFF181B24)
     val border = if (immersive) Immersive.Separator else Color(0xFF232734)
     val textPrimary = if (immersive) Immersive.Text else Color(0xFFF4F6FB)
     val textSecondary = if (immersive) Immersive.TextSecondary else Color(0xFF949CAE)
@@ -1137,6 +1138,7 @@ private fun RadioWaveformBar(active: Boolean, color: Color, modifier: Modifier =
     } else 0f
 
     Canvas(modifier) {
+        if (size.width <= 0f || size.height <= 0f) return@Canvas
         val bars = 26
         val barWidth = (size.width / (bars * 1.95f)).coerceAtLeast(2f)
         val gap = (size.width - bars * barWidth) / (bars - 1)
@@ -1199,6 +1201,7 @@ private fun FeedbackIconBtn(
             .clip(CircleShape)
             .background(if (selected) accent.copy(alpha = 0.20f) else bg.copy(alpha = 0.55f))
             .border(1.dp, if (selected) accent else border, CircleShape)
+            .alpha(if (enabled) 1f else 0.42f)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
