@@ -177,7 +177,9 @@ class EdgeTtsProvider(
         return withContext(Dispatchers.IO) {
             var clockSkewRetried = false
             var transientRetries = 0
-            while (true) {
+            var attempt = 0
+            while (attempt < 4) {
+                attempt++
                 val gec = EdgeTtsDrm.generateSecMsGecV2()
                 val url = "${EdgeTtsDrm.VOICE_LIST_BASE_URL}" +
                     "?trustedclienttoken=${EdgeTtsDrm.TRUSTED_CLIENT_TOKEN}" +
@@ -233,6 +235,7 @@ class EdgeTtsProvider(
                     activeVoiceCall.compareAndSet(call, null)
                 }
             }
+            Result.failure(TtsProviderException("Edge voice list request was rejected (HTTP 403).", provider, httpCode = 403))
         }
     }
 
