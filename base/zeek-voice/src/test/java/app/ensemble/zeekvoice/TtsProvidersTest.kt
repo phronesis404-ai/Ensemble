@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 package app.ensemble.zeekvoice
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.After
@@ -33,6 +33,10 @@ class TtsProvidersTest {
         val tNextWindow = EdgeTtsDrm.generateSecMsGecV2(1_700_000_400.0)
 
         assertTrue("Expected v2 token format, got $t1", pattern.matches(t1))
+        assertEquals(
+            "0919602B5750900A-EC9DD394F23CB5635CF62A0E8E24136DCD32B26D10C543B10082E482D7516397",
+            t1,
+        )
         assertEquals("Tokens within the same 5-minute window must match", t1, t2)
         assertNotEquals("Tokens across a 5-minute boundary must differ", t1, tNextWindow)
 
