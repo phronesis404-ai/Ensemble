@@ -21,6 +21,14 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class NextTrackPreloaderTest {
 
+    private fun stream(url: String, providerId: String) = AudioStream(
+        url = url,
+        headers = emptyMap(),
+        mimeType = "audio/flac",
+        durationMs = 200_000L,
+        providerId = providerId,
+    )
+
     private fun target(
         id: String,
         title: String = "Track $id",
@@ -57,7 +65,7 @@ class NextTrackPreloaderTest {
             hasExtensions = { true },
             resolveExtension = { _, _, _ ->
                 resolved++
-                AudioStream("https://example.com/a.flac", providerId = "audio.hd.obsidian")
+                stream("https://example.com/a.flac", providerId = "audio.hd.obsidian")
             },
             warmBuffer = { _, _, _, _ -> WarmResult(512_000L, isDash = false) },
         )
@@ -130,7 +138,7 @@ class NextTrackPreloaderTest {
             isLowRam = { lowRam },
             resolveExtension = { _, _, graceMs ->
                 seenGrace = graceMs
-                AudioStream("https://example.com/s.flac", providerId = "audio.alt")
+                stream("https://example.com/s.flac", providerId = "audio.alt")
             },
             warmBuffer = { _, _, budget, _ ->
                 seenBudget = budget
@@ -160,7 +168,7 @@ class NextTrackPreloaderTest {
             hasExtensions = { true },
             resolveExtension = { t, _, _ ->
                 if (t.spotifyTrackId == "b") gateB.await()
-                else AudioStream("https://example.com/${t.spotifyTrackId}.flac", providerId = "audio.hd.obsidian")
+                else stream("https://example.com/${t.spotifyTrackId}.flac", providerId = "audio.hd.obsidian")
             },
             warmBuffer = { _, _, _, _ -> WarmResult(200_000L, false) },
             applyLocalUpgrade = { t, _ -> applied += t.spotifyTrackId },
@@ -175,7 +183,7 @@ class NextTrackPreloaderTest {
         advanceUntilIdle()
 
         // Stale B completes late — must NOT overwrite C
-        gateB.complete(AudioStream("https://example.com/stale-b.flac", providerId = "stale"))
+        gateB.complete(stream("https://example.com/stale-b.flac", providerId = "stale"))
         advanceUntilIdle()
 
         val prep = engine.currentPrepared() as? PreparedSource.ExtensionStream
@@ -194,7 +202,7 @@ class NextTrackPreloaderTest {
             hasExtensions = { true },
             resolveExtension = { _, _, _ ->
                 resolveAttempts++
-                AudioStream("https://example.com/recovered.flac", providerId = "audio.hd.obsidian")
+                stream("https://example.com/recovered.flac", providerId = "audio.hd.obsidian")
             },
             warmBuffer = { _, _, _, _ -> WarmResult(500_000L, false) },
         )
@@ -231,7 +239,7 @@ class NextTrackPreloaderTest {
             hasExtensions = { true },
             resolveExtension = { _, _, _ ->
                 calls++
-                AudioStream("https://example.com/p.flac", providerId = "audio.hd.obsidian")
+                stream("https://example.com/p.flac", providerId = "audio.hd.obsidian")
             },
             warmBuffer = { _, _, _, _ -> WarmResult(300_000L, false) },
         )
@@ -259,7 +267,7 @@ class NextTrackPreloaderTest {
             hasExtensions = { true },
             resolveExtension = { _, _, _ ->
                 extCalls++
-                AudioStream("https://example.com/fallback.flac", providerId = "audio.hd.obsidian")
+                stream("https://example.com/fallback.flac", providerId = "audio.hd.obsidian")
             },
             warmBuffer = { _, _, _, _ -> WarmResult(400_000L, false) },
         )
