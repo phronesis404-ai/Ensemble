@@ -273,7 +273,7 @@ object YouRadioController {
             ZeekSetStore.setActive(false)
         }
         val station = stationManager.stationOf(stationType)
-        val local = LocalPlayer.current().takeIf { LocalPlayer.active.value && !it.isRadio }
+        val local = LocalPlayer.current()?.takeIf { LocalPlayer.active.value && !it.isRadio }
         val currentPlayingId = SongPlayer.currentTrackId.takeIf(EnsembleProviderAdapter::isSpotifyId)
             ?: local?.let(LocalPlayer::spotifyIdOf)?.takeIf(EnsembleProviderAdapter::isSpotifyId)
             .orEmpty()
@@ -371,7 +371,7 @@ object YouRadioController {
         scope.launch {
             _state.update { it.copy(loading = true, error = null) }
             val station = stationManager.stationOf(stationType)
-            val local = LocalPlayer.current().takeIf { LocalPlayer.active.value && !it.isRadio }
+            val local = LocalPlayer.current()?.takeIf { LocalPlayer.active.value && !it.isRadio }
             var currentId = SongPlayer.currentTrackId.takeIf(EnsembleProviderAdapter::isSpotifyId)
                 ?: local?.let(LocalPlayer::spotifyIdOf)?.takeIf(EnsembleProviderAdapter::isSpotifyId)
                 .orEmpty()
@@ -541,7 +541,7 @@ object YouRadioController {
                 else _state.update { it.copy(replenishing = true) }
                 try {
                     val station = stationManager.stationOf(session.activeStationType)
-                    val local = LocalPlayer.current().takeIf { LocalPlayer.active.value && !it.isRadio }
+                    val local = LocalPlayer.current()?.takeIf { LocalPlayer.active.value && !it.isRadio }
                     var currentId = SongPlayer.currentTrackId.takeIf(EnsembleProviderAdapter::isSpotifyId)
                         ?: local?.let(LocalPlayer::spotifyIdOf)?.takeIf(EnsembleProviderAdapter::isSpotifyId)
                         ?: session.currentTrackId.takeIf(EnsembleProviderAdapter::isSpotifyId)

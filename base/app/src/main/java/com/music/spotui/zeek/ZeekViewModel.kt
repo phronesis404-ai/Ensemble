@@ -423,7 +423,7 @@ class ZeekViewModel : ViewModel() {
     ) {
         val playing = syncCurrent()
         if (!isSpotifyId(playing.id)) {
-            val local = LocalPlayer.current().takeIf { LocalPlayer.active.value && !it.isRadio && !it.speech }
+            val local = LocalPlayer.current()?.takeIf { LocalPlayer.active.value && !it.isRadio && !it.speech }
             if (local != null && local.title.isNotBlank() && local.artist.isNotBlank()) {
                 val myGen = ++discoveryGeneration
                 discoveryJob?.cancel()
