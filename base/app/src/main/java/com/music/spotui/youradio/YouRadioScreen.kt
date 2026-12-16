@@ -13,6 +13,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Groups
@@ -46,15 +50,12 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.TrackChanges
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,8 +64,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,9 +78,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -93,6 +100,9 @@ import com.music.spotui.di.Haptics
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.ui.components.bottomBarsSpace
 import com.music.spotui.ui.immersive.Immersive
+import com.music.spotui.ui.immersive.shell.immersiveGlassSurface
+import com.music.spotui.ui.immersive.shell.immersiveHazeSource
+import com.music.spotui.ui.look.ThinSlider
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -211,104 +221,168 @@ fun YouRadioScreen(
         )
     }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    0f to accent.copy(alpha = if (immersive) 0.16f else 0.12f),
-                    0.26f to bg,
-                    1f to bg,
-                ),
-            ),
-    ) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            // Refined Header
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { navController.popBackStack() }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = textPrimary)
-                }
-                Row(
-                    Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Box(
-                        Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(surfaceElevated)
-                            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        MiniWaveGlyph(color = accent, modifier = Modifier.size(18.dp))
-                    }
-                    Column {
-                        Text(
-                            "YouRadio",
-                            color = textPrimary,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 19.sp,
-                            lineHeight = 20.sp,
-                        )
-                        Text(
-                            if (state.active) "${activeStation.name} · Live" else "Personal radio, evolved.",
-                            color = if (state.active) accent else textSecondary,
-                            fontSize = 11.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                IconButton(onClick = { showInfoDialog = true }) {
-                    Icon(Icons.Rounded.Info, contentDescription = "About YouRadio", tint = textSecondary, modifier = Modifier.size(21.dp))
-                }
-                IconButton(
-                    onClick = {
-                        Haptics.click()
-                        YouRadioController.previewStationQueue(context, activeStation.type)
-                    },
-                    enabled = !state.loading,
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh recommendations", tint = textPrimary, modifier = Modifier.size(22.dp))
+    val hazeModifier = if (immersive) Modifier.immersiveHazeSource() else Modifier
+
+    Box(Modifier.fillMaxSize()) {
+        // Content + ambient orbs recorded by Liquid Glass (floating top bar + bottom chrome) in Immersive mode.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(hazeModifier)
+                .background(bg),
+        ) {
+            // Ambient glow behind cards (station-tinted orbs in Immersive mode give Liquid Glass rich refraction).
+            Canvas(Modifier.fillMaxSize()) {
+                if (immersive) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(accent.copy(alpha = 0.28f), Color.Transparent),
+                            center = Offset(size.width * 0.14f, size.height * 0.10f),
+                            radius = size.width * 0.78f,
+                        ),
+                        radius = size.width * 0.78f,
+                        center = Offset(size.width * 0.14f, size.height * 0.10f),
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color.White.copy(alpha = 0.08f), Color.Transparent),
+                            center = Offset(size.width * 0.92f, size.height * 0.42f),
+                            radius = size.width * 0.65f,
+                        ),
+                        radius = size.width * 0.65f,
+                        center = Offset(size.width * 0.92f, size.height * 0.42f),
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(accent.copy(alpha = 0.14f), Color.Transparent),
+                            center = Offset(size.width * 0.30f, size.height * 0.78f),
+                            radius = size.width * 0.70f,
+                        ),
+                        radius = size.width * 0.70f,
+                        center = Offset(size.width * 0.30f, size.height * 0.78f),
+                    )
+                } else {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0f to accent.copy(alpha = 0.12f),
+                            0.26f to Color.Transparent,
+                            1f to Color.Transparent,
+                        ),
+                    )
                 }
             }
 
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .widthIn(max = 760.dp)
-                    .fillMaxWidth()
-                    .align(Alignment.CenterHorizontally),
-                contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = bottomPadding),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .then(if (immersive) Modifier else Modifier.statusBarsPadding()),
             ) {
+                if (!immersive) {
+                    // Classic clean header above the list
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = { navController.popBackStack() }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = textPrimary)
+                        }
+                        Row(
+                            Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(surfaceElevated)
+                                    .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                MiniWaveGlyph(color = accent, modifier = Modifier.size(18.dp))
+                            }
+                            Column {
+                                Text(
+                                    "YouRadio",
+                                    color = textPrimary,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 19.sp,
+                                    lineHeight = 20.sp,
+                                )
+                                Text(
+                                    if (state.active) "${activeStation.name} · Live" else "Personal radio, evolved.",
+                                    color = if (state.active) accent else textSecondary,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        IconButton(onClick = { showInfoDialog = true }) {
+                            Icon(Icons.Rounded.Info, contentDescription = "About YouRadio", tint = textSecondary, modifier = Modifier.size(21.dp))
+                        }
+                        IconButton(
+                            onClick = {
+                                Haptics.click()
+                                YouRadioController.previewStationQueue(context, activeStation.type)
+                            },
+                            enabled = !state.loading,
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh recommendations", tint = textPrimary, modifier = Modifier.size(22.dp))
+                        }
+                    }
+                }
+
+                val immersiveTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 72.dp
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .widthIn(max = 760.dp)
+                        .fillMaxWidth()
+                        .align(Alignment.CenterHorizontally),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        top = if (immersive) immersiveTopPadding else 4.dp,
+                        end = 16.dp,
+                        bottom = bottomPadding,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
                 // Active Station Hero Card
                 item(key = "hero") {
+                    val heroShape = RoundedCornerShape(if (immersive) 28.dp else 24.dp)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    colors = listOf(
-                                        accent.copy(alpha = 0.14f),
-                                        surface,
-                                        surface,
-                                    ),
-                                    start = Offset(0f, 0f),
-                                    end = Offset(900f, 650f),
-                                ),
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = if (state.active) accent.copy(alpha = 0.42f) else border,
-                                shape = RoundedCornerShape(24.dp),
+                            .then(
+                                if (immersive) {
+                                    Modifier.glassCardSurface(
+                                        shape = heroShape,
+                                        accent = accent,
+                                        accentStrength = if (state.active) 0.42f else 0.24f,
+                                    )
+                                } else {
+                                    Modifier
+                                        .clip(heroShape)
+                                        .background(
+                                            Brush.linearGradient(
+                                                colors = listOf(
+                                                    accent.copy(alpha = 0.14f),
+                                                    surface,
+                                                    surface,
+                                                ),
+                                                start = Offset(0f, 0f),
+                                                end = Offset(900f, 650f),
+                                            ),
+                                        )
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (state.active) accent.copy(alpha = 0.42f) else border,
+                                            shape = heroShape,
+                                        )
+                                },
                             ),
                     ) {
                         Column(
@@ -582,6 +656,7 @@ fun YouRadioScreen(
                                         accent = sAccent,
                                         selected = selected,
                                         isLive = selected && state.active,
+                                        immersive = immersive,
                                         surface = surface,
                                         border = border,
                                         textPrimary = textPrimary,
@@ -598,43 +673,50 @@ fun YouRadioScreen(
                     }
                 }
 
-                // Fine-Tune Your Radio (Familiarity / Discovery / Energy)
+                // Fine-Tune Your Radio (compact horizontal layout matching reference)
                 item(key = "controls") {
-                    Surface(
-                        color = surface,
-                        shape = RoundedCornerShape(22.dp),
-                        border = BorderStroke(1.dp, border),
-                        modifier = Modifier.fillMaxWidth(),
+                    val controlsShape = RoundedCornerShape(if (immersive) 24.dp else 20.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (immersive) {
+                                    Modifier.glassCardSurface(shape = controlsShape, accent = accent, accentStrength = 0.18f)
+                                } else {
+                                    Modifier
+                                        .clip(controlsShape)
+                                        .background(surface)
+                                        .border(1.dp, border, controlsShape)
+                                },
+                            ),
                     ) {
                         Column(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Row(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Box(
-                                    Modifier
-                                        .size(34.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(accent.copy(alpha = 0.14f)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(Icons.Rounded.Tune, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-                                }
+                                Icon(
+                                    Icons.Rounded.Equalizer,
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(22.dp),
+                                )
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         "Fine-Tune Your Radio",
                                         color = textPrimary,
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.Bold,
+                                        lineHeight = 17.sp,
                                     )
                                     Text(
-                                        "Rebuilds upcoming tracks without stopping playback.",
+                                        "Adjust what you hear.",
                                         color = textSecondary,
                                         fontSize = 11.5.sp,
                                         lineHeight = 14.sp,
@@ -643,30 +725,33 @@ fun YouRadioScreen(
                                 Row(
                                     Modifier
                                         .clip(CircleShape)
-                                        .background(surfaceElevated)
-                                        .border(0.75.dp, border, CircleShape)
+                                        .background(if (immersive) Color.White.copy(alpha = 0.09f) else surfaceElevated)
+                                        .border(
+                                            0.75.dp,
+                                            if (immersive) Color.White.copy(alpha = 0.20f) else border,
+                                            CircleShape,
+                                        )
                                         .clickable(role = Role.Button) {
                                             Haptics.click()
                                             YouRadioController.resetStationConfig(context, activeStation.type)
                                         }
-                                        .padding(horizontal = 11.dp, vertical = 7.dp),
+                                        .padding(horizontal = 11.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
                                     Icon(Icons.Rounded.Refresh, contentDescription = null, tint = textPrimary, modifier = Modifier.size(14.dp))
                                     Text("Reset", color = textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
 
-                            HorizontalDivider(color = border.copy(alpha = 0.65f), thickness = 0.5.dp)
-
                             TuneSliderRow(
                                 icon = Icons.Rounded.Groups,
                                 label = "Familiarity",
-                                description = "More of what you know",
+                                description = "What you know",
                                 value = famSlider,
                                 accent = accent,
-                                iconBg = surfaceElevated,
+                                immersive = immersive,
+                                iconBg = if (immersive) Color.White.copy(alpha = 0.08f) else surfaceElevated,
                                 textPrimary = textPrimary,
                                 textMuted = textSecondary,
                                 onValueChange = { famSlider = it },
@@ -684,7 +769,8 @@ fun YouRadioScreen(
                                 description = "Explore new music",
                                 value = discSlider,
                                 accent = accent,
-                                iconBg = surfaceElevated,
+                                immersive = immersive,
+                                iconBg = if (immersive) Color.White.copy(alpha = 0.08f) else surfaceElevated,
                                 textPrimary = textPrimary,
                                 textMuted = textSecondary,
                                 onValueChange = { discSlider = it },
@@ -699,10 +785,11 @@ fun YouRadioScreen(
                             TuneSliderRow(
                                 icon = Icons.Rounded.Bolt,
                                 label = "Energy",
-                                description = "Calm or energetic vibe",
+                                description = "Calm or energetic",
                                 value = energySlider,
                                 accent = accent,
-                                iconBg = surfaceElevated,
+                                immersive = immersive,
+                                iconBg = if (immersive) Color.White.copy(alpha = 0.08f) else surfaceElevated,
                                 textPrimary = textPrimary,
                                 textMuted = textSecondary,
                                 onValueChange = { energySlider = it },
@@ -716,10 +803,11 @@ fun YouRadioScreen(
                             )
 
                             Text(
-                                "Profile learned locally: ${state.profileTracksTracked} tracks · ${state.profileArtistsTracked} artists",
-                                color = textSecondary.copy(alpha = 0.85f),
-                                fontSize = 11.sp,
-                                modifier = Modifier.padding(top = 2.dp),
+                                "Rebuilds upcoming tracks without stopping · ${state.profileTracksTracked} tracks · ${state.profileArtistsTracked} artists",
+                                color = textSecondary.copy(alpha = 0.80f),
+                                fontSize = 10.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -811,11 +899,20 @@ fun YouRadioScreen(
                     }
                 } else if (state.queue.isNotEmpty()) {
                     item(key = "queue-card") {
-                        Surface(
-                            color = surface,
-                            shape = RoundedCornerShape(20.dp),
-                            border = BorderStroke(1.dp, border),
-                            modifier = Modifier.fillMaxWidth(),
+                        val queueShape = RoundedCornerShape(if (immersive) 24.dp else 20.dp)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (immersive) {
+                                        Modifier.glassCardSurface(shape = queueShape, accent = accent, accentStrength = 0.14f)
+                                    } else {
+                                        Modifier
+                                            .clip(queueShape)
+                                            .background(surface)
+                                            .border(1.dp, border, queueShape)
+                                    },
+                                ),
                         ) {
                             Column(Modifier.fillMaxWidth()) {
                                 state.queue.forEachIndexed { idx, item ->
@@ -866,7 +963,7 @@ fun YouRadioScreen(
                                     if (idx < state.queue.lastIndex) {
                                         HorizontalDivider(
                                             modifier = Modifier.padding(start = 68.dp, end = 12.dp),
-                                            color = border.copy(alpha = 0.6f),
+                                            color = if (immersive) Color.White.copy(alpha = 0.09f) else border.copy(alpha = 0.6f),
                                             thickness = 0.5.dp,
                                         )
                                     }
@@ -877,8 +974,161 @@ fun YouRadioScreen(
                 }
             }
         }
+        }
+
+        // Floating Liquid Glass header in Immersive mode (refracts scrolling cards & station orbs below).
+        if (immersive) {
+            val backInteraction = remember { MutableInteractionSource() }
+            val infoInteraction = remember { MutableInteractionSource() }
+            val refreshInteraction = remember { MutableInteractionSource() }
+            Row(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .widthIn(max = 760.dp)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .immersiveGlassSurface(CircleShape, interactionSource = backInteraction)
+                        .clickable(
+                            interactionSource = backInteraction,
+                            indication = null,
+                            role = Role.Button,
+                        ) { navController.popBackStack() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = textPrimary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .height(42.dp)
+                        .weight(1f)
+                        .immersiveGlassSurface(CircleShape)
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                ) {
+                    MiniWaveGlyph(color = accent, modifier = Modifier.size(16.dp))
+                    Text(
+                        "YouRadio",
+                        color = textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.5.sp,
+                        maxLines = 1,
+                    )
+                    if (state.active) {
+                        Box(Modifier.size(5.dp).clip(CircleShape).background(accent))
+                        Text(
+                            activeStation.name,
+                            color = accent,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        Text(
+                            activeStation.name,
+                            color = textSecondary,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .immersiveGlassSurface(CircleShape, interactionSource = infoInteraction)
+                        .clickable(
+                            interactionSource = infoInteraction,
+                            indication = null,
+                            role = Role.Button,
+                        ) { showInfoDialog = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Info,
+                        contentDescription = "About YouRadio",
+                        tint = textPrimary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .alpha(if (state.loading) 0.5f else 1f)
+                        .immersiveGlassSurface(CircleShape, interactionSource = refreshInteraction)
+                        .clickable(
+                            interactionSource = refreshInteraction,
+                            indication = null,
+                            enabled = !state.loading,
+                            role = Role.Button,
+                        ) {
+                            Haptics.click()
+                            YouRadioController.previewStationQueue(context, activeStation.type)
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Refresh,
+                        contentDescription = "Refresh recommendations",
+                        tint = textPrimary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
     }
 }
+
+/** Translucent layered dark glass surface with top inner sheen and diagonal specular rim for Immersive mode. */
+private fun Modifier.glassCardSurface(
+    shape: Shape,
+    accent: Color,
+    accentStrength: Float = 0.24f,
+    baseColor: Color = Color(0xFF181822),
+    baseAlpha: Float = 0.58f,
+): Modifier = this
+    .clip(shape)
+    .background(baseColor.copy(alpha = baseAlpha))
+    .background(
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.09f),
+            0.35f to Color.White.copy(alpha = 0.02f),
+            1f to Color.Transparent,
+        ),
+    )
+    .background(
+        Brush.linearGradient(
+            colors = listOf(accent.copy(alpha = accentStrength * 0.45f), Color.Transparent),
+            start = Offset(0f, 0f),
+            end = Offset(620f, 420f),
+        ),
+    )
+    .border(
+        width = 1.dp,
+        brush = Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.26f),
+                Color.White.copy(alpha = 0.07f),
+                accent.copy(alpha = accentStrength),
+            ),
+            start = Offset(0f, 0f),
+            end = Offset(700f, 520f),
+        ),
+        shape = shape,
+    )
 
 @Composable
 private fun StationTile(
@@ -886,6 +1136,7 @@ private fun StationTile(
     accent: Color,
     selected: Boolean,
     isLive: Boolean,
+    immersive: Boolean,
     surface: Color,
     border: Color,
     textPrimary: Color,
@@ -893,24 +1144,37 @@ private fun StationTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val tileShape = RoundedCornerShape(if (immersive) 22.dp else 18.dp)
     Box(
         modifier = modifier
             .height(106.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        accent.copy(alpha = if (selected) 0.24f else 0.10f),
-                        surface,
-                    ),
-                    start = Offset(0f, 0f),
-                    end = Offset(450f, 260f),
-                ),
-            )
-            .border(
-                width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) accent.copy(alpha = 0.9f) else border,
-                shape = RoundedCornerShape(18.dp),
+            .then(
+                if (immersive) {
+                    Modifier.glassCardSurface(
+                        shape = tileShape,
+                        accent = accent,
+                        accentStrength = if (selected) 0.78f else 0.24f,
+                        baseAlpha = if (selected) 0.62f else 0.50f,
+                    )
+                } else {
+                    Modifier
+                        .clip(tileShape)
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    accent.copy(alpha = if (selected) 0.24f else 0.10f),
+                                    surface,
+                                ),
+                                start = Offset(0f, 0f),
+                                end = Offset(450f, 260f),
+                            ),
+                        )
+                        .border(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) accent.copy(alpha = 0.9f) else border,
+                            shape = tileShape,
+                        )
+                },
             )
             .clickable(role = Role.Button, onClick = onClick)
             .padding(12.dp),
@@ -1216,51 +1480,155 @@ private fun TuneSliderRow(
     description: String,
     value: Float,
     accent: Color,
+    immersive: Boolean,
     iconBg: Color,
     textPrimary: Color,
     textMuted: Color,
     onValueChange: (Float) -> Unit,
     onFinish: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(iconBg)
+                .then(
+                    if (immersive) Modifier.border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                    else Modifier,
+                ),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
-                Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(iconBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-            }
-            Column(Modifier.weight(1f)) {
-                Text(label, color = textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                Text(description, color = textMuted, fontSize = 11.sp)
-            }
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(17.dp))
+        }
+        Column(Modifier.width(104.dp)) {
             Text(
-                "${(value * 100).roundToInt()}%",
+                label,
                 color = textPrimary,
                 fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.End,
-                modifier = Modifier.width(42.dp),
+                fontWeight = FontWeight.Bold,
+                lineHeight = 15.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                description,
+                color = textMuted,
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            onValueChangeFinished = onFinish,
-            modifier = Modifier.fillMaxWidth(),
-            colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = accent,
-                inactiveTrackColor = textMuted.copy(alpha = 0.22f),
-            ),
+        if (immersive) {
+            ThinSlider(
+                value = value.coerceIn(0f, 1f),
+                onValueChange = onValueChange,
+                onValueChangeFinished = onFinish,
+                modifier = Modifier.weight(1f),
+                idleHeight = 6.dp,
+                activeHeight = 11.dp,
+                activeColor = accent,
+                inactiveColor = Color.White.copy(alpha = 0.18f),
+            )
+        } else {
+            CompactRadioSlider(
+                value = value.coerceIn(0f, 1f),
+                accent = accent,
+                inactiveColor = textMuted.copy(alpha = 0.24f),
+                onValueChange = onValueChange,
+                onFinish = onFinish,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Text(
+            "${(value * 100).roundToInt()}%",
+            color = textPrimary,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(36.dp),
         )
+    }
+}
+
+/** Slim horizontal pill track with a crisp white circular thumb matching the compact Fine-Tune layout. */
+@Composable
+private fun CompactRadioSlider(
+    value: Float,
+    accent: Color,
+    inactiveColor: Color,
+    onValueChange: (Float) -> Unit,
+    onFinish: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var widthPx by remember { mutableIntStateOf(1) }
+    val thumbRPx = with(LocalDensity.current) { 7.5.dp.toPx() }
+    val latestChange by rememberUpdatedState(onValueChange)
+    val latestFinish by rememberUpdatedState(onFinish)
+    val clamped = value.coerceIn(0f, 1f)
+    fun fracAt(x: Float): Float {
+        val usable = (widthPx.toFloat() - thumbRPx * 2f).coerceAtLeast(1f)
+        return ((x - thumbRPx) / usable).coerceIn(0f, 1f)
+    }
+
+    Box(
+        modifier = modifier
+            .height(28.dp)
+            .onSizeChanged { widthPx = it.width.coerceAtLeast(1) }
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    latestChange(fracAt(offset.x))
+                    latestFinish()
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset -> latestChange(fracAt(offset.x)) },
+                    onDragEnd = { latestFinish() },
+                    onDragCancel = { latestFinish() },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        latestChange(fracAt(change.position.x))
+                    },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxWidth().height(20.dp)) {
+            val thumbR = 7.5.dp.toPx()
+            val trackH = 5.dp.toPx()
+            val usableW = (size.width - thumbR * 2f).coerceAtLeast(1f)
+            val centerY = size.height / 2f
+            val thumbX = thumbR + clamped * usableW
+
+            drawRoundRect(
+                color = inactiveColor,
+                topLeft = Offset(thumbR, centerY - trackH / 2f),
+                size = Size(usableW, trackH),
+                cornerRadius = CornerRadius(trackH / 2f, trackH / 2f),
+            )
+            drawRoundRect(
+                color = accent,
+                topLeft = Offset(thumbR, centerY - trackH / 2f),
+                size = Size((thumbX - thumbR).coerceAtLeast(0f), trackH),
+                cornerRadius = CornerRadius(trackH / 2f, trackH / 2f),
+            )
+            drawCircle(
+                color = accent.copy(alpha = 0.25f),
+                radius = thumbR + 2.dp.toPx(),
+                center = Offset(thumbX, centerY),
+            )
+            drawCircle(
+                color = Color.White,
+                radius = thumbR,
+                center = Offset(thumbX, centerY),
+            )
+        }
     }
 }
 

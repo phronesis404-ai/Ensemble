@@ -889,7 +889,7 @@ private fun NowPlayingHeroCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
+            .clip(RoundedCornerShape(36.dp))
             .background(
                 Brush.radialGradient(
                     colors = listOf(
@@ -903,7 +903,7 @@ private fun NowPlayingHeroCard(
             .border(
                 width = 1.dp,
                 color = if (djActive) DjAccent.copy(alpha = 0.42f) else DjBorder,
-                shape = RoundedCornerShape(26.dp),
+                shape = RoundedCornerShape(36.dp),
             ),
     ) {
         Column(
@@ -1093,28 +1093,16 @@ private fun UpcomingTrackRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(role = Role.Button, onClick = onClick)
-                .padding(start = 2.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = handleModifier
-                    .size(width = 36.dp, height = 46.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.DragHandle,
-                    contentDescription = "Reorder ${item.song.title}",
-                    tint = if (isDragging) DjAccentLight else DjMuted.copy(alpha = 0.78f),
-                    modifier = Modifier.size(20.dp),
-                )
-            }
             Artwork(
                 url = item.song.coverUri,
                 modifier = Modifier.size(46.dp).clip(RoundedCornerShape(9.dp)),
                 fallback = true,
             )
             Column(
-                Modifier.weight(1f).padding(start = 12.dp),
+                Modifier.weight(1f).padding(start = 12.dp, end = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 val tempo = if (ZeekTempoPrefs.enabled) ZeekTempo.known[item.song.spotifyTrackId] else null
@@ -1153,6 +1141,18 @@ private fun UpcomingTrackRow(
                         )
                     }
                 }
+            }
+            Box(
+                modifier = handleModifier
+                    .size(width = 40.dp, height = 46.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DragHandle,
+                    contentDescription = "Reorder ${item.song.title}",
+                    tint = if (isDragging) DjAccentLight else DjMuted.copy(alpha = 0.78f),
+                    modifier = Modifier.size(22.dp),
+                )
             }
         }
     }
