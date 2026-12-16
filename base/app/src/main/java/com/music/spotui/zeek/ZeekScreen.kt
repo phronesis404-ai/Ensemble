@@ -557,7 +557,7 @@ fun ZeekScreen(navController: NavController) {
                                 else -> Color.White
                             }
                             if (busy) {
-                                CircularProgressIndicator(
+                                androidx.compose.material3.CircularProgressIndicator(
                                     color = Color.White,
                                     strokeWidth = 2.dp,
                                     modifier = Modifier.size(18.dp),
