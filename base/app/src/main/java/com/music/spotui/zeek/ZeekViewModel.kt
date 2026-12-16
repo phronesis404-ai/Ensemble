@@ -130,7 +130,7 @@ class ZeekViewModel : ViewModel() {
     /** Refresh the now-playing context from Revera's existing player facade. */
     fun syncCurrent(): PlayingTrack {
         val state = Graph.currentSongState
-        val local = LocalPlayer.current().takeIf { LocalPlayer.active.value }
+        val local = if (LocalPlayer.active.value) LocalPlayer.current() else null
         val currentId = SongPlayer.currentTrackId.takeIf(::isSpotifyId)
             ?: local?.let(LocalPlayer::spotifyIdOf)?.takeIf(::isSpotifyId)
             .orEmpty()
@@ -423,7 +423,7 @@ class ZeekViewModel : ViewModel() {
     ) {
         val playing = syncCurrent()
         if (!isSpotifyId(playing.id)) {
-            val local = LocalPlayer.current()?.takeIf { LocalPlayer.active.value && !it.isRadio && !it.speech }
+            val local = if (LocalPlayer.active.value) LocalPlayer.current()?.takeIf { !it.isRadio && !it.speech } else null
             if (local != null && local.title.isNotBlank() && local.artist.isNotBlank()) {
                 val myGen = ++discoveryGeneration
                 discoveryJob?.cancel()

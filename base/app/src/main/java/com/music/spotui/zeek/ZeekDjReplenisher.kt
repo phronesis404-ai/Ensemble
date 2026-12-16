@@ -44,7 +44,7 @@ object ZeekDjReplenisher {
                             lastUnresolvedUri = ""
                             return@collect
                         }
-                        val local = LocalPlayer.current().takeIf { localActive }
+                        val local = if (localActive) LocalPlayer.current() else null
                         if (local?.isRadio == true) return@collect
                         val currentSong = queue.current
                         val currentId = currentSong?.spotifyTrackId
@@ -93,7 +93,7 @@ object ZeekDjReplenisher {
 
     private suspend fun refill(context: Context) {
         if (!ZeekSetStore.active.value) return
-        val local = LocalPlayer.current().takeIf { LocalPlayer.active.value }
+        val local = if (LocalPlayer.active.value) LocalPlayer.current() else null
         if (local?.isRadio == true) return
         val initial = SongPlayer.engineQueue.value
         val upcoming = initial.queued.size + initial.nextUp.size

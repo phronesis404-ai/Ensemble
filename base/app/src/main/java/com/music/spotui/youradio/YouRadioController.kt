@@ -171,7 +171,7 @@ object YouRadioController {
                     lastAnnouncedUri = ""
                     return@collect
                 }
-                val local = LocalPlayer.current().takeIf { localActive }
+                val local = if (localActive) LocalPlayer.current() else null
                 if (local?.isRadio == true) return@collect
                 val currentSong = engineQueue.current
                 val rawUri = local?.uri?.toString() ?: currentSong?.url.orEmpty()
@@ -284,7 +284,7 @@ object YouRadioController {
             ZeekSetStore.setActive(false)
         }
         val station = stationManager.stationOf(stationType)
-        val local = LocalPlayer.current()?.takeIf { LocalPlayer.active.value && !it.isRadio }
+        val local = if (LocalPlayer.active.value) LocalPlayer.current()?.takeIf { !it.isRadio } else null
         val currentPlayingId = SongPlayer.currentTrackId.takeIf(EnsembleProviderAdapter::isSpotifyId)
             ?: local?.let(LocalPlayer::spotifyIdOf)?.takeIf(EnsembleProviderAdapter::isSpotifyId)
             .orEmpty()
@@ -382,7 +382,7 @@ object YouRadioController {
         scope.launch {
             _state.update { it.copy(loading = true, error = null) }
             val station = stationManager.stationOf(stationType)
-            val local = LocalPlayer.current()?.takeIf { LocalPlayer.active.value && !it.isRadio }
+            val local = if (LocalPlayer.active.value) LocalPlayer.current()?.takeIf { !it.isRadio } else null
             var currentId = SongPlayer.currentTrackId.takeIf(EnsembleProviderAdapter::isSpotifyId)
                 ?: local?.let(LocalPlayer::spotifyIdOf)?.takeIf(EnsembleProviderAdapter::isSpotifyId)
                 .orEmpty()
@@ -552,7 +552,7 @@ object YouRadioController {
                 else _state.update { it.copy(replenishing = true) }
                 try {
                     val station = stationManager.stationOf(session.activeStationType)
-                    val local = LocalPlayer.current()?.takeIf { LocalPlayer.active.value && !it.isRadio }
+                    val local = if (LocalPlayer.active.value) LocalPlayer.current()?.takeIf { !it.isRadio } else null
                     var currentId = SongPlayer.currentTrackId.takeIf(EnsembleProviderAdapter::isSpotifyId)
                         ?: local?.let(LocalPlayer::spotifyIdOf)?.takeIf(EnsembleProviderAdapter::isSpotifyId)
                         ?: session.currentTrackId.takeIf(EnsembleProviderAdapter::isSpotifyId)

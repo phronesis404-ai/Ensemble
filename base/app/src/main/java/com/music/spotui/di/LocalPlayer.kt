@@ -228,6 +228,7 @@ object LocalPlayer {
 
         // Each change of what the player does, one line each, so a song that never starts says why.
         override fun onPlaybackStateChanged(state: Int) {
+            if (!arranging && exo === p) updateSnapshot(p)
             log("state ${stateName(state)} at ${p.currentPosition} ms, item ${p.currentMediaItemIndex + 1}/${p.mediaItemCount}")
             // Casting: this player keeps the queue only, stopped; the song plays on the device.
             if (CastPlayback.active && state != Player.STATE_IDLE) { p.stop(); return }
@@ -238,6 +239,7 @@ object LocalPlayer {
             if (state == Player.STATE_ENDED && !playAgain(p)) atEnd(p)
         }
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (!arranging && exo === p) updateSnapshot(p)
             log("playWhenReady $playWhenReady (${PLAY_WHEN_READY_REASONS.getOrElse(reason - 1) { "reason $reason" }})")
             // A song on repeat paused at its end (see LocalRepeat): it starts again at 0:00.
             if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && playAgain(p)) return
@@ -256,6 +258,7 @@ object LocalPlayer {
         // The queue grew or shrank: a queue of one song repeated loops it as repeat one does.
         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) = applyRepeat(p)
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (!arranging && exo === p) updateSnapshot(p)
             log("isPlaying $isPlaying at ${p.currentPosition} ms")
             if (isPlaying) errors.played()
             if (isPlaying) tick.run()
@@ -272,6 +275,7 @@ object LocalPlayer {
         // starts at once instead of waiting for the extension when this one ends.
         // The last one starting asks what goes on after it (see continueIfLast).
         override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+            if (!arranging && exo === p) updateSnapshot(p)
             // Anything but the transition the fade itself makes (a skip, a tap in the queue) ends the fade.
             if (!startingFade) endFade()
             planned = null; preparationFailures = 0; planningPair = null; segueWork = null
@@ -595,6 +599,7 @@ object LocalPlayer {
         handler.removeCallbacks(radioSteady)
         exo?.let { it.stop(); it.clearMediaItems() }
         tracks.clear(); unshuffled = null
+        updateSnapshot(null)
         queued.clear(); playingQueued = null; radioSongs.clear()
         lastPublishedQueueKey = null
         SongPlayer.restoreEngineQueue()
@@ -2308,21 +2313,58 @@ object LocalPlayer {
         }, delayMs)
     }
 
-    fun isPlaying() = if (CastPlayback.active) CastPlayback.isPlaying() else exo?.isPlaying == true
+    @Volatile private var snapCurrent: LocalTrack? = null
+    @Volatile private var snapIsPlaying: Boolean = false
+    @Volatile private var snapIsBuffering: Boolean = false
+    @Volatile private var snapPlayWhenReady: Boolean = false
+    @Volatile private var snapPlaybackState: String = "none"
+    @Volatile private var snapPositionMs: Long = 0L
+    @Volatile private var snapDurationMs: Long = 0L
+    @Volatile private var snapKnownLengthMs: Long? = null
+
+    private fun isMainThread(): Boolean =
+        android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+
+    private fun updateSnapshot(p: ExoPlayer? = exo) {
+        if (!isMainThread()) return
+        if (p == null || !active.value) {
+            snapCurrent = null
+            snapIsPlaying = false
+            snapIsBuffering = false
+            snapPlayWhenReady = false
+            snapPlaybackState = "none"
+            snapPositionMs = 0L
+            snapDurationMs = 0L
+            snapKnownLengthMs = null
+            return
+        }
+        val cur = p.currentMediaItemIndex.let { tracks.getOrNull(it) }
+        val dur = p.duration.takeIf { it != C.TIME_UNSET && it > 0 }
+        snapCurrent = cur
+        snapIsPlaying = p.isPlaying
+        snapIsBuffering = p.playbackState == Player.STATE_BUFFERING
+        snapPlayWhenReady = p.playWhenReady
+        snapPlaybackState = stateName(p.playbackState)
+        snapPositionMs = p.currentPosition
+        snapDurationMs = dur ?: cur?.durationMs ?: 0L
+        snapKnownLengthMs = dur
+    }
+
+    fun isPlaying() = if (CastPlayback.active) CastPlayback.isPlaying() else if (isMainThread()) exo?.isPlaying == true else snapIsPlaying
     /** Waiting for audio (a stream that does not keep up, a seek still loading). */
-    fun isBuffering() = if (CastPlayback.active) CastPlayback.isBuffering() else exo?.playbackState == Player.STATE_BUFFERING
+    fun isBuffering() = if (CastPlayback.active) CastPlayback.isBuffering() else if (isMainThread()) exo?.playbackState == Player.STATE_BUFFERING else snapIsBuffering
     /** For the diagnostic (`status`): whether it is to play, and its state (idle, buffering, ready, ended). */
-    fun playWhenReady() = if (CastPlayback.active) CastPlayback.playWhenReady() else exo?.playWhenReady == true
-    fun playbackState(): String = if (CastPlayback.active) CastPlayback.state() else exo?.let { stateName(it.playbackState) } ?: "none"
-    fun position() = if (CastPlayback.active) CastPlayback.position() else exo?.currentPosition ?: 0L
-    fun duration() = exo?.duration?.takeIf { it > 0 } ?: current()?.durationMs ?: 0L
+    fun playWhenReady() = if (CastPlayback.active) CastPlayback.playWhenReady() else if (isMainThread()) exo?.playWhenReady == true else snapPlayWhenReady
+    fun playbackState(): String = if (CastPlayback.active) CastPlayback.state() else if (isMainThread()) exo?.let { stateName(it.playbackState) } ?: "none" else snapPlaybackState
+    fun position() = if (CastPlayback.active) CastPlayback.position() else if (isMainThread()) exo?.currentPosition ?: 0L else snapPositionMs
+    fun duration() = if (isMainThread()) exo?.duration?.takeIf { it > 0 } ?: current()?.durationMs ?: 0L else snapDurationMs
     /** The format the decoder reports for the song playing (its input; Android may resample), or null. */
-    fun audioFormat(): androidx.media3.common.Format? = if (CastPlayback.active) null else exo?.audioFormat
+    fun audioFormat(): androidx.media3.common.Format? = if (CastPlayback.active || !isMainThread()) null else exo?.audioFormat
     /** The length the player knows of the audio itself (null: not known), never Spotify's. */
-    fun knownLength(): Long? = if (CastPlayback.active) null else exo?.duration?.takeIf { it != C.TIME_UNSET && it > 0 }
+    fun knownLength(): Long? = if (CastPlayback.active) null else if (isMainThread()) exo?.duration?.takeIf { it != C.TIME_UNSET && it > 0 } else snapKnownLengthMs
     /** How far ahead of the position the song is loaded, ms (null: nothing playing here); read by "Stats for nerds" only. */
-    fun bufferedAheadMs(): Long? = if (CastPlayback.active) null else exo?.let { (it.bufferedPosition - it.currentPosition).coerceAtLeast(0L) }
-    fun current(): LocalTrack? = exo?.currentMediaItemIndex?.let { tracks.getOrNull(it) }
+    fun bufferedAheadMs(): Long? = if (CastPlayback.active || !isMainThread()) null else exo?.let { (it.bufferedPosition - it.currentPosition).coerceAtLeast(0L) }
+    fun current(): LocalTrack? = if (isMainThread()) exo?.currentMediaItemIndex?.let { tracks.getOrNull(it) } else snapCurrent
 
     /**
      * For the diagnostic: what plays (an extension and how it streams, a download, a file), whether
@@ -2432,6 +2474,13 @@ object LocalPlayer {
 
     /** Re-publishes player state and queue (e.g. after resolving an Offline file's canonical Spotify ID). */
     internal fun refreshPublishedState() {
+        if (!isMainThread()) {
+            handler.post {
+                lastPublishedQueueKey = null
+                publish()
+            }
+            return
+        }
         lastPublishedQueueKey = null
         publish()
     }
@@ -2441,6 +2490,7 @@ object LocalPlayer {
 
     private fun publish() {
         if (!active.value || arranging) return
+        updateSnapshot(exo)
         val t = current() ?: return
         // A queued song that started (or was skipped past) leaves the queue: it plays from there now.
         if (t in queued) playingQueued = t
