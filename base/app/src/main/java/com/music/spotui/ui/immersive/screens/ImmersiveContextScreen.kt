@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Favorite
@@ -603,7 +604,7 @@ private fun ImmersiveContextContent(navController: NavController, vm: ContextVie
                             // As in the Classic list: the heart and the download of the song, from the same state
                             // (what Spotify last reported, the list's one batch check, the downloads kept on the phone).
                             liked = com.music.spotui.di.trackSaved(song.spotifyTrackId, savedTracks),
-                            offline = OfflineStore.statusOf(song.spotifyTrackId),
+                            offline = OfflineStore.statusOf(song),
                             // Collaborative: the small face of who added the song. Being moved: its handle.
                             trailing = vm.adders.value.let { a -> a["row:" + song.rowUid] ?: a["song:" + song.spotifyTrackId] }.let { m ->
                                 val face: @Composable () -> Unit = {
@@ -879,6 +880,13 @@ private fun ContextHeader(
             }
             Spacer(Modifier.height(14.dp))
             val onSpotify = !com.music.spotui.data.catalog.CatalogRuntime.isCatalogUri(p.uri)
+            val localVer = com.music.spotui.data.local.LocalLibraryBridge.version
+            val localCollection = remember(p.tracks, localVer) {
+                com.music.spotui.data.local.LocalLibraryBridge.matchCollection(p.tracks)
+            }
+            val downloadedOnlyCount = remember(p.tracks, OfflineStore.tracks.size) {
+                p.tracks.map { it.spotifyTrackId }.filter { it.isNotBlank() }.distinct().count { OfflineStore.isDownloaded(it) }
+            }
             if (onSpotify || onShare != null) Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (onSpotify && p.type != "liked") ImmersiveCircleButton(
                     icon = if (saved) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -888,21 +896,37 @@ private fun ContextHeader(
                 )
                 if (onSpotify) {
                     val ids = p.tracks.map { it.spotifyTrackId }.filter { it.isNotBlank() }.distinct()
+                    val localOnlyIds = localCollection.matchesByTrackId.keys.filterNot { OfflineStore.isDownloaded(it) }
                     val downloadedCount = ids.count {
-                        OfflineStore.isDownloaded(it) || OfflineStore.status[it] == OfflineStatus.Unavailable
+                        OfflineStore.isDownloaded(it) ||
+                            it in localCollection.matchesByTrackId ||
+                            OfflineStore.status[it] == OfflineStatus.Unavailable
                     }
+                    val allLocalLibrary = ids.isNotEmpty() && localCollection.allMatched && downloadedOnlyCount == 0
                     val busy = ids.any {
                         val st = OfflineStore.status[it]
                         st == OfflineStatus.Queued || st is OfflineStatus.Downloading
                     }
                     val listKept = OfflineCollections.isDownloaded(p.uri)
                     LaunchedEffect(listKept, p.complete, p.tracks.size) { if (listKept && p.complete) OfflineCollections.sync(p) }
-                    DownloadCircle(downloadedCount, ids.size, busy, listKept) {
-                        if (listKept) onAskRemoveDownloads()
-                        else DownloadAsk.start(context) { q ->
-                            com.music.spotui.di.Haptics.confirm()
-                            OfflineCollections.download(p, q)
-                            Toast.makeText(context, context.getString(R.string.download_notification_downloading), Toast.LENGTH_SHORT).show()
+                    DownloadCircle(downloadedCount, ids.size, busy, listKept, allLocalLibrary = allLocalLibrary) {
+                        when {
+                            listKept -> onAskRemoveDownloads()
+                            allLocalLibrary -> Toast.makeText(
+                                context,
+                                context.getString(R.string.local_offline_collection_all, ids.size),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            else -> DownloadAsk.start(context) { q ->
+                                com.music.spotui.di.Haptics.confirm()
+                                OfflineCollections.download(p, q)
+                                val msg = if (localOnlyIds.isNotEmpty()) {
+                                    context.getString(R.string.local_offline_skipped_some, localOnlyIds.size)
+                                } else {
+                                    context.getString(R.string.download_notification_downloading)
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
                         }
                     }
                     if (!genreFiltered && SmartShuffle.canPlay(p.uri)) ImmersiveCircleButton(
@@ -924,6 +948,15 @@ private fun ContextHeader(
                     onClick = onShare,
                     tint = Immersive.Text,
                 )
+            }
+            if (localCollection.anyMatched) {
+                Spacer(Modifier.height(10.dp))
+                val localStatusText = when {
+                    localCollection.allMatched -> stringResource(R.string.local_offline_collection_all, localCollection.totalTrackCount)
+                    downloadedOnlyCount > 0 -> stringResource(R.string.local_offline_collection_downloaded_and_local, localCollection.matchedCount, downloadedOnlyCount)
+                    else -> stringResource(R.string.local_offline_collection_partial, localCollection.matchedCount, localCollection.totalTrackCount)
+                }
+                Text(localStatusText, style = Immersive.Caption.copy(color = Immersive.Accent, fontWeight = FontWeight.SemiBold))
             }
         } else if (onShare != null) {
             Spacer(Modifier.height(14.dp))
@@ -956,7 +989,14 @@ private fun LikedSleeve(modifier: Modifier) {
  * states in a round 44 dp button.
  */
 @Composable
-private fun DownloadCircle(downloaded: Int, total: Int, busy: Boolean, kept: Boolean, onClick: () -> Unit) {
+private fun DownloadCircle(
+    downloaded: Int,
+    total: Int,
+    busy: Boolean,
+    kept: Boolean,
+    allLocalLibrary: Boolean = false,
+    onClick: () -> Unit,
+) {
     val all = kept && !busy
     Box(
         modifier = Modifier
@@ -967,6 +1007,12 @@ private fun DownloadCircle(downloaded: Int, total: Int, busy: Boolean, kept: Boo
         contentAlignment = Alignment.Center,
     ) {
         when {
+            allLocalLibrary && !busy && !kept -> Icon(
+                androidx.compose.material.icons.Icons.Rounded.OfflinePin,
+                stringResource(R.string.local_offline_badge_cd),
+                tint = Immersive.Accent,
+                modifier = Modifier.size(22.dp),
+            )
             all -> Icon(
                 Icons.Rounded.DeleteOutline, stringResource(R.string.context_menu_undownload),
                 tint = Immersive.Accent, modifier = Modifier.size(22.dp),

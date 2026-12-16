@@ -272,6 +272,20 @@ fun SettingsScreen(navController: NavController) {
                 checked = com.music.spotui.data.preferences.LocalFilesPref.shown,
                 onChecked = { com.music.spotui.data.preferences.LocalFilesPref.set(ctx, it) },
             )
+            OptionRow(
+                label = stringResource(R.string.settings_local_match_title),
+                detail = stringResource(R.string.settings_local_match_detail),
+                checked = com.music.spotui.data.local.LocalLibraryBridge.matchEnabled,
+                onChecked = { com.music.spotui.data.local.LocalLibraryBridge.setMatchEnabled(ctx, it) },
+            )
+            if (com.music.spotui.data.local.LocalLibraryBridge.matchEnabled) {
+                OptionRow(
+                    label = stringResource(R.string.settings_local_prefer_better_title),
+                    detail = stringResource(R.string.settings_local_prefer_better_detail),
+                    checked = com.music.spotui.data.local.LocalLibraryBridge.preferLocalWhenBetter,
+                    onChecked = { com.music.spotui.data.local.LocalLibraryBridge.setPreferLocalWhenBetter(ctx, it) },
+                )
+            }
             // Live Radio: adds the pinned Library row under Local Files (see com.music.spotui.radio).
             OptionRow(
                 label = stringResource(R.string.live_radio_settings_title),

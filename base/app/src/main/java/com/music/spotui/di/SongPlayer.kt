@@ -1403,6 +1403,33 @@ object SongPlayer {
                 com.music.spotui.zeek.ZeekSetStore.isInDjQueue(routedId)
             if (!inDjQueue) com.music.spotui.zeek.ZeekSetStore.markExternalTrack(routedId)
         }
+        // Single-song local library preference (Search, Home, Artist, etc.): play matching local
+        // file untouched when higher quality, explicitly chosen, or offline/data-saver.
+        if (askExtensions && _activeDevice.value == null && routedId != null) {
+            val candidateSong = songs?.firstOrNull { it.spotifyTrackId == routedId }
+            if (candidateSong != null &&
+                !candidateSong.url.startsWith(com.music.spotui.data.local.LocalFileMatch.DEVICE_PREFIX) &&
+                com.music.spotui.data.local.LocalLibraryBridge.shouldPlayLocal(
+                    Graph.app,
+                    candidateSong,
+                    offline = !com.music.spotui.data.offline.OfflineStore.isOnline(Graph.app),
+                    dataSaver = com.music.spotui.data.DataSaver.active,
+                )
+            ) {
+                val hit = com.music.spotui.data.local.LocalLibraryBridge.localMatch(candidateSong)
+                if (hit != null) {
+                    val ctx = if (alone || djStandalone) "" else (contextUri ?: contextRegistry[song]).orEmpty()
+                    com.music.spotui.di.LocalPlayer.play(
+                        listOf(hit.track),
+                        0,
+                        context = knownContextName(ctx).ifBlank { candidateSong.album },
+                        contextUri = ctx,
+                        startMs = positionMs ?: 0L,
+                    )
+                    return
+                }
+            }
+        }
         if (_activeDevice.value == null && askExtensions && com.music.spotui.extensions.AudioRoute.asks(routedId, com.music.spotui.extensions.Extensions.hasAudioSource())) {
             val ctx = if (alone || djStandalone) "" else (contextUri ?: contextRegistry[song]).orEmpty()
             val shuffle = isShuffleOn()

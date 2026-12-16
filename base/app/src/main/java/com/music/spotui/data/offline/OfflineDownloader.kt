@@ -151,6 +151,8 @@ object OfflineDownloader {
         quality: com.music.spotui.data.preferences.DownloadQuality? = null,
         /** Started by the app (a downloaded list keeping in step), not by a tap. */
         auto: Boolean = false,
+        /** Skip tracks already present in the user's Local Library to avoid duplicate copies. */
+        skipLocalMatches: Boolean = true,
     ) {
         if (!ready(auto)) return
         if (auto) {
@@ -165,7 +167,23 @@ object OfflineDownloader {
         val q = quality?.let { com.music.spotui.data.preferences.DownloadQuality.saved(it.name) }?.name.orEmpty()
         // Episodes go to PodcastDownloader: their id is no track id, so the download-source lookup
         // would 404 (or worse, match an unrelated recording by title).
-        enqueueAll(songs.filter { it.spotifyTrackId.isNotBlank() && !isEpisodeKey(it.spotifyTrackId) }.map { Request.of(it).copy(quality = q) })
+        val valid = songs.filter { it.spotifyTrackId.isNotBlank() && !isEpisodeKey(it.spotifyTrackId) }
+        val filtered = if (skipLocalMatches) {
+            val (localHits, missing) = valid.partition { com.music.spotui.data.local.LocalLibraryBridge.localMatch(it) != null }
+            if (localHits.isNotEmpty() && !auto) {
+                scope.launch(Dispatchers.Main) {
+                    val msg = if (missing.isEmpty()) {
+                        Graph.app.getString(app.myspoti.engine.R.string.local_offline_skipped_all)
+                    } else {
+                        Graph.app.getString(app.myspoti.engine.R.string.local_offline_skipped_some, localHits.size)
+                    }
+                    android.widget.Toast.makeText(Graph.app, msg, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+            missing
+        } else valid
+        if (filtered.isEmpty()) return
+        enqueueAll(filtered.map { Request.of(it).copy(quality = q) })
     }
 
     private fun enqueueAll(list: List<Request>) {

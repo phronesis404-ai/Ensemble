@@ -91,6 +91,8 @@ sealed interface OfflineStatus {
     /** [progress] 0..1, or -1 while the source is looked up / checked. */
     data class Downloading(val progress: Float) : OfflineStatus
     data object Done : OfflineStatus
+    /** Matched to a file in the user's Local Library (untouched, never copied or deleted). */
+    data class LocalLibrary(val summary: String = "") : OfflineStatus
     /** No recording that matches the Spotify track was found. */
     data object Unavailable : OfflineStatus
     /** Network or storage error: can be tried again. */
@@ -268,6 +270,21 @@ object OfflineStore {
     /** What the UI shows for a track: downloaded, in the queue, failed… or nothing. */
     fun statusOf(trackId: String): OfflineStatus? =
         if (isDownloaded(trackId)) OfflineStatus.Done else status[trackId]
+
+    /**
+     * What the UI shows for a streaming [song], also recognizing matching files in the user's
+     * Local Library as available offline (reactive on [com.music.spotui.data.local.LocalLibraryBridge.version]).
+     */
+    fun statusOf(song: SongsModel): OfflineStatus? {
+        if (isDownloaded(song.spotifyTrackId)) return OfflineStatus.Done
+        // Read version so Compose recomposes when background Local Library scanning finishes.
+        val ver = com.music.spotui.data.local.LocalLibraryBridge.version
+        if (ver >= 0) {
+            val summary = com.music.spotui.data.local.LocalLibraryBridge.badgeSummary(song)
+            if (summary != null) return OfflineStatus.LocalLibrary(summary)
+        }
+        return status[song.spotifyTrackId]
+    }
 
     fun add(t: OfflineTrack) {
         synchronized(lock) {

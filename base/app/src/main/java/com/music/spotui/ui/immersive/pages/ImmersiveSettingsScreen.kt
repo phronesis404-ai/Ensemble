@@ -477,6 +477,24 @@ private fun LibraryPage(navController: NavController, back: () -> Unit) {
                     detail = stringResource(R.string.settings_local_files_shown_detail),
                 )
             }
+            row {
+                ImmersiveSwitchRow(
+                    stringResource(R.string.settings_local_match_title),
+                    checked = com.music.spotui.data.local.LocalLibraryBridge.matchEnabled,
+                    onChecked = { com.music.spotui.data.local.LocalLibraryBridge.setMatchEnabled(ctx, it) },
+                    detail = stringResource(R.string.settings_local_match_detail),
+                )
+            }
+            if (com.music.spotui.data.local.LocalLibraryBridge.matchEnabled) {
+                row {
+                    ImmersiveSwitchRow(
+                        stringResource(R.string.settings_local_prefer_better_title),
+                        checked = com.music.spotui.data.local.LocalLibraryBridge.preferLocalWhenBetter,
+                        onChecked = { com.music.spotui.data.local.LocalLibraryBridge.setPreferLocalWhenBetter(ctx, it) },
+                        detail = stringResource(R.string.settings_local_prefer_better_detail),
+                    )
+                }
+            }
             // Live Radio: adds the pinned Library row under Local Files (see com.music.spotui.radio).
             row {
                 ImmersiveSwitchRow(

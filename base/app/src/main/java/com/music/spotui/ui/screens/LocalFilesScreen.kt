@@ -83,7 +83,13 @@ fun LocalFilesScreen(navController: NavController) {
         granted = ok; askedOnce = true
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { granted = LocalMusic.hasPermission(context) }
-    LaunchedEffect(granted) { if (granted) tracks = LocalMusic.tracks(context, refresh = true) }
+    LaunchedEffect(granted) {
+        if (granted) {
+            val loaded = LocalMusic.tracks(context, refresh = true)
+            tracks = loaded
+            com.music.spotui.data.local.LocalLibraryBridge.updateFromTracks(loaded)
+        }
+    }
 
     val np by SongPlayer.nowPlaying
     val playingLocal = LocalPlayer.active.value
@@ -92,7 +98,13 @@ fun LocalFilesScreen(navController: NavController) {
     var choosingFolders by remember { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     if (choosingFolders) LocalFoldersSheet(
-        onChanged = { scope.launch { tracks = LocalMusic.tracks(context) } },
+        onChanged = {
+            scope.launch {
+                val loaded = LocalMusic.tracks(context)
+                tracks = loaded
+                com.music.spotui.data.local.LocalLibraryBridge.updateFromTracks(loaded)
+            }
+        },
         onDismiss = { choosingFolders = false },
     )
 

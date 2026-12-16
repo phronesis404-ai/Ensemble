@@ -545,6 +545,71 @@ class ContextViewModel(
                 return
             }
         }
+        // Local Library recognition: prefer matching local files (e.g. FLAC) when higher quality,
+        // explicitly chosen, or offline/data-saver — playing the user's original file untouched.
+        if (com.music.spotui.data.local.LocalLibraryBridge.matchEnabled) {
+            val sorted = sort.apply(p.tracks)
+            val resolved = sorted.map { s ->
+                val useLocal = !s.url.startsWith(com.music.spotui.data.local.LocalFileMatch.DEVICE_PREFIX) &&
+                    !s.url.startsWith(com.music.spotui.data.local.LocalFileMatch.SPOTIFY_PREFIX) &&
+                    com.music.spotui.data.local.LocalLibraryBridge.shouldPlayLocal(app, s, offline = !store.isOnline(app), dataSaver = com.music.spotui.data.DataSaver.active)
+                if (useLocal) {
+                    val hit = com.music.spotui.data.local.LocalLibraryBridge.localMatch(s)
+                    if (hit != null) s.copy(url = com.music.spotui.data.local.LocalFileMatch.key(hit.track)) else s
+                } else s
+            }
+            val pickedResolved = resolved.firstOrNull { it.id == song.id && it.rowUid == song.rowUid } ?: song
+            if (pickedResolved.url.startsWith(com.music.spotui.data.local.LocalFileMatch.DEVICE_PREFIX)) {
+                val allLocalPlayable = resolved.all { s ->
+                    s.url.startsWith(com.music.spotui.data.local.LocalFileMatch.DEVICE_PREFIX) ||
+                        s.url.startsWith(com.music.spotui.data.local.LocalFileMatch.SPOTIFY_PREFIX) ||
+                        store.isDownloaded(s.spotifyTrackId)
+                }
+                if (allLocalPlayable) {
+                    viewModelScope.launch {
+                        val files = com.music.spotui.data.local.LocalMusic.tracks(Graph.app).associateBy { com.music.spotui.data.local.LocalFileMatch.key(it) }
+                        val list = resolved.mapNotNull { s ->
+                            when {
+                                s.url.startsWith(com.music.spotui.data.local.LocalFileMatch.DEVICE_PREFIX) -> files[s.url]
+                                store.isDownloaded(s.spotifyTrackId) -> store.tracks[s.spotifyTrackId]?.let(store::toLocalTrack)
+                                else -> null
+                            }
+                        }
+                        val at = resolved.filter {
+                            (it.url.startsWith(com.music.spotui.data.local.LocalFileMatch.DEVICE_PREFIX) && files.containsKey(it.url)) ||
+                                store.isDownloaded(it.spotifyTrackId)
+                        }.indexOfFirst { it.id == song.id && it.rowUid == song.rowUid }.coerceAtLeast(0)
+                        if (list.isNotEmpty()) com.music.spotui.di.LocalPlayer.play(list, at, shuffle = state.shuffle.value, context = p.name, contextUri = p.uri)
+                    }
+                    return
+                }
+                if (!limited && com.music.spotui.di.MixedPlaylistQueue.isMixed(resolved)) {
+                    com.music.spotui.di.MixedPlaylistQueue.start(resolved, pickedResolved, state.shuffle.value, p.name, p.uri)
+                    return
+                }
+                // Offline/data saver with a mix of local matches and unowned tracks: play only what's on device.
+                if (limited) {
+                    viewModelScope.launch {
+                        val files = com.music.spotui.data.local.LocalMusic.tracks(Graph.app).associateBy { com.music.spotui.data.local.LocalFileMatch.key(it) }
+                        val list = resolved.mapNotNull { s ->
+                            when {
+                                s.url.startsWith(com.music.spotui.data.local.LocalFileMatch.DEVICE_PREFIX) -> files[s.url]
+                                store.isDownloaded(s.spotifyTrackId) -> store.tracks[s.spotifyTrackId]?.let(store::toLocalTrack)
+                                else -> null
+                            }
+                        }
+                        val at = list.indexOfFirst { com.music.spotui.data.local.LocalFileMatch.key(it) == pickedResolved.url }.coerceAtLeast(0)
+                        if (list.isNotEmpty()) {
+                            if (list.size < resolved.size) {
+                                android.widget.Toast.makeText(app, app.getString(R.string.offline_only_downloaded, list.size, resolved.size), android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                            com.music.spotui.di.LocalPlayer.play(list, at, shuffle = state.shuffle.value, context = p.name, contextUri = p.uri)
+                        }
+                    }
+                    return
+                }
+            }
+        }
         // No connection (the Web Player cannot stream), or the data saver on mobile data:
         // the page's downloaded songs play from the phone. Online, a downloaded song also plays
         // from its file when the whole list is downloaded (it used to stream anyway).
@@ -956,6 +1021,21 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                                 Text(p.metaLine, color = AppText.copy(alpha = 0.7f), fontSize = 13.sp)
                             }
                         }
+                        val localVerHeader = com.music.spotui.data.local.LocalLibraryBridge.version
+                        val headerLocal = remember(p.tracks, localVerHeader) {
+                            com.music.spotui.data.local.LocalLibraryBridge.matchCollection(p.tracks)
+                        }
+                        if (headerLocal.anyMatched) {
+                            val dlOnly = p.tracks.map { it.spotifyTrackId }.filter { it.isNotBlank() }.distinct()
+                                .count { com.music.spotui.data.offline.OfflineStore.isDownloaded(it) && it !in headerLocal.matchesByTrackId }
+                            val localStatusText = when {
+                                headerLocal.allMatched -> stringResource(R.string.local_offline_collection_all, headerLocal.totalTrackCount)
+                                dlOnly > 0 -> stringResource(R.string.local_offline_collection_downloaded_and_local, headerLocal.matchedCount, dlOnly)
+                                else -> stringResource(R.string.local_offline_collection_partial, headerLocal.matchedCount, headerLocal.totalTrackCount)
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(localStatusText, color = SpotifyGreen, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
                 @OptIn(ExperimentalLayoutApi::class)
@@ -988,11 +1068,23 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                             }
                             // Once per list, not at every redraw of the header (6000 songs, mapped each time).
                             val ids = remember(p.tracks) { p.tracks.map { it.spotifyTrackId }.filter { it.isNotBlank() }.distinct() }
-                            // Songs with no matching recording count as settled: the list can still be removed.
+                            val localVer = com.music.spotui.data.local.LocalLibraryBridge.version
+                            val localCollection = remember(p.tracks, localVer) {
+                                com.music.spotui.data.local.LocalLibraryBridge.matchCollection(p.tracks)
+                            }
+                            val localOnlyIds = localCollection.matchesByTrackId.keys.filterNot {
+                                com.music.spotui.data.offline.OfflineStore.isDownloaded(it)
+                            }
+                            val downloadedOnlyCount = ids.count {
+                                com.music.spotui.data.offline.OfflineStore.isDownloaded(it)
+                            }
+                            // Songs with no matching recording or present in Local Library count as settled.
                             val downloadedCount = ids.count {
                                 com.music.spotui.data.offline.OfflineStore.isDownloaded(it) ||
+                                    it in localCollection.matchesByTrackId ||
                                     com.music.spotui.data.offline.OfflineStore.status[it] == com.music.spotui.data.offline.OfflineStatus.Unavailable
                             }
+                            val allLocalLibrary = ids.isNotEmpty() && localCollection.allMatched && downloadedOnlyCount == 0
                             val busy = ids.any {
                                 val st = com.music.spotui.data.offline.OfflineStore.status[it]
                                 st == com.music.spotui.data.offline.OfflineStatus.Queued || st is com.music.spotui.data.offline.OfflineStatus.Downloading
@@ -1000,13 +1092,25 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                             // A list downloaded as a whole stays in step with Spotify (new songs in, gone songs out).
                             val listKept = com.music.spotui.data.offline.OfflineCollections.isDownloaded(p.uri)
                             LaunchedEffect(listKept, p.complete, p.tracks.size) { if (listKept && p.complete) com.music.spotui.data.offline.OfflineCollections.sync(p) }
-                            if (onSpotify) com.music.spotui.ui.components.DownloadListButton(downloadedCount, ids.size, busy, kept = listKept, touch = com.music.spotui.ui.components.MinTouch) {
-                                if (listKept) askRemoveDownloads = true
-                                else {
-                                    com.music.spotui.ui.components.DownloadAsk.start(context) { q ->
-                                        com.music.spotui.di.Haptics.confirm()
-                                        com.music.spotui.data.offline.OfflineCollections.download(p, q)
-                                        android.widget.Toast.makeText(context, context.getString(R.string.download_notification_downloading), android.widget.Toast.LENGTH_SHORT).show()
+                            if (onSpotify) com.music.spotui.ui.components.DownloadListButton(downloadedCount, ids.size, busy, kept = listKept, allLocalLibrary = allLocalLibrary, touch = com.music.spotui.ui.components.MinTouch) {
+                                when {
+                                    listKept -> askRemoveDownloads = true
+                                    allLocalLibrary -> android.widget.Toast.makeText(
+                                        context,
+                                        context.getString(R.string.local_offline_collection_all, ids.size),
+                                        android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                    else -> {
+                                        com.music.spotui.ui.components.DownloadAsk.start(context) { q ->
+                                            com.music.spotui.di.Haptics.confirm()
+                                            com.music.spotui.data.offline.OfflineCollections.download(p, q)
+                                            val msg = if (localOnlyIds.isNotEmpty()) {
+                                                context.getString(R.string.local_offline_skipped_some, localOnlyIds.size)
+                                            } else {
+                                                context.getString(R.string.download_notification_downloading)
+                                            }
+                                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                        }
                                     }
                                 }
                             }
@@ -1215,7 +1319,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                 showCover = p.type != "album",
                 isCurrent = song.id == currentSongId,
                 saved = com.music.spotui.di.trackSaved(song.spotifyTrackId, saved),
-                offline = com.music.spotui.data.offline.OfflineStore.statusOf(song.spotifyTrackId),
+                offline = com.music.spotui.data.offline.OfflineStore.statusOf(song),
                 addedBy = vm.adders.value.let { a -> a["row:" + song.rowUid] ?: a["song:" + song.spotifyTrackId] },
                 onClick = { dismissKeyboard(); if (selectedGenre == null && SmartShuffle.on.value == p.uri) vm.playSmart(p, song) else playGenreSong(song) },
                 onMore = { menuSong = song },

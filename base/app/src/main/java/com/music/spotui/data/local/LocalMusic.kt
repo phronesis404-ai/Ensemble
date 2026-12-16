@@ -35,6 +35,14 @@ data class LocalTrack(
     val speech: Boolean = false,
     /** The stream's MIME type when its address does not tell it (an HLS radio station), null otherwise. */
     val mimeType: String? = null,
+    /** MediaStore file size in bytes (0 when unknown or not a device file). */
+    val sizeBytes: Long = 0L,
+    /** MediaStore bitrate in bits/sec when reported by Android (0 when unknown). */
+    val bitrateBps: Int = 0,
+    /** MediaStore modification timestamp in epoch seconds (used only for metadata cache keys). */
+    val dateModifiedSec: Long = 0L,
+    /** MediaStore display file name, e.g. "01 - Track.flac" (empty when unknown). */
+    val displayName: String = "",
 )
 
 /** The device's music files, read through MediaStore (no file access beyond audio). */
@@ -63,12 +71,23 @@ object LocalMusic {
         if (!hasPermission(context)) return@withContext emptyList()
         cache?.takeIf { !refresh }?.let { return@withContext it }
         val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-        val projection = arrayOf(
-            MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
-            MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.ALBUM_ID,
-            MediaStore.Audio.Media.RELATIVE_PATH, MediaStore.Audio.Media.TRACK,
-            MediaStore.Audio.Media.IS_PODCAST, MediaStore.Audio.Media.IS_AUDIOBOOK,
-        )
+        val projection = buildList {
+            add(MediaStore.Audio.Media._ID)
+            add(MediaStore.Audio.Media.TITLE)
+            add(MediaStore.Audio.Media.ARTIST)
+            add(MediaStore.Audio.Media.ALBUM)
+            add(MediaStore.Audio.Media.DURATION)
+            add(MediaStore.Audio.Media.ALBUM_ID)
+            add(MediaStore.Audio.Media.RELATIVE_PATH)
+            add(MediaStore.Audio.Media.TRACK)
+            add(MediaStore.Audio.Media.IS_PODCAST)
+            add(MediaStore.Audio.Media.IS_AUDIOBOOK)
+            add(MediaStore.Audio.Media.MIME_TYPE)
+            add(MediaStore.Audio.Media.SIZE)
+            add(MediaStore.Audio.Media.DATE_MODIFIED)
+            add(MediaStore.Audio.Media.DISPLAY_NAME)
+            if (Build.VERSION.SDK_INT >= 30) add(MediaStore.Audio.Media.BITRATE)
+        }.toTypedArray()
         val out = ArrayList<LocalTrack>()
         // Android's index decides what is "music": a phone full of recorded or downloaded audio can
         // come back empty while another player lists those very files (reported: 29 tracks with a
@@ -94,6 +113,11 @@ object LocalMusic {
             val iTrack = c.getColumnIndex(MediaStore.Audio.Media.TRACK)
             val iPodcast = c.getColumnIndex(MediaStore.Audio.Media.IS_PODCAST)
             val iBook = c.getColumnIndex(MediaStore.Audio.Media.IS_AUDIOBOOK)
+            val iMime = c.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
+            val iSize = c.getColumnIndex(MediaStore.Audio.Media.SIZE)
+            val iMod = c.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED)
+            val iName = c.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+            val iBitrate = if (Build.VERSION.SDK_INT >= 30) c.getColumnIndex(MediaStore.Audio.Media.BITRATE) else -1
             while (c.moveToNext()) {
                 val id = c.getLong(iId)
                 val artist = c.getString(iArtist)?.takeIf { it != MediaStore.UNKNOWN_STRING }.orEmpty()
@@ -108,6 +132,11 @@ object LocalMusic {
                     folder = if (iPath >= 0) c.getString(iPath).orEmpty() else "",
                     trackNo = if (iTrack >= 0 && !c.isNull(iTrack)) c.getInt(iTrack).coerceAtLeast(0) else 0,
                     speech = (iPodcast >= 0 && c.getInt(iPodcast) != 0) || (iBook >= 0 && c.getInt(iBook) != 0),
+                    mimeType = if (iMime >= 0 && !c.isNull(iMime)) c.getString(iMime) else null,
+                    sizeBytes = if (iSize >= 0 && !c.isNull(iSize)) c.getLong(iSize).coerceAtLeast(0L) else 0L,
+                    bitrateBps = if (iBitrate >= 0 && !c.isNull(iBitrate)) c.getInt(iBitrate).coerceAtLeast(0) else 0,
+                    dateModifiedSec = if (iMod >= 0 && !c.isNull(iMod)) c.getLong(iMod).coerceAtLeast(0L) else 0L,
+                    displayName = if (iName >= 0 && !c.isNull(iName)) c.getString(iName).orEmpty() else "",
                 )
             }
         }

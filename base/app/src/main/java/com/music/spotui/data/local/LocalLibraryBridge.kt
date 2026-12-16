@@ -1,0 +1,226 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+package com.music.spotui.data.local
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.music.spotui.data.entity.SongsModel
+import com.music.spotui.data.preferences.getStreamingQuality
+import com.music.spotui.di.Graph
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
+
+/** Per-track playback preference when both a local file and streaming version exist. */
+enum class LocalSourceChoice {
+    AUTO,
+    LOCAL,
+    STREAMING,
+}
+
+/**
+ * Coordinates Local Library indexing, read-only codec/sample-rate/bit-depth probing,
+ * quality-aware playback selection, and duplicate-download prevention across Ensemble.
+ * Never copies, moves, encrypts, or modifies user files.
+ */
+object LocalLibraryBridge {
+    private const val PREF = "local_library_bridge"
+    private const val KEY_MATCH_ENABLED = "match_enabled"
+    private const val KEY_PREFER_LOCAL_BETTER = "prefer_local_better"
+    private const val KEY_CHOICE_PREFIX = "source_choice_"
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val probingUris = ConcurrentHashMap.newKeySet<String>()
+    private val uriToSpotifyId = ConcurrentHashMap<String, String>()
+
+    @Volatile private var initialized = false
+    @Volatile private var index: LocalLibraryIndex = LocalLibraryIndex.build(emptyList())
+
+    /** Compose-observable flags & version bumped whenever the index, choices, or metadata cache change. */
+    var matchEnabled by mutableStateOf(true)
+        private set
+    var preferLocalWhenBetter by mutableStateOf(true)
+        private set
+    var version by mutableIntStateOf(0)
+        private set
+
+    fun init(context: Context) {
+        val app = context.applicationContext
+        if (!initialized) {
+            initialized = true
+            val p = app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            matchEnabled = p.getBoolean(KEY_MATCH_ENABLED, true)
+            preferLocalWhenBetter = p.getBoolean(KEY_PREFER_LOCAL_BETTER, true)
+            LocalAudioProbe.loadCache(app)
+        }
+        refreshAsync(app, force = false)
+    }
+
+    fun setMatchEnabled(context: Context, enabled: Boolean) {
+        val app = context.applicationContext
+        matchEnabled = enabled
+        app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_MATCH_ENABLED, enabled).apply()
+        version++
+        if (enabled) refreshAsync(app, force = true)
+    }
+
+    fun setPreferLocalWhenBetter(context: Context, enabled: Boolean) {
+        val app = context.applicationContext
+        preferLocalWhenBetter = enabled
+        app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_PREFER_LOCAL_BETTER, enabled).apply()
+        version++
+    }
+
+    fun trackChoice(context: Context, spotifyTrackId: String): LocalSourceChoice {
+        if (spotifyTrackId.isBlank()) return LocalSourceChoice.AUTO
+        val raw = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+            .getString(KEY_CHOICE_PREFIX + spotifyTrackId, null)
+        return raw?.let { runCatching { LocalSourceChoice.valueOf(it) }.getOrNull() } ?: LocalSourceChoice.AUTO
+    }
+
+    fun setTrackChoice(context: Context, spotifyTrackId: String, choice: LocalSourceChoice) {
+        if (spotifyTrackId.isBlank()) return
+        val editor = context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+        if (choice == LocalSourceChoice.AUTO) editor.remove(KEY_CHOICE_PREFIX + spotifyTrackId)
+        else editor.putString(KEY_CHOICE_PREFIX + spotifyTrackId, choice.name)
+        editor.apply()
+        version++
+    }
+
+    /** Refreshes the in-memory title-bucketed index from MediaStore off the main thread. */
+    fun refreshAsync(context: Context, force: Boolean = false) {
+        val app = context.applicationContext
+        scope.launch {
+            if (!LocalMusic.hasPermission(app)) {
+                index = LocalLibraryIndex.build(emptyList())
+                withContext(Dispatchers.Main) { version++ }
+                return@launch
+            }
+            val tracks = runCatching { LocalMusic.tracks(app, refresh = force) }.getOrDefault(emptyList())
+            val rebuilt = LocalLibraryIndex.build(tracks) { t -> LocalAudioProbe.cached(t) }
+            index = rebuilt
+            withContext(Dispatchers.Main) { version++ }
+        }
+    }
+
+    /** Updates the index immediately from an already-loaded LocalMusic track list. */
+    fun updateFromTracks(tracks: List<LocalTrack>) {
+        index = LocalLibraryIndex.build(tracks) { t -> LocalAudioProbe.cached(t) }
+        version++
+    }
+
+    /** Finds a matching file in the user's Local Library for streaming track [song]. */
+    fun localMatch(song: SongsModel): LocalLibraryMatch? {
+        if (!matchEnabled) return null
+        val hit = LocalLibraryIndex.match(song, index) ?: return null
+        if (song.spotifyTrackId.isNotBlank()) {
+            uriToSpotifyId[hit.track.uri.toString()] = song.spotifyTrackId
+        }
+        return hit
+    }
+
+    /** Looks up a Spotify track id when a matched local file is currently playing. */
+    fun spotifyTrackIdForUri(uri: String): String? = uriToSpotifyId[uri]
+
+    /** Match check for downloader callers that only hold metadata fields. */
+    fun localMatch(
+        trackId: String,
+        title: String,
+        artist: String,
+        album: String,
+        durationMs: Long,
+    ): LocalLibraryMatch? {
+        if (!matchEnabled) return null
+        return localMatch(
+            SongsModel(
+                id = 0,
+                title = title,
+                album = album,
+                singer = artist,
+                coverUri = "",
+                url = "spotify:track:$trackId",
+                spotifyTrackId = trackId,
+                durationMs = durationMs.toInt(),
+            ),
+        )
+    }
+
+    fun matchCollection(tracks: List<SongsModel>): CollectionLocalMatch {
+        if (!matchEnabled) {
+            val count = tracks.filter {
+                it.spotifyTrackId.isNotBlank() &&
+                    !it.url.startsWith("episode:") &&
+                    !it.url.startsWith("chapter:")
+            }.distinctBy { it.spotifyTrackId }.size
+            return CollectionLocalMatch(emptyMap(), count)
+        }
+        val res = LocalLibraryIndex.matchCollection(tracks, index)
+        res.matchesByTrackId.forEach { (id, match) -> uriToSpotifyId[match.track.uri.toString()] = id }
+        return res
+    }
+
+    /**
+     * Returns cached technical audio info immediately (or MediaStore hint) and triggers a
+     * non-blocking read-only header/extractor probe so codec/sample-rate/bit-depth stay accurate.
+     */
+    fun audioInfo(context: Context, track: LocalTrack): LocalAudioInfo? {
+        LocalAudioProbe.cached(track)?.let { return it }
+        val key = track.uri.toString()
+        if (probingUris.add(key)) {
+            val app = context.applicationContext
+            scope.launch {
+                try {
+                    val info = LocalAudioProbe.probe(app, track)
+                    if (info != null) {
+                        withContext(Dispatchers.Main) { version++ }
+                    }
+                } finally {
+                    probingUris.remove(key)
+                }
+            }
+        }
+        return LocalAudioMetaParser.hintFromMediaStore(
+            track.mimeType, track.displayName, track.sizeBytes, track.durationMs, track.bitrateBps,
+        )
+    }
+
+    /** Returns a compact badge summary for [song] (e.g. "FLAC · 24-bit · 96 kHz"), or null if unmatched. */
+    fun badgeSummary(song: SongsModel): String? {
+        val hit = localMatch(song) ?: return null
+        val ctx = runCatching { Graph.app }.getOrNull()
+        val info = ctx?.let { audioInfo(it, hit.track) } ?: hit.audioHint
+        return info?.summaryLabel()?.ifBlank { "Local" } ?: "Local"
+    }
+
+    /**
+     * Decides whether [song] should play from its matching local file instead of streaming.
+     * Respects explicit per-track Local/Streaming choice, offline/data-saver mode, and quality comparison.
+     */
+    fun shouldPlayLocal(
+        context: Context,
+        song: SongsModel,
+        offline: Boolean,
+        dataSaver: Boolean,
+    ): Boolean {
+        val hit = localMatch(song) ?: return false
+        val choice = trackChoice(context, song.spotifyTrackId)
+        if (choice == LocalSourceChoice.LOCAL) return true
+        if (choice == LocalSourceChoice.STREAMING && !offline && !dataSaver) return false
+        if (offline || dataSaver) return true
+        if (!preferLocalWhenBetter) return false
+        val info = LocalAudioProbe.cached(hit.track)
+            ?: hit.audioHint
+            ?: LocalAudioMetaParser.hintFromMediaStore(
+                hit.track.mimeType, hit.track.displayName, hit.track.sizeBytes, hit.track.durationMs, hit.track.bitrateBps,
+            )
+        val streamingQuality = getStreamingQuality(context, cellular = false)
+        return info?.beatsStreaming(streamingQuality) ?: false
+    }
+}
