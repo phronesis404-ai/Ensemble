@@ -368,7 +368,9 @@ object OfflineStore {
             if (aside > 0) runCatching { AppLog.d("offline: download index not read in full; $aside files the index does not list kept in ${recoveredDir.name}/") }
             if (read != null && read.complete) writeIndex()
         }
-        return kept.map { audioFile(it) }
+        // Only local files (private or Download/Revera) map to File paths; SAF custom-folder
+        // entries live at content:// URIs and are never encrypted or probed via Environment.
+        return kept.filter { it.treeUri == null }.map { audioFile(it) }
     }
 
     /**
