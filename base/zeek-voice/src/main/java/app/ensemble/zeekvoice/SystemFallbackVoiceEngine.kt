@@ -272,8 +272,10 @@ class SystemFallbackVoiceEngine(
         /** True when an OS TTS voice identifier explicitly marks a female voice. */
         fun isLikelyFemaleVoice(rawName: String): Boolean {
             val lower = rawName.lowercase(Locale.ROOT)
-            return "female" in lower || lower.endsWith("f-local") || lower.endsWith("f-embedded")
+            return FEMALE_VOICE_PATTERN.containsMatchIn(lower)
         }
+
+        private val FEMALE_VOICE_PATTERN = Regex("(^|[-_])(female|woman|girl)([-_]|$)|f-(local|embedded)$")
 
         private fun parseShortVoiceCode(rawName: String): String? {
             // Google TTS pattern: en-us-x-sfg-local -> "sfg"

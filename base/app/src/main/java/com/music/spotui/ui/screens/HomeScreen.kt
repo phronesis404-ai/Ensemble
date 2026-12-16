@@ -357,6 +357,7 @@ private fun HomePill(label: String, selected: Boolean = false, shape: androidx.c
 private fun HomeShortcutGrid(navController: NavController, items: List<HomeItem>) {
     // Large windows: more tiles per row (two on phones).
     val cols = com.music.spotui.ui.components.windowSize().columns(2, 280.dp)
+    val radioState by com.music.spotui.youradio.YouRadioController.state.collectAsState()
     Column(modifier = Modifier.padding(8.dp, 4.dp)) {
         items.chunked(cols).forEach { rowItems ->
             Row(
@@ -412,7 +413,6 @@ private fun HomeShortcutGrid(navController: NavController, items: List<HomeItem>
                                 }
                             }
                         } else if (item is HomeItem.YouRadio) {
-                            val radioState by com.music.spotui.youradio.YouRadioController.state.collectAsState()
                             Column(modifier = Modifier.padding(8.dp, 4.dp)) {
                                 Text(
                                     text = item.name,

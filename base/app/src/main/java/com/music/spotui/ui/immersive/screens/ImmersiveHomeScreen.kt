@@ -350,6 +350,7 @@ private fun ShelfSection(navController: NavController, section: HomeSection, pla
 /** The two-column shortcuts the web home starts with: a small cover and a name on a raised tile. */
 @Composable
 private fun ShortcutGrid(navController: NavController, items: List<HomeItem>, playingContext: State<String>) {
+    val radioState by com.music.spotui.youradio.YouRadioController.state.collectAsState()
     Column(
         modifier = Modifier.padding(horizontal = Immersive.Gutter).padding(bottom = 22.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -405,7 +406,6 @@ private fun ShortcutGrid(navController: NavController, items: List<HomeItem>, pl
                                 }
                             }
                         } else if (item is HomeItem.YouRadio) {
-                            val radioState by com.music.spotui.youradio.YouRadioController.state.collectAsState()
                             Column(modifier = Modifier.padding(horizontal = 10.dp).weight(1f)) {
                                 Text(
                                     text = item.name,

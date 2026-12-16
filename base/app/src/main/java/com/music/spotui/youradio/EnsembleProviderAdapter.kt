@@ -34,7 +34,8 @@ class EnsembleProviderAdapter : YouRadioProvider {
         withTimeoutOrNull(8_000L) { MyspotiRuntime.api.ready.first { it } } != null
 
     override suspend fun likedTracks(limit: Int): List<RadioCandidate> = withContext(Dispatchers.IO) {
-        val list = Api.LikedCache.tracks ?: Api.LikedCache.loadOnce().await().orEmpty()
+        val list = Api.LikedCache.tracks
+            ?: withTimeoutOrNull(8_000L) { Api.LikedCache.loadOnce().await() }.orEmpty()
         list.asSequence()
             .filter { it.playable && isSpotifyId(it.spotifyTrackId) }
             .take(limit)
@@ -141,8 +142,11 @@ class EnsembleProviderAdapter : YouRadioProvider {
 
     override suspend fun genreSearchTracks(genre: String, limit: Int): List<RadioCandidate> = withContext(Dispatchers.IO) {
         if (genre.isBlank() || !isReady()) return@withContext emptyList()
-        val page = MyspotiRuntime.api.search.tracks("genre:\"$genre\"", offset = 0, limit = limit)
-        page.items.mapNotNull { it.toCandidate(CandidateSource.GENRE_EXPLORE, extraGenre = genre) }
+        val tagged = MyspotiRuntime.api.search.tracks("genre:\"$genre\"", offset = 0, limit = limit)
+        val items = tagged.items.ifEmpty {
+            MyspotiRuntime.api.search.tracks(genre, offset = 0, limit = limit).items
+        }
+        items.mapNotNull { it.toCandidate(CandidateSource.GENRE_EXPLORE, extraGenre = genre) }
     }
 
     override suspend fun artistGenres(artistIds: List<String>): Map<String, Set<String>> = withContext(Dispatchers.IO) {

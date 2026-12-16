@@ -47,6 +47,15 @@ class VoiceRepository(context: Context) {
         _enabled.value = prefs.getBoolean(KEY_ENABLED, false)
         _selectedVoiceId.value = prefs.getString(KEY_VOICE_ID, VoiceCatalog.SYSTEM_DEFAULT_ID).orEmpty()
             .ifBlank { VoiceCatalog.SYSTEM_DEFAULT_ID }
+            .let { saved ->
+                // Migrate legacy removed voices (Zeek is male-only).
+                val isRemovedCatalog = (saved.startsWith("kokoro") || saved.startsWith("piper:")) &&
+                    VoiceCatalog.voiceById(saved) == null
+                if (isRemovedCatalog) {
+                    prefs.edit().putString(KEY_VOICE_ID, VoiceCatalog.SYSTEM_DEFAULT_ID).apply()
+                    VoiceCatalog.SYSTEM_DEFAULT_ID
+                } else saved
+            }
         _selectedSystemVoiceName.value = prefs.getString(KEY_SYSTEM_VOICE, "").orEmpty()
         _selectedProfileId.value = prefs.getString(KEY_PROFILE_ID, null)?.takeIf(String::isNotBlank)
         _rate.value = prefs.getFloat(KEY_RATE, DEFAULT_RATE).coerceIn(MIN_RATE, MAX_RATE)
@@ -57,14 +66,22 @@ class VoiceRepository(context: Context) {
         _style.value = prefs.getString(KEY_STYLE, VoiceStyle.BALANCED.name)
             ?.let { raw -> runCatching { VoiceStyle.valueOf(raw) }.getOrNull() }
             ?: VoiceStyle.BALANCED
+        val savedBaseUrl = prefs.getString(KEY_ONLINE_BASE_URL, OnlineTtsConfig.DEFAULT_BASE_URL)
+            .orEmpty().ifBlank { OnlineTtsConfig.DEFAULT_BASE_URL }
+        val savedOnlineVoice = prefs.getString(KEY_ONLINE_VOICE, OnlineTtsConfig.DEFAULT_VOICE)
+            .orEmpty().ifBlank { OnlineTtsConfig.DEFAULT_VOICE }
+            .let { v ->
+                if (savedBaseUrl.startsWith("https://api.openai.com") && v.lowercase() in LEGACY_FEMALE_OPENAI_VOICES) {
+                    prefs.edit().putString(KEY_ONLINE_VOICE, OnlineTtsConfig.DEFAULT_VOICE).apply()
+                    OnlineTtsConfig.DEFAULT_VOICE
+                } else v
+            }
         _onlineConfig.value = OnlineTtsConfig(
-            baseUrl = prefs.getString(KEY_ONLINE_BASE_URL, OnlineTtsConfig.DEFAULT_BASE_URL)
-                .orEmpty().ifBlank { OnlineTtsConfig.DEFAULT_BASE_URL },
+            baseUrl = savedBaseUrl,
             apiKey = prefs.getString(KEY_ONLINE_API_KEY, "").orEmpty(),
             model = prefs.getString(KEY_ONLINE_MODEL, OnlineTtsConfig.DEFAULT_MODEL)
                 .orEmpty().ifBlank { OnlineTtsConfig.DEFAULT_MODEL },
-            voice = prefs.getString(KEY_ONLINE_VOICE, OnlineTtsConfig.DEFAULT_VOICE)
-                .orEmpty().ifBlank { OnlineTtsConfig.DEFAULT_VOICE },
+            voice = savedOnlineVoice,
         )
     }
 
@@ -195,6 +212,7 @@ class VoiceRepository(context: Context) {
 
     companion object {
         const val PREFS = "zeek_voice_studio"
+        private val LEGACY_FEMALE_OPENAI_VOICES = setOf("coral", "nova", "sage", "shimmer", "alloy")
         private const val LEGACY_PREFS = "zeek_voice"
         private const val KEY_MIGRATED = "migrated_legacy_v1"
         private const val KEY_ENABLED = "enabled"

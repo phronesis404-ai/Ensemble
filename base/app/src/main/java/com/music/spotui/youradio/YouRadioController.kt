@@ -52,11 +52,16 @@ object YouRadioController {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queueLock = Mutex()
+    private val persistLock = Any()
     private val queueManager = RadioQueueManager()
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
+    private const val REPLENISH_COOLDOWN_MS = 10_000L
+
     @Volatile private var initialized = false
+    @Volatile private var lastReplenishAtMs = 0L
+    @Volatile private var activeTrackReason = ""
     @Volatile private var store: YouRadioStore? = null
     @Volatile private var stationManager = StationManager()
     @Volatile private var provider = EnsembleProviderAdapter()
@@ -111,19 +116,29 @@ object YouRadioController {
                 if (!isActive || localActive) return@collect
                 val currentId = engineQueue.current?.spotifyTrackId.orEmpty()
                 if (currentId.isNotBlank() && currentId != session.currentTrackId) {
-                    val updatedRecent = queueManager.pushRecent(session.recentlyPlayedIds, currentId)
-                    val remaining = session.queue.filterNot { it.trackId == currentId }
-                    session = session.copy(
-                        currentTrackId = currentId,
-                        recentlyPlayedIds = updatedRecent,
-                        queue = remaining.mapIndexed { idx, item -> item.copy(queuePosition = idx) },
-                        lastUpdatedMs = System.currentTimeMillis(),
-                    )
-                    store?.saveSession(session)
+                    synchronized(persistLock) {
+                        val matchedReason = session.queue.firstOrNull { it.trackId == currentId }?.reason
+                        if (!matchedReason.isNullOrBlank()) activeTrackReason = matchedReason
+                        val updatedRecent = queueManager.pushRecent(session.recentlyPlayedIds, currentId)
+                        val remaining = session.queue.filterNot { it.trackId == currentId }
+                        session = session.copy(
+                            currentTrackId = currentId,
+                            recentlyPlayedIds = updatedRecent,
+                            queue = remaining.mapIndexed { idx, item -> item.copy(queuePosition = idx) },
+                            lastUpdatedMs = System.currentTimeMillis(),
+                        )
+                        store?.saveSession(session)
+                    }
                     publishUiState()
                 }
                 val liveUpcoming = engineQueue.queued.size + engineQueue.nextUp.size
-                if (queueManager.shouldReplenish(liveUpcoming, System.currentTimeMillis())) {
+                val now = System.currentTimeMillis()
+                if (
+                    queueManager.shouldReplenish(liveUpcoming, now) &&
+                    now - lastReplenishAtMs > REPLENISH_COOLDOWN_MS &&
+                    !_state.value.loading &&
+                    !_state.value.replenishing
+                ) {
                     replenishAsync(context, replaceUpcoming = false, playFirst = false)
                 }
             }
@@ -155,22 +170,24 @@ object YouRadioController {
             timestampMs = System.currentTimeMillis(),
         )
         scope.launch {
-            val emitted = eventTracker.record(event)
-            var nextProfile = profile
-            var nextOverlay = stationId?.let { overlays[it] ?: StationTasteOverlay(it) }
-            emitted.forEach { e ->
-                nextProfile = TasteProfileManager.applyEvent(nextProfile, e)
-                if (stationId != null && nextOverlay != null) {
-                    nextOverlay = TasteProfileManager.applyStationEvent(nextOverlay!!, e)
+            synchronized(persistLock) {
+                val emitted = eventTracker.record(event)
+                var nextProfile = profile
+                var nextOverlay = stationId?.let { overlays[it] ?: StationTasteOverlay(it) }
+                emitted.forEach { e ->
+                    nextProfile = TasteProfileManager.applyEvent(nextProfile, e)
+                    if (stationId != null && nextOverlay != null) {
+                        nextOverlay = TasteProfileManager.applyStationEvent(nextOverlay!!, e)
+                    }
                 }
+                profile = nextProfile
+                if (stationId != null && nextOverlay != null) {
+                    overlays[stationId] = nextOverlay!!
+                    store?.saveOverlays(overlays)
+                }
+                store?.saveProfile(profile)
+                store?.saveEvents(eventTracker.snapshot())
             }
-            profile = nextProfile
-            if (stationId != null && nextOverlay != null) {
-                overlays[stationId] = nextOverlay!!
-                store?.saveOverlays(overlays)
-            }
-            store?.saveProfile(profile)
-            store?.saveEvents(eventTracker.snapshot())
             publishUiState()
         }
     }
@@ -197,7 +214,11 @@ object YouRadioController {
             active = true,
         )
         queueManager.recordSuccess()
-        store?.saveSession(session)
+        lastReplenishAtMs = 0L
+        activeTrackReason = ""
+        synchronized(persistLock) {
+            store?.saveSession(session)
+        }
         publishUiState()
         val keepCurrent = !playImmediately || currentPlayingId.isNotBlank()
         replenishAsync(context.applicationContext, replaceUpcoming = true, playFirst = !keepCurrent)
@@ -223,8 +244,11 @@ object YouRadioController {
     }
 
     fun stopRadio() {
-        session = session.copy(active = false, lastUpdatedMs = System.currentTimeMillis())
-        store?.saveSession(session)
+        lastReplenishAtMs = 0L
+        synchronized(persistLock) {
+            session = session.copy(active = false, lastUpdatedMs = System.currentTimeMillis())
+            store?.saveSession(session)
+        }
         publishUiState()
     }
 
@@ -268,8 +292,10 @@ object YouRadioController {
                 startPosition = 0,
                 limit = queueManager.initialQueueSize,
             )
-            session = session.copy(queue = items, lastUpdatedMs = System.currentTimeMillis())
-            store?.saveSession(session)
+            synchronized(persistLock) {
+                session = session.copy(queue = items, lastUpdatedMs = System.currentTimeMillis())
+                store?.saveSession(session)
+            }
             publishUiState(loading = false, error = if (items.isEmpty()) "All matched tracks were filtered out." else null)
         }
     }
@@ -278,10 +304,12 @@ object YouRadioController {
     fun updateStationConfig(context: Context, stationType: StationType, config: StationConfig) {
         init(context)
         val station = stationManager.updateConfig(stationType, config)
-        store?.saveConfigs(stationManager.exportConfigs())
-        if (session.activeStationType == stationType) {
-            session = session.copy(config = station.config, lastUpdatedMs = System.currentTimeMillis())
-            store?.saveSession(session)
+        synchronized(persistLock) {
+            store?.saveConfigs(stationManager.exportConfigs())
+            if (session.activeStationType == stationType) {
+                session = session.copy(config = station.config, lastUpdatedMs = System.currentTimeMillis())
+                store?.saveSession(session)
+            }
         }
         publishUiState()
         // Re-score immediately from cached candidates when available so slider drags feel instant
@@ -312,60 +340,73 @@ object YouRadioController {
     ) {
         init(context)
         if (trackId.isBlank()) return
-        val stationId = session.activeStationId
-        val result = FeedbackProcessor.process(
-            profile = profile,
-            overlays = overlays,
-            stationId = stationId,
-            trackId = trackId,
-            artistIds = artistIds,
-            albumId = albumId,
-            genres = emptySet(),
-            feedbackType = feedbackType,
-            scope = feedbackScope,
-        )
-        profile = result.globalProfile
-        result.stationOverlay?.let { overlays[stationId] = it }
-        result.entry?.let { feedbackLog.add(it) }
-        store?.saveProfile(profile)
-        store?.saveOverlays(overlays)
-        store?.saveFeedback(feedbackLog)
-        publishUiState()
-        val label = when {
-            feedbackType == FeedbackType.LIKE && feedbackScope == FeedbackScope.STATION ->
-                "Liked for ${session.activeStationType.displayName} only"
-            feedbackType == FeedbackType.DISLIKE && feedbackScope == FeedbackScope.STATION ->
-                "Hidden on ${session.activeStationType.displayName} only"
-            feedbackType == FeedbackType.LIKE -> "Liked across YouRadio"
-            feedbackType == FeedbackType.DISLIKE -> "Hidden across all stations"
-            else -> "Feedback cleared"
-        }
-        Toast.makeText(context, label, Toast.LENGTH_SHORT).show()
-        if (feedbackType == FeedbackType.DISLIKE) {
-            session = session.copy(
-                queue = session.queue.filterNot { it.trackId == trackId },
-                lastUpdatedMs = System.currentTimeMillis(),
+        val label = synchronized(persistLock) {
+            val stationId = session.activeStationId
+            val result = FeedbackProcessor.process(
+                profile = profile,
+                overlays = overlays,
+                stationId = stationId,
+                trackId = trackId,
+                artistIds = artistIds,
+                albumId = albumId,
+                genres = emptySet(),
+                feedbackType = feedbackType,
+                scope = feedbackScope,
             )
-            store?.saveSession(session)
-            publishUiState()
-            if (session.active) {
-                replenishAsync(context.applicationContext, replaceUpcoming = false, playFirst = false)
+            profile = result.globalProfile
+            result.stationOverlay?.let { overlays[stationId] = it }
+            result.entry?.let { feedbackLog.add(it) }
+            store?.saveProfile(profile)
+            store?.saveOverlays(overlays)
+            store?.saveFeedback(feedbackLog)
+            if (feedbackType == FeedbackType.DISLIKE) {
+                session = session.copy(
+                    queue = session.queue.filterNot { it.trackId == trackId },
+                    lastUpdatedMs = System.currentTimeMillis(),
+                )
+                store?.saveSession(session)
             }
+            when {
+                feedbackType == FeedbackType.LIKE && feedbackScope == FeedbackScope.STATION ->
+                    "Liked for ${session.activeStationType.displayName} only"
+                feedbackType == FeedbackType.DISLIKE && feedbackScope == FeedbackScope.STATION ->
+                    "Hidden on ${session.activeStationType.displayName} only"
+                feedbackType == FeedbackType.LIKE -> "Liked across YouRadio"
+                feedbackType == FeedbackType.DISLIKE -> "Hidden across all stations"
+                else -> "Feedback cleared"
+            }
+        }
+        publishUiState()
+        Toast.makeText(context, label, Toast.LENGTH_SHORT).show()
+        if (feedbackType == FeedbackType.DISLIKE && session.active) {
+            replenishAsync(context.applicationContext, replaceUpcoming = false, playFirst = false)
         }
     }
 
     fun playQueueItem(context: Context, item: RadioQueueItem) {
         init(context)
         if (ZeekSetStore.active.value) ZeekSetStore.setActive(false)
-        session = session.copy(
-            currentTrackId = item.trackId,
-            recentlyPlayedIds = queueManager.pushRecent(session.recentlyPlayedIds, item.trackId),
-            queue = session.queue.filterNot { it.trackId == item.trackId }.mapIndexed { i, q -> q.copy(queuePosition = i) },
-            lastUpdatedMs = System.currentTimeMillis(),
-        )
-        store?.saveSession(session)
+        val wasInactive = !session.active
+        val remaining = synchronized(persistLock) {
+            activeTrackReason = item.reason
+            val nextQueue = session.queue
+                .filterNot { it.trackId == item.trackId }
+                .mapIndexed { i, q -> q.copy(queuePosition = i, status = QueueStatus.QUEUED) }
+            session = session.copy(
+                active = true,
+                currentTrackId = item.trackId,
+                recentlyPlayedIds = queueManager.pushRecent(session.recentlyPlayedIds, item.trackId),
+                queue = nextQueue,
+                lastUpdatedMs = System.currentTimeMillis(),
+            )
+            store?.saveSession(session)
+            nextQueue
+        }
         publishUiState()
         SongPlayer.playSong(item.trackId, context = context, alone = true)
+        if (wasInactive && remaining.isNotEmpty()) {
+            SongPlayer.queueSongs(remaining.map { it.toSongsModel() }, next = false, replaceExisting = true) {}
+        }
     }
 
     private fun replenishAsync(context: Context, replaceUpcoming: Boolean, playFirst: Boolean) {
@@ -433,15 +474,19 @@ object YouRadioController {
                         return@withLock
                     }
                     queueManager.recordSuccess()
+                    lastReplenishAtMs = System.currentTimeMillis()
                     val firstToPlay = if (playFirst) newItems.first() else null
                     val queuedItems = if (firstToPlay != null) newItems.drop(1) else newItems
-                    val mergedQueue = if (replaceUpcoming) queuedItems else session.queue + queuedItems
-                    session = session.copy(
-                        currentTrackId = firstToPlay?.trackId ?: session.currentTrackId,
-                        queue = mergedQueue.mapIndexed { idx, item -> item.copy(queuePosition = idx, status = QueueStatus.QUEUED) },
-                        lastUpdatedMs = System.currentTimeMillis(),
-                    )
-                    store?.saveSession(session)
+                    if (firstToPlay != null) activeTrackReason = firstToPlay.reason
+                    synchronized(persistLock) {
+                        val mergedQueue = if (replaceUpcoming) queuedItems else session.queue + queuedItems
+                        session = session.copy(
+                            currentTrackId = firstToPlay?.trackId ?: session.currentTrackId,
+                            queue = mergedQueue.mapIndexed { idx, item -> item.copy(queuePosition = idx, status = QueueStatus.QUEUED) },
+                            lastUpdatedMs = System.currentTimeMillis(),
+                        )
+                        store?.saveSession(session)
+                    }
                     withContext(Dispatchers.Main) {
                         if (firstToPlay != null) {
                             SongPlayer.playSong(firstToPlay.trackId, context = context, alone = true)
@@ -483,11 +528,13 @@ object YouRadioController {
             limit = queueManager.initialQueueSize,
         )
         if (items.isEmpty()) return
-        session = session.copy(
-            queue = items.map { it.copy(status = if (session.active) QueueStatus.QUEUED else QueueStatus.PENDING) },
-            lastUpdatedMs = System.currentTimeMillis(),
-        )
-        store?.saveSession(session)
+        synchronized(persistLock) {
+            session = session.copy(
+                queue = items.map { it.copy(status = if (session.active) QueueStatus.QUEUED else QueueStatus.PENDING) },
+                lastUpdatedMs = System.currentTimeMillis(),
+            )
+            store?.saveSession(session)
+        }
         if (session.active) {
             withContext(Dispatchers.Main) {
                 // Non-interrupting: replaces only upcoming queued tracks while the active song plays.
@@ -543,8 +590,9 @@ object YouRadioController {
         error: String? = _state.value.error,
     ) {
         val overlay = overlays[session.activeStationId]
-        val currentReason = session.queue.firstOrNull { it.trackId == session.currentTrackId }?.reason
-            ?: session.queue.firstOrNull()?.reason.orEmpty()
+        val currentReason = activeTrackReason
+            .ifBlank { session.queue.firstOrNull { it.trackId == session.currentTrackId }?.reason.orEmpty() }
+            .ifBlank { session.queue.firstOrNull()?.reason.orEmpty() }
         _state.value = UiState(
             active = session.active,
             activeStationType = session.activeStationType,
