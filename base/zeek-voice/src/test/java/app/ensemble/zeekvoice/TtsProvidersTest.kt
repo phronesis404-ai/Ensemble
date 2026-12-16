@@ -74,19 +74,19 @@ class TtsProvidersTest {
         assertTrue(ssmlMsg.contains("Time)Z\r\n"))
         assertTrue(ssmlMsg.contains("Path:ssml\r\n\r\n<speak/>"))
 
-        val header = "X-RequestId:abc\r\nContent-Type:audio/mpeg\r\nPath:audio".toByteArray(Charsets.UTF_8)
+        // Match Edge's real wire format: 2-byte headerLength + header bytes (ending in \r\n) + payload.
+        // In edge-tts communicate.py, body starts at data[header_length + 2:].
+        val header = "X-RequestId:abc\r\nContent-Type:audio/mpeg\r\nPath:audio\r\n".toByteArray(Charsets.UTF_8)
         val payload = byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0x00)
-        val frame = ByteArray(2 + header.size + 2 + payload.size)
+        val frame = ByteArray(2 + header.size + payload.size)
         frame[0] = ((header.size ushr 8) and 0xFF).toByte()
         frame[1] = (header.size and 0xFF).toByte()
         System.arraycopy(header, 0, frame, 2, header.size)
-        frame[2 + header.size] = '\r'.code.toByte()
-        frame[2 + header.size + 1] = '\n'.code.toByte()
-        System.arraycopy(payload, 0, frame, 2 + header.size + 2, payload.size)
+        System.arraycopy(payload, 0, frame, 2 + header.size, payload.size)
         assertArrayEquals(payload, EdgeTtsProvider.parseBinaryAudioFrame(frame))
 
-        val badHeader = "Path:audio.metadata".toByteArray(Charsets.UTF_8)
-        val nonAudioFrame = ByteArray(2 + badHeader.size + 2 + payload.size)
+        val badHeader = "Path:audio.metadata\r\n".toByteArray(Charsets.UTF_8)
+        val nonAudioFrame = ByteArray(2 + badHeader.size + payload.size)
         nonAudioFrame[0] = 0
         nonAudioFrame[1] = badHeader.size.toByte()
         System.arraycopy(badHeader, 0, nonAudioFrame, 2, badHeader.size)
