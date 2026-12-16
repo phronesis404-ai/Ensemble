@@ -462,7 +462,7 @@ object ZeekSetActions {
                             alreadyPlayed = selectedIds,
                             recentArtistIds = artistUse.filterValues { it >= 2 }.keys + previous.artistIds,
                             olderArtistIds = olderArtists,
-                            recentEnergies = recentEnergies,
+                            recentEnergy = recentEnergies,
                             feedback = activeFeedback,
                             mixItUp = round > 0,
                             modeProgress = progress,
