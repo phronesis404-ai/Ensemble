@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -174,6 +175,11 @@ fun ZeekScreen(navController: NavController) {
     var showTasteManager by remember { mutableStateOf(false) }
     var showMoreSettings by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    var showObsidianDialog by remember { mutableStateOf(false) }
+    var showAutomixPrompt by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (ZeekAutomixPrompt.checkAndConsume(context)) showAutomixPrompt = true
+    }
     val customVibes by CustomVibeStore.vibes.collectAsState()
     val activeCustomId by CustomVibeStore.activeCustomId.collectAsState()
     val speechStatus by vm.speechController.status.collectAsState()
@@ -192,6 +198,23 @@ fun ZeekScreen(navController: NavController) {
             AppLaunchBridge.pendingStartDj.value = false
             if (!djActive) vm.startDjMode(context)
         }
+    }
+
+    if (showAutomixPrompt) {
+        ZeekAutomixRecommendationDialog(
+            immersive = false,
+            onDismiss = { showAutomixPrompt = false },
+            onEnable = {
+                ZeekAutomixPrompt.enableAutomix()
+                showAutomixPrompt = false
+            },
+        )
+    }
+
+    if (showObsidianDialog) {
+        com.music.spotui.ui.screens.ObsidianSettingsDialog(
+            onDismiss = { showObsidianDialog = false },
+        )
     }
 
     if (showTempoDialog) {
@@ -774,6 +797,28 @@ fun ZeekScreen(navController: NavController) {
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(DjRaised)
+                                        .clickable { showObsidianDialog = true }
+                                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(Icons.Rounded.Equalizer, contentDescription = null, tint = DjAccentLight, modifier = Modifier.size(18.dp))
+                                    Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                        Text("Obsidian audio source", color = DjText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            com.music.spotui.extensions.ObsidianSource.summaryLine(),
+                                            color = DjMuted,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = DjMuted)
+                                }
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(DjRaised)
                                         .clickable { showTempoDialog = true }
                                         .padding(horizontal = 12.dp, vertical = 11.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -786,7 +831,7 @@ fun ZeekScreen(navController: NavController) {
                                                 "On · ±${(ZeekTempoPrefs.tempoRange.tolerance * 100).toInt()}%" +
                                                     if (ZeekTempoPrefs.halfDouble) " · half/double" else ""
                                             } else {
-                                                "Off · Deezer & optional SonoVault BPM"
+                                                "Off · Deezer, ReccoBeats, GetSongBPM & SonoVault"
                                             },
                                             color = DjMuted,
                                             fontSize = 11.sp,
@@ -1184,13 +1229,13 @@ private fun ZeekMiniPill(
 // Darker shade of Ensemble's General UI (#121212 / #1F1F1F / #282828) with a violet Zeek accent.
 private val DjBackground = Color(0xFF09080C)
 private val DjGlowTop = Color(0xFF171028)
-private val DjSurface = Color(0xFF121018)
+internal val DjSurface = Color(0xFF121018)
 private val DjRaised = Color(0xFF1B1726)
 private val DjBorder = Color(0xFF2B253A)
-private val DjText = Color(0xFFF5F3F9)
-private val DjMuted = Color(0xFF9F99AD)
+internal val DjText = Color(0xFFF5F3F9)
+internal val DjMuted = Color(0xFF9F99AD)
 private val DjAccent = Color(0xFF9B6BFF)
-private val DjAccentLight = Color(0xFFC3A6FF)
+internal val DjAccentLight = Color(0xFFC3A6FF)
 private val DjAccentSoft = Color(0xFF221838)
 
 @Composable
@@ -1232,18 +1277,24 @@ private fun Artwork(url: String, modifier: Modifier, fallback: Boolean = false) 
 
 @Composable
 private fun ZeekTempoDialog(onDismiss: () -> Unit, onChanged: () -> Unit) {
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     var apiKey by remember { mutableStateOf(ZeekTempoPrefs.sonoVaultKey) }
+    var getSongBpmKey by remember { mutableStateOf(ZeekTempoPrefs.getSongBpmKey) }
     val hadKey = ZeekTempoPrefs.sonoVaultKey.isNotBlank()
+    val hadGetSongKey = ZeekTempoPrefs.getSongBpmKey.isNotBlank()
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = DjSurface,
         titleContentColor = DjText,
         textContentColor = DjMuted,
-        title = { Text("Tempo matching", fontWeight = FontWeight.Bold) },
+        title = { Text("Tempo & audio features", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Text(
-                    "Looks up BPM on Deezer (and SonoVault if you add a key). Unknown tempos are never guessed.",
+                    "Looks up BPM on Deezer, ReccoBeats (free, keyless — also adds key, energy, danceability & valence), plus optional GetSongBPM and SonoVault keys. Unknown values are never guessed.",
                     fontSize = 12.sp,
                     color = DjMuted,
                 )
@@ -1253,7 +1304,7 @@ private fun ZeekTempoDialog(onDismiss: () -> Unit, onChanged: () -> Unit) {
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text("Match tempo", color = DjText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                        Text("Sends song titles and artists to Deezer.", color = DjMuted, fontSize = 11.sp)
+                        Text("Uses Deezer and enabled fallbacks.", color = DjMuted, fontSize = 11.sp)
                     }
                     Switch(
                         checked = ZeekTempoPrefs.enabled,
@@ -1270,6 +1321,28 @@ private fun ZeekTempoDialog(onDismiss: () -> Unit, onChanged: () -> Unit) {
                     )
                 }
                 if (ZeekTempoPrefs.enabled) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("ReccoBeats fallback (no key)", color = DjText, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            Text("Batches Spotify IDs for BPM, key, energy & mood.", color = DjMuted, fontSize = 11.sp)
+                        }
+                        Switch(
+                            checked = ZeekTempoPrefs.reccoBeatsEnabled,
+                            onCheckedChange = {
+                                ZeekTempoPrefs.setReccoBeatsEnabled(it)
+                                onChanged()
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = DjAccent,
+                                uncheckedThumbColor = DjMuted,
+                                uncheckedTrackColor = DjRaised,
+                            ),
+                        )
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("BPM range", color = DjText, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1322,6 +1395,40 @@ private fun ZeekTempoDialog(onDismiss: () -> Unit, onChanged: () -> Unit) {
                         )
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("GetSongBPM API key (optional)", color = DjText, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        OutlinedTextField(
+                            value = getSongBpmKey,
+                            onValueChange = { getSongBpmKey = it },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            placeholder = { Text("api_key", color = DjMuted.copy(alpha = 0.7f)) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = DjText,
+                                unfocusedTextColor = DjText,
+                                focusedBorderColor = DjAccent,
+                                unfocusedBorderColor = DjBorder,
+                                cursorColor = DjAccentLight,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            "Tempo data by GetSongBPM.com",
+                            color = DjAccentLight,
+                            fontSize = 11.sp,
+                            modifier = Modifier.clickable {
+                                runCatching { uriHandler.openUri("https://getsongbpm.com") }
+                            },
+                        )
+                        if (hadGetSongKey) {
+                            TextButton(
+                                onClick = {
+                                    getSongBpmKey = ""
+                                    ZeekTempoPrefs.setGetSongBpmKey("")
+                                },
+                            ) { Text("Clear GetSongBPM key", color = Color(0xFFFF6B6B), fontSize = 12.sp) }
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("SonoVault API key (optional)", color = DjText, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                         OutlinedTextField(
                             value = apiKey,
@@ -1352,9 +1459,15 @@ private fun ZeekTempoDialog(onDismiss: () -> Unit, onChanged: () -> Unit) {
         },
         confirmButton = {
             TextButton(onClick = {
-                val before = ZeekTempoPrefs.sonoVaultKey
+                val beforeSv = ZeekTempoPrefs.sonoVaultKey
+                val beforeGs = ZeekTempoPrefs.getSongBpmKey
+                ZeekTempoPrefs.setGetSongBpmKey(getSongBpmKey)
                 ZeekTempoPrefs.setSonoVaultKey(apiKey)
-                if (apiKey.trim() != before && apiKey.trim().isNotEmpty()) onChanged()
+                if ((apiKey.trim() != beforeSv && apiKey.trim().isNotEmpty()) ||
+                    (getSongBpmKey.trim() != beforeGs && getSongBpmKey.trim().isNotEmpty())
+                ) {
+                    onChanged()
+                }
                 onDismiss()
             }) { Text("Done", color = DjAccentLight, fontWeight = FontWeight.Bold) }
         },

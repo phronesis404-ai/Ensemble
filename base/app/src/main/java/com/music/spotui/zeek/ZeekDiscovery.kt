@@ -20,8 +20,10 @@ object ZeekDiscovery {
         val artistAffinity: Double,
         val genres: Set<String> = emptySet(),
         val seedGenres: Set<String> = emptySet(),
-        /** Catalogue tempo (Deezer/SonoVault) when it was found in time; null is unknown, never a guess. */
+        /** Catalogue tempo (Deezer/ReccoBeats/GetSongBPM/SonoVault) when found in time; null is unknown. */
         val tempo: ZeekTempo.Tempo? = null,
+        /** Catalogue audio features (ReccoBeats/GetSongBPM) when available; never fabricated. */
+        val features: ZeekTempo.AudioFeatures? = null,
     )
 
     private data class SeedCache(
@@ -95,12 +97,18 @@ object ZeekDiscovery {
             .distinctBy { it.song.spotifyTrackId }
         val allArtistGenres = loadGenres((artistIds + combined.flatMap { it.song.artistIds }).distinct().take(50))
         val seedGenres = artistIds.flatMap { allArtistGenres[it].orEmpty() }.toSet()
-        // Tempo is looked up for the top candidates in one bounded batch; whatever is late stays
-        // unknown for this round and is fetched on the next refill.
+        // Tempo & catalogue features are fetched in one bounded batch (ReccoBeats keyless batch
+        // first, then Deezer / GetSongBPM / SonoVault fallback for any missing BPMs).
         val tempos = ZeekTempo.lookupAll(combined.map { it.song })
         return combined.map { candidate ->
             val genres = candidate.song.artistIds.flatMap { allArtistGenres[it].orEmpty() }.toSet()
-            candidate.copy(genres = genres, seedGenres = seedGenres, tempo = tempos[candidate.song.spotifyTrackId])
+            val id = candidate.song.spotifyTrackId
+            candidate.copy(
+                genres = genres,
+                seedGenres = seedGenres,
+                tempo = tempos[id],
+                features = ZeekTempo.cachedFeatures(id),
+            )
         }
     }
 

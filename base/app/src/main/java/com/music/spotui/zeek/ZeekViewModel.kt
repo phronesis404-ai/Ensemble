@@ -59,6 +59,7 @@ class ZeekViewModel : ViewModel() {
         val affinity: Double,
         val genres: Set<String>,
         val tempo: ZeekTempo.Tempo?,
+        val features: ZeekTempo.AudioFeatures? = null,
     )
 
     data class Suggestion(
@@ -422,7 +423,7 @@ class ZeekViewModel : ViewModel() {
                 val chosenPool = if (freshPool.size >= ZeekSetStore.MAX_SET_SIZE) freshPool else basePool
                 val unique = chosenPool
                     .take(MAX_CANDIDATES)
-                    .map { Pooled(it.song, it.artistAffinity, it.genres, it.tempo) }
+                    .map { Pooled(it.song, it.artistAffinity, it.genres, it.tempo, it.features) }
                 latestCandidates = unique
                 val ranked = rank(unique, playingNow).take(ZeekSetStore.MAX_SET_SIZE)
                 suggestions.clear(); suggestions.addAll(ranked)
@@ -525,6 +526,8 @@ class ZeekViewModel : ViewModel() {
                     }
                 } != null
                 queueStatuses[id] = if (confirmed) QueueStatus.QUEUED else QueueStatus.FAILED
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (_: Throwable) {
                 queueStatuses[id] = QueueStatus.FAILED
             } finally {
@@ -559,6 +562,7 @@ class ZeekViewModel : ViewModel() {
         val useExternalTempo = ZeekTempoPrefs.enabled
         val allowHalfDouble = ZeekTempoPrefs.halfDouble
         val currentSource = if (LocalPlayer.active.value) DjTrackSource.LOCAL_AUDIO else DjTrackSource.SPOTIFY_STREAM
+        val playingFeats = ZeekTempo.cachedFeatures(playing.id).takeIf { useExternalTempo }
         var previous = DjTrackCandidate(
             id = playing.id, title = playing.title, artist = playing.artist, source = currentSource,
             bpm = playing.bpm, key = playing.key, bpmVerified = playing.bpmVerified,
@@ -566,8 +570,15 @@ class ZeekViewModel : ViewModel() {
             externalBpm = playing.tempo.takeIf { useExternalTempo && playing.bpm == null },
             externalBpmSource = playing.tempoSource.takeIf { useExternalTempo && playing.bpm == null && playing.tempo != null },
             album = playing.album,
+            externalEnergy = playingFeats?.energy,
+            externalKey = playingFeats?.key,
+            externalDanceability = playingFeats?.danceability,
+            externalValence = playingFeats?.valence,
+            externalAcousticness = playingFeats?.acousticness,
+            externalFeaturesSource = playingFeats?.source,
         )
         val remaining = candidates.map { pooled ->
+            val feats = (pooled.features ?: ZeekTempo.cachedFeatures(pooled.song.spotifyTrackId)).takeIf { useExternalTempo }
             pooled.song to DjTrackCandidate(
                 id = pooled.song.spotifyTrackId, title = pooled.song.title, artist = pooled.song.singer,
                 source = DjTrackSource.SPOTIFY_STREAM, artistIds = pooled.song.artistIds.toSet(),
@@ -575,11 +586,19 @@ class ZeekViewModel : ViewModel() {
                 externalBpm = pooled.tempo?.bpm?.takeIf { useExternalTempo },
                 externalBpmSource = pooled.tempo?.source?.takeIf { useExternalTempo },
                 album = pooled.song.album,
+                externalEnergy = feats?.energy,
+                externalKey = feats?.key,
+                externalDanceability = feats?.danceability,
+                externalValence = feats?.valence,
+                externalAcousticness = feats?.acousticness,
+                externalFeaturesSource = feats?.source,
             )
         }.toMutableList()
         val selectedIds = linkedSetOf<String>()
         val rankedSet = mutableListOf<Suggestion>()
         val recentIds = recentTrackIds()
+        val recentEnergies = mutableListOf<Double>()
+        previous.effectiveEnergy?.let(recentEnergies::add)
         val artistUse = HashMap<String, Int>()
         val olderArtists = feedbackStore.suggestedArtistIds()
 
@@ -597,6 +616,7 @@ class ZeekViewModel : ViewModel() {
                 candidates = pool,
                 vibe = vibe.value,
                 alreadyPlayed = recentIds + selectedIds,
+                recentEnergy = recentEnergies,
                 recentArtistIds = artistUse.keys,
                 olderArtistIds = olderArtists,
                 feedback = feedback.value,
@@ -612,6 +632,7 @@ class ZeekViewModel : ViewModel() {
             ZeekSetStore.setReasonTags(next.track.id, compactReasonTags(next.reasons))
             selectedIds += next.track.id
             next.track.artistIds.forEach { artistUse[it] = (artistUse[it] ?: 0) + 1 }
+            next.track.effectiveEnergy?.let(recentEnergies::add)
             previous = next.track
             remaining.removeAll { it.second.id == next.track.id }
         }

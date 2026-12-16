@@ -35,6 +35,10 @@ object ZeekDjReplenisher {
             app.myspoti.host.android.MyspotiRuntime.scope.launch {
                 snapshotFlow { Triple(SongPlayer.engineQueue.value, ZeekSetStore.active.value, LocalPlayer.active.value) }
                     .collect { (queue, active, localActive) ->
+                        if (!active) {
+                            lastAnnouncedTrackId = ""
+                            lastAnnouncedBpm = null
+                        }
                         if (active && !localActive) {
                             val currentSong = queue.current
                             val currentId = currentSong?.spotifyTrackId.orEmpty()
@@ -88,7 +92,7 @@ object ZeekDjReplenisher {
 
         // Re-discover from the same Zeek source and score with the active planner/vibe. Appending
         // is deliberately one track at a time and never clears or reorders the queue.
-        val suggestions = try {
+        val picked = try {
             withContext(Dispatchers.IO) {
                 val useExternalTempo = ZeekTempoPrefs.enabled
                 val allowHalfDouble = ZeekTempoPrefs.halfDouble
@@ -104,13 +108,15 @@ object ZeekDjReplenisher {
                     .lastOrNull { it != currentId && it.matches(SPOTIFY_ID) }
                     ?.let(::listOf)
                     .orEmpty()
+                val baseRound = ZeekSetStore.nextDiscoveryRound()
                 repeat(MAX_DISCOVERY_ROUNDS) { offset ->
-                    val round = ZeekSetStore.nextDiscoveryRound() + offset
+                    val round = baseRound + offset
                     val found = ZeekDiscovery.discover(currentId, current.artistIds, round, extraSeedTrackIds = extraSeeds)
                     val candidates = found.asSequence()
                         .filter { it.song.playable && it.song.spotifyTrackId.matches(SPOTIFY_ID) && it.song.spotifyTrackId !in excluded }
                         .distinctBy { it.song.spotifyTrackId }
                         .map { candidate ->
+                            val feats = candidate.features.takeIf { useExternalTempo }
                             candidate.song to DjTrackCandidate(
                                 id = candidate.song.spotifyTrackId,
                                 title = candidate.song.title,
@@ -122,9 +128,16 @@ object ZeekDjReplenisher {
                                 externalBpm = candidate.tempo?.bpm?.takeIf { useExternalTempo },
                                 externalBpmSource = candidate.tempo?.source?.takeIf { useExternalTempo },
                                 album = candidate.song.album,
+                                externalEnergy = feats?.energy,
+                                externalKey = feats?.key,
+                                externalDanceability = feats?.danceability,
+                                externalValence = feats?.valence,
+                                externalAcousticness = feats?.acousticness,
+                                externalFeaturesSource = feats?.source,
                             )
                         }.toList()
                     if (candidates.isNotEmpty()) {
+                        val currentFeats = ZeekTempo.cachedFeatures(currentId).takeIf { useExternalTempo }
                         val currentCandidate = DjTrackCandidate(
                             id = currentId,
                             title = current.title,
@@ -135,6 +148,12 @@ object ZeekDjReplenisher {
                             externalBpm = currentTempo?.bpm?.takeIf { useExternalTempo },
                             externalBpmSource = currentTempo?.source?.takeIf { useExternalTempo },
                             album = current.album,
+                            externalEnergy = currentFeats?.energy,
+                            externalKey = currentFeats?.key,
+                            externalDanceability = currentFeats?.danceability,
+                            externalValence = currentFeats?.valence,
+                            externalAcousticness = currentFeats?.acousticness,
+                            externalFeaturesSource = currentFeats?.source,
                         )
                         val rankedRec = DjSetPlanner.rankNext(
                             current = currentCandidate,
@@ -152,16 +171,23 @@ object ZeekDjReplenisher {
                             discoveryBias = ZeekSetStore.discoveryBias.value,
                         ).firstOrNull()
                         val next = rankedRec?.track?.id
-                        if (rankedRec != null && next != null) {
-                            ZeekSetStore.setReasonTags(next, compactReasonTags(rankedRec.reasons))
-                        }
+                        val tags = if (rankedRec != null && next != null) next to compactReasonTags(rankedRec.reasons) else null
                         val selected = candidates.firstOrNull { it.second.id == next }?.first
-                        if (selected != null) return@withContext selected
+                        if (selected != null) return@withContext selected to tags
                     }
                 }
                 null
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (_: Throwable) { null } ?: return
+
+        val suggestions = picked.first
+        picked.second?.let { (trackId, tags) ->
+            withContext(Dispatchers.Main.immediate) {
+                ZeekSetStore.setReasonTags(trackId, tags)
+            }
+        }
 
         if (!ZeekSetStore.active.value) return
         val before = (SongPlayer.engineQueue.value.queued + SongPlayer.engineQueue.value.nextUp)

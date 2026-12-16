@@ -134,11 +134,17 @@ fun ImmersiveZeekScreen(navController: NavController) {
     val likedCurrent = hasTrack && current.id in feedback.likedTracks
     val dislikedCurrent = hasTrack && current.id in feedback.dislikedTracks
     var showKeyDialog by remember { mutableStateOf(false) }
+    var showGetSongBpmDialog by remember { mutableStateOf(false) }
     var showMoreSettings by remember { mutableStateOf(false) }
     var showVoiceDialog by remember { mutableStateOf(false) }
     var showCustomVibeBuilder by remember { mutableStateOf(false) }
     var editingCustomVibe by remember { mutableStateOf<DjVibeSpec?>(null) }
     var showTasteManager by remember { mutableStateOf(false) }
+    var showObsidianDialog by remember { mutableStateOf(false) }
+    var showAutomixPrompt by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (ZeekAutomixPrompt.checkAndConsume(context)) showAutomixPrompt = true
+    }
     val customVibes by CustomVibeStore.vibes.collectAsState()
     val activeCustomId by CustomVibeStore.activeCustomId.collectAsState()
     val voiceRate by vm.voiceRate
@@ -342,9 +348,29 @@ fun ImmersiveZeekScreen(navController: NavController) {
                             )
                         }
                         row {
+                            ImmersiveSwitchRow(
+                                title = "ReccoBeats fallback",
+                                checked = ZeekTempoPrefs.reccoBeatsEnabled,
+                                onChecked = {
+                                    ZeekTempoPrefs.setReccoBeatsEnabled(it)
+                                    vm.onTempoSettingsChanged(context)
+                                },
+                                detail = "Free & keyless. Batches Spotify IDs for BPM, key, energy & mood.",
+                            )
+                        }
+                        row {
+                            ImmersiveGroupRow(
+                                title = "GetSongBPM key",
+                                detail = "Optional fallback (BPM, key, danceability). Credit: GetSongBPM.com",
+                                value = if (ZeekTempoPrefs.getSongBpmKey.isBlank()) "Not set" else "Set",
+                                chevron = true,
+                                onClick = { showGetSongBpmDialog = true },
+                            )
+                        }
+                        row {
                             ImmersiveGroupRow(
                                 title = "SonoVault key",
-                                detail = "Optional second source when Deezer has no BPM.",
+                                detail = "Optional fallback when Deezer, ReccoBeats & GetSongBPM miss.",
                                 value = if (ZeekTempoPrefs.sonoVaultKey.isBlank()) "Not set" else "Set",
                                 chevron = true,
                                 onClick = { showKeyDialog = true },
@@ -353,7 +379,15 @@ fun ImmersiveZeekScreen(navController: NavController) {
                     }
                 }
 
-                immersiveGroup(key = "voice", header = "Voice Studio & Preferences") {
+                immersiveGroup(key = "voice", header = "Source, Voice Studio & Preferences") {
+                    row {
+                        ImmersiveGroupRow(
+                            title = "Obsidian audio source",
+                            detail = com.music.spotui.extensions.ObsidianSource.summaryLine(),
+                            chevron = true,
+                            onClick = { showObsidianDialog = true },
+                        )
+                    }
                     row {
                         ImmersiveSwitchRow(
                             title = stringResource(R.string.zeek_voice),
@@ -397,6 +431,90 @@ fun ImmersiveZeekScreen(navController: NavController) {
             onBack = { AppLaunchBridge.exitZeekSafely(navController) },
         )
 
+    }
+
+    if (showAutomixPrompt) {
+        ZeekAutomixRecommendationDialog(
+            immersive = true,
+            onDismiss = { showAutomixPrompt = false },
+            onEnable = {
+                ZeekAutomixPrompt.enableAutomix()
+                showAutomixPrompt = false
+            },
+        )
+    }
+
+    if (showObsidianDialog) {
+        com.music.spotui.ui.screens.ObsidianSettingsDialog(
+            onDismiss = { showObsidianDialog = false },
+        )
+    }
+
+    if (showGetSongBpmDialog) {
+        val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+        var text by remember { mutableStateOf(ZeekTempoPrefs.getSongBpmKey) }
+        val hadKey = ZeekTempoPrefs.getSongBpmKey.isNotBlank()
+        ImmersiveAlertDialog(
+            onDismissRequest = { showGetSongBpmDialog = false },
+            title = { Text("GetSongBPM API key") },
+            text = {
+                Column {
+                    Text(
+                        "Optional fallback when Deezer and ReccoBeats miss. Stored on this device.",
+                        style = Immersive.Subhead,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Tempo data by GetSongBPM.com",
+                        style = Immersive.Caption.copy(color = Immersive.Accent),
+                        modifier = Modifier.immersiveClickable {
+                            runCatching { uriHandler.openUri("https://getsongbpm.com") }
+                        },
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        placeholder = { Text("api_key", color = Immersive.TextTertiary) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Immersive.Text,
+                            unfocusedTextColor = Immersive.Text,
+                            focusedBorderColor = Immersive.Accent,
+                            unfocusedBorderColor = Immersive.Separator,
+                            cursorColor = Immersive.Accent,
+                        ),
+                    )
+                    if (hadKey) {
+                        TextButton(
+                            onClick = {
+                                ZeekTempoPrefs.setGetSongBpmKey("")
+                                showGetSongBpmDialog = false
+                            },
+                            modifier = Modifier.padding(top = 4.dp),
+                        ) {
+                            Text("Clear saved key", color = Immersive.Destructive)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val before = ZeekTempoPrefs.getSongBpmKey
+                    ZeekTempoPrefs.setGetSongBpmKey(text)
+                    if (text.trim() != before && text.trim().isNotEmpty()) {
+                        vm.onTempoSettingsChanged(context)
+                    }
+                    showGetSongBpmDialog = false
+                }) {
+                    Text("Save", color = Immersive.Accent, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGetSongBpmDialog = false }) { Text("Cancel", color = Immersive.TextSecondary) }
+            },
+        )
     }
 
     if (showKeyDialog) {

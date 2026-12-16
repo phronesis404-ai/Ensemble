@@ -260,6 +260,14 @@ private fun SourcesPage(navController: NavController, back: () -> Unit) {
     val none = com.music.spotui.extensions.Extensions.sources(app.myspoti.extensions.Action.AUDIO_SOURCE).isEmpty() &&
         com.music.spotui.extensions.Extensions.sources(app.myspoti.extensions.Action.DOWNLOAD_SOURCE).isEmpty()
     ImmersivePage(title = stringResource(R.string.settings_sources_tab), onBack = back) {
+        immersiveGroup("obsidian-source") {
+            row {
+                com.music.spotui.ui.screens.ObsidianInAppSourceCard(
+                    look = ImmersiveSourceLook,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                )
+            }
+        }
         sourcesGroup(app.myspoti.extensions.Action.AUDIO_SOURCE, navController)
         sourcesGroup(app.myspoti.extensions.Action.DOWNLOAD_SOURCE, navController)
         // Where searches, albums and artists come from: the metadata providers, in their order.

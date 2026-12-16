@@ -569,6 +569,13 @@ object Extensions {
     /** Moves [id] (an extension, or [ACCOUNT_SOURCE]) up (negative [delta]) or down in the order the source [action] asks in. */
     fun moveSource(action: Action, id: String, delta: Int) = update { r -> r.move(action.key, savedLine(r, action), id, delta) }
 
+    /** Places [id] at the very front of the saved order for [action]. */
+    fun prioritizeSource(action: Action, id: String) = update { r ->
+        val current = savedLine(r, action)
+        if (id !in current || current.firstOrNull() == id) r
+        else r.copy(priority = r.priority + (action.key to (listOf(id) + current.filterNot { it == id })))
+    }
+
     private val _sessionSource = MutableStateFlow<String?>(null)
 
     /**

@@ -67,9 +67,11 @@ object ZeekSetStore {
             djQueueTrackIds.clear()
             clearArcLocked()
             ZeekSetActions.clearPendingReplace()
+            com.music.spotui.extensions.ObsidianSource.deactivateForDjMode()
         } else {
             standaloneContext.value = true
             com.music.spotui.youradio.YouRadioController.stopRadio()
+            com.music.spotui.extensions.ObsidianSource.activateForDjMode()
         }
         active.value = enabled
         prefs?.edit()?.putBoolean(KEY_ACTIVE, enabled)?.apply()
@@ -309,7 +311,9 @@ object ZeekSetActions {
             return
         }
 
-        // Enter standalone DJ context immediately so any prior playlist/album source clears right away.
+        // Enter standalone DJ context immediately so any prior playlist/album source clears right away,
+        // and promote Obsidian as the primary audio source for DJ Mode before queuing tracks.
+        com.music.spotui.extensions.ObsidianSource.activateForDjMode()
         ZeekSetStore.standaloneContext.value = true
         SongPlayer.clearPlaybackContext()
 
@@ -335,7 +339,9 @@ object ZeekSetActions {
                         if (confirmed) R.string.zeek_set_added else R.string.zeek_set_failed,
                         if (confirmed) expectedIds.size else inserted,
                     )
-                    Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                        Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+                    }
                 } finally {
                     queueInFlight.set(false)
                     val pending = pendingReplaceContext.getAndSet(null)

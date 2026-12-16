@@ -76,4 +76,15 @@ class BundledExtensionsTest {
             registry.priority[Action.DOWNLOAD_SOURCE.key],
         )
     }
+
+    @Test
+    fun obsidianSettingsAllCategorizeCleanlyForInAppSourceUi() {
+        val manifest = Manifest.parse(File(bundledRoot(), "${ObsidianSource.ID}/manifest.json").readText())
+        assertTrue("Expected Obsidian manifest settings", manifest.settings.isNotEmpty())
+        val allowed = setOf("Playback & Matching", "Providers & Keys", "Cloud Pool & APIs", "Actions")
+        for (setting in manifest.settings) {
+            val group = ObsidianSource.groupKey(setting.key)
+            assertTrue("Unexpected group '$group' for ${setting.key}", group in allowed)
+        }
+    }
 }

@@ -60,16 +60,54 @@ private fun interpolate(start: Double, end: Double, progress: Double): Double {
     return start + (end - start) * smooth
 }
 
-/** Coarse genre-only energy hints; these are discovery heuristics, never audio-analysis claims. */
-private fun genreEnergyHint(genre: String): Double? {
-    val value = genre.lowercase().replace('-', ' ').replace('_', ' ')
-    val low = listOf("ambient", "chill", "downtempo", "lo fi", "acoustic", "folk", "sleep", "lounge", "mellow", "new age")
-    val high = listOf("dance", "edm", "house", "techno", "hardstyle", "metal", "punk", "hard rock", "drum and bass", "trance", "workout", "reggaeton", "afrobeats", "rap", "hip hop")
-    val middle = listOf("pop", "indie", "soul", "funk", "jazz", "alternative", "r&b", "synth")
+/**
+ * Compound-first, word-boundary-aware genre energy hints.
+ * Specific subgenres (e.g. "deep house", "lo fi hip hop", "bedroom pop") are checked before
+ * coarse parent tokens ("house", "hip hop", "pop") so a mellow subgenre never scores as peak EDM.
+ * These are discovery heuristics, never audio-analysis claims.
+ */
+private val COMPOUND_LOW_GENRES = listOf(
+    "lo fi hip hop", "lofi hip hop", "chillhop", "chill rap", "ambient techno", "ambient pop",
+    "dream pop", "bedroom pop", "deep house", "soft rock", "acoustic rock", "piano jazz",
+    "smooth jazz", "bossa nova", "neo soul", "alt r&b", "slowcore", "quiet storm",
+)
+private val COMPOUND_MID_GENRES = listOf(
+    "post rock", "alt rock", "alternative rock", "indie rock", "city pop", "electro swing",
+    "synth pop", "synthwave", "darkwave", "trip hop", "post punk", "shoegaze", "grunge", "afro soul",
+)
+private val LOW_GENRE_TOKENS = listOf(
+    "ambient", "chill", "downtempo", "lo fi", "lofi", "acoustic", "folk", "sleep", "lounge",
+    "mellow", "new age", "classical", "soundtrack", "instrumental", "meditation", "singer songwriter",
+)
+private val HIGH_GENRE_TOKENS = listOf(
+    "dance", "edm", "house", "techno", "hardstyle", "metal", "punk", "hard rock", "drum and bass",
+    "dnb", "dubstep", "trance", "workout", "reggaeton", "afrobeats", "amapiano", "rap", "hip hop",
+    "trap", "drill", "phonk", "garage", "hardcore", "electronic dance",
+)
+private val MID_GENRE_TOKENS = listOf(
+    "pop", "indie", "soul", "funk", "jazz", "alternative", "r&b", "rnb", "synth", "gospel",
+    "k pop", "kpop", "disco", "rock", "blues", "reggae", "latin", "afro pop", "afropop",
+)
+
+private fun normalizeGenre(genre: String): String =
+    genre.lowercase().replace('-', ' ').replace('_', ' ').replace(Regex("\\s+"), " ").trim()
+
+private fun containsPhrase(text: String, phrase: String): Boolean {
+    if (text == phrase) return true
+    val paddedText = " $text "
+    val paddedPhrase = " $phrase "
+    return paddedText.contains(paddedPhrase)
+}
+
+internal fun genreEnergyHint(genre: String): Double? {
+    val value = normalizeGenre(genre)
+    if (value.isEmpty()) return null
     return when {
-        low.any(value::contains) -> 0.20
-        high.any(value::contains) -> 0.84
-        middle.any(value::contains) -> 0.52
+        COMPOUND_LOW_GENRES.any { containsPhrase(value, it) } -> 0.28
+        COMPOUND_MID_GENRES.any { containsPhrase(value, it) } -> 0.50
+        LOW_GENRE_TOKENS.any { containsPhrase(value, it) } -> 0.20
+        HIGH_GENRE_TOKENS.any { containsPhrase(value, it) } -> 0.84
+        MID_GENRE_TOKENS.any { containsPhrase(value, it) } -> 0.52
         else -> null
     }
 }
@@ -77,22 +115,57 @@ private fun genreEnergyHint(genre: String): Double? {
 private fun DjVibe.genreFit(genres: Set<String>, progress: Double): Double? {
     if (genres.isEmpty()) return null
     val terms = when (this) {
-        DjVibe.CHILL -> listOf("ambient", "chill", "downtempo", "lo fi", "acoustic", "folk", "lounge", "mellow")
-        DjVibe.WORKOUT -> listOf("workout", "dance", "edm", "hardstyle", "metal", "punk", "drum and bass", "trance", "rap")
+        DjVibe.CHILL -> listOf("ambient", "chill", "downtempo", "lo fi", "lofi", "chillhop", "acoustic", "folk", "lounge", "mellow", "bossa nova", "classical", "dream pop", "bedroom pop")
+        DjVibe.WORKOUT -> listOf("workout", "dance", "edm", "hardstyle", "metal", "punk", "drum and bass", "dnb", "dubstep", "trance", "rap", "trap", "drill", "phonk")
         DjVibe.ASCEND, DjVibe.DESCEND -> emptyList()
-        DjVibe.NIGHT_DRIVE -> listOf("synthwave", "synth pop", "darkwave", "trip hop", "dream pop", "deep house", "post punk")
-        DjVibe.PARTY -> listOf("party", "dance", "edm", "house", "disco", "reggaeton", "afrobeats", "hip hop", "funk")
-        DjVibe.GROOVE -> listOf("funk", "soul", "disco", "r&b", "groove")
-        DjVibe.PEAK -> listOf("dance", "edm", "house", "metal", "punk", "trance")
-        DjVibe.WIND_DOWN -> listOf("ambient", "chill", "downtempo", "acoustic", "folk", "lounge")
+        DjVibe.NIGHT_DRIVE -> listOf("synthwave", "synth pop", "darkwave", "trip hop", "dream pop", "deep house", "post punk", "shoegaze", "city pop", "neo soul", "alt r&b")
+        DjVibe.PARTY -> listOf("party", "dance", "edm", "house", "disco", "reggaeton", "afrobeats", "amapiano", "hip hop", "funk", "k pop")
+        DjVibe.GROOVE -> listOf("funk", "soul", "neo soul", "disco", "r&b", "groove", "city pop")
+        DjVibe.PEAK -> listOf("dance", "edm", "house", "metal", "punk", "trance", "dubstep", "dnb")
+        DjVibe.WIND_DOWN -> listOf("ambient", "chill", "downtempo", "acoustic", "folk", "lounge", "classical")
     }
-    val normalized = genres.map { it.lowercase().replace('-', ' ').replace('_', ' ') }
+    val normalized = genres.map(::normalizeGenre).filter(String::isNotEmpty)
     val hintedEnergy = normalized.mapNotNull(::genreEnergyHint)
     val energyFit = hintedEnergy.takeIf { it.isNotEmpty() }
-        ?.map { (1.0 - kotlin.math.abs(it - energyAt(progress))).coerceIn(0.0, 1.0) }
+        ?.map { (1.0 - abs(it - energyAt(progress))).coerceIn(0.0, 1.0) }
         ?.average()
-    val explicitMoodFit = if (terms.any { term -> normalized.any { term in it } }) 0.96 else null
+    val explicitMoodFit = if (terms.any { term -> normalized.any { containsPhrase(it, term) } }) 0.94 else null
     return listOfNotNull(energyFit, explicitMoodFit).maxOrNull()
+}
+
+/** Mood alignment score using ReccoBeats/GetSongBPM audio features (danceability, valence, acousticness). */
+private fun DjVibe.moodFeatureFit(
+    danceability: Double?,
+    valence: Double?,
+    acousticness: Double?,
+): Double? {
+    val scores = mutableListOf<Double>()
+    when (this) {
+        DjVibe.CHILL, DjVibe.WIND_DOWN -> {
+            acousticness?.let { scores += it }
+            danceability?.let { scores += (1.0 - abs(it - 0.40)).coerceIn(0.0, 1.0) }
+            valence?.let { scores += (1.0 - abs(it - 0.42)).coerceIn(0.0, 1.0) }
+        }
+        DjVibe.PARTY -> {
+            danceability?.let { scores += it }
+            valence?.let { scores += (0.35 + 0.65 * it).coerceIn(0.0, 1.0) }
+            acousticness?.let { scores += (1.0 - it).coerceIn(0.0, 1.0) }
+        }
+        DjVibe.WORKOUT, DjVibe.PEAK -> {
+            danceability?.let { scores += (0.25 + 0.75 * it).coerceIn(0.0, 1.0) }
+            acousticness?.let { scores += (1.0 - it).coerceIn(0.0, 1.0) }
+        }
+        DjVibe.NIGHT_DRIVE -> {
+            valence?.let { scores += (1.0 - abs(it - 0.34)).coerceIn(0.0, 1.0) }
+            danceability?.let { scores += (1.0 - abs(it - 0.58)).coerceIn(0.0, 1.0) }
+        }
+        DjVibe.GROOVE -> {
+            danceability?.let { scores += it }
+            valence?.let { scores += (1.0 - abs(it - 0.62)).coerceIn(0.0, 1.0) }
+        }
+        DjVibe.ASCEND, DjVibe.DESCEND -> Unit
+    }
+    return scores.takeIf { it.isNotEmpty() }?.average()
 }
 
 /**
@@ -122,9 +195,10 @@ enum class DjTrackSource { LOCAL_AUDIO, SPOTIFY_STREAM }
 enum class DjTransitionCapability { LOCAL_AUTOMIX_ELIGIBLE, SPOTIFY_HANDOFF }
 
 /**
- * Features the DJ can use for a candidate. BPM/key must come from audio the app can analyze.
- * [energy] is a normalized 0..1 estimate; callers may also pass a user-provided hint for a Spotify
- * track, but must not present that as measured audio analysis.
+ * Features the DJ can use for a candidate. BPM/key/energy measured locally stay in [bpm]/[key]/[energy].
+ * Catalogue-sourced values (Deezer, ReccoBeats, GetSongBPM, SonoVault) live in the `external*` fields
+ * so they never impersonate waveform analysis, while giving Spotify tracks real BPM, harmonic key,
+ * energy, danceability, valence, and acousticness signals.
  */
 data class DjTrackCandidate(
     val id: String,
@@ -141,18 +215,27 @@ data class DjTrackCandidate(
     val genres: Set<String> = emptySet(),
     /** Optional related-artist/catalogue affinity, 0..1; absent means unknown, not dissimilar. */
     val artistAffinity: Double? = null,
-    /**
-     * A tempo a catalogue reported for this track (Deezer, SonoVault). It is a lookup, not a
-     * measurement from audio the app analysed, so it lives beside [bpm] instead of in it, and a
-     * Spotify stream may carry it. Reasons name [externalBpmSource] so the evidence stays visible.
-     */
+    /** Catalogue tempo (Deezer, ReccoBeats, GetSongBPM, SonoVault). */
     val externalBpm: Double? = null,
     val externalBpmSource: String? = null,
     /** Optional album title used to soften back-to-back picks from the same release. */
     val album: String = "",
+    /** Catalogue audio features (ReccoBeats / GetSongBPM), separate from local analysis. */
+    val externalEnergy: Double? = null,
+    val externalKey: Int? = null,
+    val externalDanceability: Double? = null,
+    val externalValence: Double? = null,
+    val externalAcousticness: Double? = null,
+    val externalFeaturesSource: String? = null,
 ) {
     /** The tempo to rank on: the analyzer's when there is one, else the catalogue's. */
     val tempo: Double? get() = bpm ?: externalBpm
+
+    /** Energy to rank on: local measurement first, else catalogue estimate. */
+    val effectiveEnergy: Double? get() = energy ?: externalEnergy
+
+    /** Musical key (0..23) to rank on: local measurement first, else catalogue key. */
+    val effectiveKey: Int? get() = key ?: externalKey
 
     init {
         require(id.isNotBlank()) { "track id must not be blank" }
@@ -163,6 +246,11 @@ data class DjTrackCandidate(
         require(artistAffinity == null || (artistAffinity.isFinite() && artistAffinity in 0.0..1.0)) { "artist affinity must be in 0..1" }
         require(externalBpm == null || (externalBpm.isFinite() && externalBpm > 0.0)) { "external BPM must be positive" }
         require(externalBpm == null || !externalBpmSource.isNullOrBlank()) { "an external BPM needs its source" }
+        require(externalEnergy == null || (externalEnergy.isFinite() && externalEnergy in 0.0..1.0)) { "external energy must be in 0..1" }
+        require(externalKey == null || externalKey in 0..23) { "external key must be in 0..23" }
+        require(externalDanceability == null || (externalDanceability.isFinite() && externalDanceability in 0.0..1.0)) { "external danceability must be in 0..1" }
+        require(externalValence == null || (externalValence.isFinite() && externalValence in 0.0..1.0)) { "external valence must be in 0..1" }
+        require(externalAcousticness == null || (externalAcousticness.isFinite() && externalAcousticness in 0.0..1.0)) { "external acousticness must be in 0..1" }
         require(source == DjTrackSource.LOCAL_AUDIO || (bpm == null && key == null)) {
             "Spotify audio features are not available to the local analyzer"
         }
@@ -191,16 +279,24 @@ data class DjRecommendation(
 /**
  * Ranks the unplayed candidates supplied by the caller. This is the local DJ's *selection* layer;
  * the existing AutoMix analyzer and playback decks remain responsible for analysis and transitions.
- * Spotify tracks can appear in the set, but their unavailable audio features are never fabricated:
- * the planner uses catalogue genres, artist affinity and listener feedback, then requires a normal
- * player handoff rather than AutoMix.
+ *
+ * Refinements applied after direct algorithmic simulation:
+ *  - Bayesian confidence smoothing (`PRIOR_WEIGHT`) prevents sparse single-tag tracks from
+ *    outscoring well-evidenced tracks matched on tempo, energy, and key.
+ *  - Custom vibes isolate scoring from the previously active built-in [DjVibe]'s mood terms.
+ *  - Steady modes apply a gentle octave-aware BPM step penalty so large jarring drops step down
+ *    through closer intermediate tracks.
+ *  - Genre energy hints use compound-first, word-boundary-aware matching, and genre overlap
+ *    yields when the previous track's genre conflicts with the target vibe's energy.
+ *  - Catalogue audio features from ReccoBeats/GetSongBPM enrich Spotify ranking with real energy,
+ *    Camelot harmonic matching, danceability, valence, and acousticness.
  */
 object DjSetPlanner {
     /**
      * @param current the track currently playing, if known
      * @param candidates eligible tracks from the user's queue/library; never fetches recommendations
      * @param alreadyPlayed ids to avoid repeating during this DJ session
-     * @param recentEnergy recent measured values, oldest first, used to soften energy changes
+     * @param recentEnergy recent measured or catalogue energy values, oldest first
      * @param modeProgress position through the set, 0..1; drives gradual Ascend/Descend profiles
      */
     fun rankNext(
@@ -223,10 +319,10 @@ object DjSetPlanner {
         val labelName = (customVibe?.displayName ?: vibe.displayName).lowercase()
         val isGradual = customVibe?.isGradual ?: (vibe.settledVibe != null)
         val effectiveBias = ((customVibe?.discoveryBias ?: 0.0) + discoveryBias).coerceIn(-0.6, 0.6)
-        val focusGenres = customVibe?.focusGenres?.map { it.trim().lowercase() }?.filter(String::isNotBlank)?.toSet().orEmpty()
-        val history = (recentEnergy + listOfNotNull(current?.energy))
+        val focusGenres = customVibe?.focusGenres?.map { normalizeGenre(it) }?.filter(String::isNotBlank)?.toSet().orEmpty()
+        val history = (recentEnergy + listOfNotNull(current?.effectiveEnergy))
             .filter { it.isFinite() }.map { it.coerceIn(0.0, 1.0) }.takeLast(HISTORY_WINDOW)
-        val referenceEnergy = history.lastOrNull() ?: current?.energy
+        val referenceEnergy = history.lastOrNull() ?: current?.effectiveEnergy
         val recentMean = history.takeLast(3).takeIf { it.isNotEmpty() }?.average()
         val currentAlbum = current?.album?.trim()?.lowercase().orEmpty()
         val seen = HashSet<String>()
@@ -237,23 +333,44 @@ object DjSetPlanner {
         return eligible.map { candidate ->
             val reasons = mutableListOf<String>()
             val parts = mutableListOf<Pair<Double, Double>>() // score, weight
+            var energyJumpPenalty = 0.0
 
-            candidate.energy?.let { energy ->
+            candidate.effectiveEnergy?.let { energy ->
                 val targetFit = (1.0 - abs(energy - targetEnergy)).coerceIn(0.0, 1.0)
-                parts += targetFit to if (isGradual) 0.44 else 0.35
+                val isExternalEnergy = candidate.energy == null
+                val energyScale = if (isExternalEnergy) EXTERNAL_FEATURE_SCALE else 1.0
+                parts += targetFit to ((if (isGradual) 0.44 else 0.35) * energyScale)
+                val energySourceNote = if (isExternalEnergy && !candidate.externalFeaturesSource.isNullOrBlank()) {
+                    " (${candidate.externalFeaturesSource})"
+                } else ""
                 reasons += when {
-                    abs(energy - targetEnergy) < 0.14 -> "fits the $labelName energy"
-                    referenceEnergy != null && abs(energy - targetEnergy) < abs(referenceEnergy - targetEnergy) -> "moves toward the $labelName energy"
-                    else -> "keeps the set near the $labelName energy"
+                    abs(energy - targetEnergy) < 0.14 -> "fits the $labelName energy$energySourceNote"
+                    referenceEnergy != null && abs(energy - targetEnergy) < abs(referenceEnergy - targetEnergy) ->
+                        "moves toward the $labelName energy$energySourceNote"
+                    else -> "keeps the set near the $labelName energy$energySourceNote"
                 }
                 if (recentMean != null) {
                     val smoothness = (1.0 - abs(energy - recentMean)).coerceIn(0.0, 1.0)
-                    parts += smoothness to 0.33
+                    parts += smoothness to (0.33 * energyScale)
                 }
                 if (referenceEnergy != null) {
                     val direction = (targetEnergy - referenceEnergy).compareTo(0.0)
                     val stepToward = if (direction == 0) 0.5 else (direction * (energy - referenceEnergy) / MAX_ENERGY_STEP).coerceIn(0.0, 1.0)
-                    parts += stepToward to if (isGradual) 0.14 else 0.07
+                    parts += stepToward to ((if (isGradual) 0.14 else 0.07) * energyScale)
+                    val rawEnergyJump = abs(energy - referenceEnergy)
+                    if (rawEnergyJump > MAX_ENERGY_JUMP) {
+                        energyJumpPenalty = ((rawEnergyJump - MAX_ENERGY_JUMP) / 0.65).coerceAtMost(0.10)
+                    }
+                }
+            }
+
+            if (customVibe == null) {
+                vibe.moodFeatureFit(
+                    danceability = candidate.externalDanceability,
+                    valence = candidate.externalValence,
+                    acousticness = candidate.externalAcousticness,
+                )?.let { moodFit ->
+                    parts += moodFit to MOOD_FEATURE_WEIGHT
                 }
             }
 
@@ -271,10 +388,16 @@ object DjSetPlanner {
                 val vibeTempoWeight = if (isGradual) GRADUAL_TEMPO_WEIGHT else STEADY_TEMPO_WEIGHT
                 parts += continuity to (0.15 * boost)
                 parts += vibeTempo to (vibeTempoWeight * boost)
-                if (isGradual && priorBpm != null) {
-                    val rawJump = abs(bpm - priorBpm)
-                    if (rawJump > MAX_GRADUAL_BPM_STEP) {
-                        stepJumpPenalty = ((rawJump - MAX_GRADUAL_BPM_STEP) / 40.0).coerceAtMost(0.16)
+                if (priorBpm != null) {
+                    val effectiveJump = if (allowHalfDouble && !isGradual) {
+                        minOf(abs(bpm - priorBpm), abs(bpm * 2.0 - priorBpm), abs(bpm / 2.0 - priorBpm))
+                    } else {
+                        abs(bpm - priorBpm)
+                    }
+                    val limit = if (isGradual) MAX_GRADUAL_BPM_STEP else MAX_STEADY_BPM_STEP
+                    if (effectiveJump > limit) {
+                        val cap = if (isGradual) 0.16 else 0.10
+                        stepJumpPenalty = ((effectiveJump - limit) / 45.0).coerceAtMost(cap)
                     }
                 }
                 val evidence = when {
@@ -292,10 +415,12 @@ object DjSetPlanner {
                 }
             }
 
-            val priorKey = current?.key
-            if (candidate.key != null && priorKey != null) {
-                val harmonicFit = (1.0 - keyDistance(candidate.key, priorKey) / 2.0).coerceIn(0.0, 1.0)
-                parts += harmonicFit to 0.12
+            val priorKey = current?.effectiveKey
+            val candKey = candidate.effectiveKey
+            if (candKey != null && priorKey != null) {
+                val harmonicFit = (1.0 - keyDistance(candKey, priorKey) / 2.0).coerceIn(0.0, 1.0)
+                val keyWeight = if (candidate.key != null) 0.12 else 0.10
+                parts += harmonicFit to keyWeight
                 if (harmonicFit >= 0.9) reasons += "harmonically compatible"
             }
 
@@ -311,34 +436,50 @@ object DjSetPlanner {
                 val overlap = currentArtists.intersect(candidate.artistIds).size.toDouble() / currentArtists.union(candidate.artistIds).size
                 parts += overlap to 0.08
             }
-            val currentGenres = current?.genres.orEmpty().map { it.lowercase() }.toSet()
-            val candidateGenres = candidate.genres.map { it.lowercase() }.toSet()
-            vibe.genreFit(candidateGenres, modeProgress)?.let { fit ->
-                parts += fit to 0.18
-                reasons += "artist genre hints suit the $labelName mood"
+            val currentGenres = current?.genres.orEmpty().map(::normalizeGenre).filter(String::isNotEmpty).toSet()
+            val candidateGenres = candidate.genres.map(::normalizeGenre).filter(String::isNotEmpty).toSet()
+            if (customVibe == null) {
+                vibe.genreFit(candidateGenres, modeProgress)?.let { fit ->
+                    parts += fit to 0.18
+                    reasons += "artist genre hints suit the $labelName mood"
+                }
+            } else if (candidateGenres.isNotEmpty() && focusGenres.isEmpty()) {
+                val hintedEnergy = candidateGenres.mapNotNull(::genreEnergyHint)
+                if (hintedEnergy.isNotEmpty()) {
+                    val customFit = hintedEnergy.map { (1.0 - abs(it - targetEnergy)).coerceIn(0.0, 1.0) }.average()
+                    parts += customFit to 0.16
+                    if (customFit >= 0.72) reasons += "artist genre hints suit the $labelName mood"
+                }
             }
             if (focusGenres.isNotEmpty() && candidateGenres.isNotEmpty()) {
-                val focusHit = candidateGenres.any { cg -> focusGenres.any { fg -> cg.contains(fg) || fg.contains(cg) } }
+                val focusHit = candidateGenres.any { cg -> focusGenres.any { fg -> containsPhrase(cg, fg) || containsPhrase(fg, cg) } }
                 parts += (if (focusHit) 1.0 else 0.15) to 0.22
                 if (focusHit) reasons += "matches focus genre"
             }
             if (currentGenres.isNotEmpty() && candidateGenres.isNotEmpty()) {
                 val overlap = currentGenres.intersect(candidateGenres).size.toDouble() / currentGenres.union(candidateGenres).size
-                val overlapWeight = ((if (mixItUp) 0.03 else 0.10) * (1.0 - effectiveBias * 0.5)).coerceIn(0.02, 0.16)
+                // Avoid trapping the DJ in a genre whose energy clashes with the selected vibe.
+                val candidateHintedEnergy = candidateGenres.mapNotNull(::genreEnergyHint).takeIf { it.isNotEmpty() }?.average()
+                val vibeAligned = candidateHintedEnergy == null || abs(candidateHintedEnergy - targetEnergy) <= 0.35
+                val baseOverlapWeight = if (mixItUp) 0.03 else 0.10
+                val overlapWeight = (baseOverlapWeight * (if (vibeAligned) 1.0 else 0.25) * (1.0 - effectiveBias * 0.5))
+                    .coerceIn(0.015, 0.16)
                 parts += overlap to overlapWeight
-                if (overlap >= 0.5) reasons += "shares a genre with what's playing"
+                if (vibeAligned && overlap >= 0.5) reasons += "shares a genre with what's playing"
             }
 
             feedbackFit(setOf(candidate.id), feedback.likedTracks, feedback.dislikedTracks)?.let { parts += it to 0.22 }
             feedbackFit(candidate.artistIds, feedback.likedArtists, feedback.dislikedArtists)?.let { parts += it to 0.12 }
-            feedbackFit(candidateGenres, feedback.likedGenres.map { it.lowercase() }.toSet(), feedback.dislikedGenres.map { it.lowercase() }.toSet())?.let { parts += it to 0.10 }
+            feedbackFit(candidateGenres, feedback.likedGenres.map(::normalizeGenre).toSet(), feedback.dislikedGenres.map(::normalizeGenre).toSet())?.let { parts += it to 0.10 }
             if (candidate.id in feedback.likedTracks) reasons += "you've liked this track before"
             if (candidate.artistIds.any { it in feedback.dislikedArtists }) reasons += "artist feedback applied"
 
-            // Missing measurements are unknown, not evidence of a bad fit. Normalize by available
-            // weights so Spotify candidates can still rank on metadata or listener feedback.
+            // Bayesian shrinkage toward UNKNOWN_FEATURE_SCORE: tracks with zero evidence sit at 0.5,
+            // while sparse single-tag tracks cannot inflate past richly evidenced BPM/energy matches.
             val weight = parts.sumOf { it.second }
-            val baseScore = if (weight > 0.0) parts.sumOf { it.first * it.second } / weight else UNKNOWN_FEATURE_SCORE
+            val baseScore = if (weight > 0.0) {
+                (parts.sumOf { it.first * it.second } + UNKNOWN_FEATURE_SCORE * PRIOR_WEIGHT) / (weight + PRIOR_WEIGHT)
+            } else UNKNOWN_FEATURE_SCORE
             val recentPenaltyScale = (1.0 + effectiveBias * 0.5).coerceIn(0.5, 1.5)
             val recentArtistPenalty = when {
                 candidate.artistIds.intersect(recentArtistIds).isNotEmpty() -> (if (mixItUp) 0.24 else 0.14) * recentPenaltyScale
@@ -350,7 +491,7 @@ object DjSetPlanner {
             } else 0.0
             if (recentArtistPenalty > OLDER_ARTIST_PENALTY) reasons += "variety: artist heard recently"
             if (albumPenalty > 0.0) reasons += "variety: same album"
-            val score = (baseScore - recentArtistPenalty - albumPenalty - stepJumpPenalty).coerceIn(0.0, 1.0)
+            val score = (baseScore - recentArtistPenalty - albumPenalty - stepJumpPenalty - energyJumpPenalty).coerceIn(0.0, 1.0)
             if (candidate.source == DjTrackSource.SPOTIFY_STREAM) {
                 reasons += "Spotify audio is not locally analyzed; playback will hand off normally"
             }
@@ -400,11 +541,16 @@ object DjSetPlanner {
 
     private const val HISTORY_WINDOW = 6
     private const val MAX_ENERGY_STEP = 0.35
+    private const val MAX_ENERGY_JUMP = 0.42
     private const val UNKNOWN_FEATURE_SCORE = 0.5
+    private const val PRIOR_WEIGHT = 0.12
     private const val EXTERNAL_TEMPO_BOOST = 1.6
+    private const val EXTERNAL_FEATURE_SCALE = 0.90
+    private const val MOOD_FEATURE_WEIGHT = 0.12
     private const val GRADUAL_TEMPO_WEIGHT = 0.18
     private const val STEADY_TEMPO_WEIGHT = 0.12
     private const val MAX_GRADUAL_BPM_STEP = 18.0
+    private const val MAX_STEADY_BPM_STEP = 22.0
     private const val OLDER_ARTIST_PENALTY = 0.04
     private const val SAME_ALBUM_PENALTY = 0.08
 }

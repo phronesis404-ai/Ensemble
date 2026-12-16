@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -367,14 +368,26 @@ private fun HomeShortcutGrid(navController: NavController, items: List<HomeItem>
                     .padding(8.dp, 4.dp),
             ) {
                 rowItems.forEach { item ->
+                    val baseBg = Color(GridBackground.toArgb())
+                    val tileBg = if (item is HomeItem.Zeek) {
+                        androidx.compose.ui.graphics.lerp(baseBg, Color(0xFF7C4DFF), 0.14f)
+                    } else baseBg
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.pressable(0.96f, onPressHint = { prefetchHomeItem(item) }) { onHomeItemClick(navController, item) }
                             .weight(1f)
                             .height(48.dp)
                             .clip(RoundedCornerShape(4.dp))
-                            .background(Color(GridBackground.toArgb()))
-                            ,
+                            .background(tileBg)
+                            .then(
+                                if (item is HomeItem.Zeek) {
+                                    Modifier.border(
+                                        0.75.dp,
+                                        Color(0xFF9B6BFF).copy(alpha = 0.28f),
+                                        RoundedCornerShape(4.dp),
+                                    )
+                                } else Modifier
+                            ),
                     ) {
                         if (item is HomeItem.Zeek) {
                             com.music.spotui.ui.components.ZeekShortcutArt(Modifier.size(48.dp))

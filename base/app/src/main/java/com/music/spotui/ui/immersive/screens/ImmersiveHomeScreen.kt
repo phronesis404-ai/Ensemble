@@ -7,6 +7,7 @@ package com.music.spotui.ui.immersive.screens
 
 import com.music.spotui.ui.immersive.shell.immersiveHazeSource
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import com.music.spotui.ui.components.arrivingRow
@@ -38,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
@@ -361,6 +363,9 @@ private fun ShortcutGrid(navController: NavController, items: List<HomeItem>, pl
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 rowItems.forEach { item ->
                     val playing = item.isPlayingIn(playingContext.value)
+                    val tileBg = if (item is HomeItem.Zeek) {
+                        androidx.compose.ui.graphics.lerp(Immersive.Raised, Color(0xFF7C4DFF), 0.14f)
+                    } else Immersive.Raised
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -369,7 +374,16 @@ private fun ShortcutGrid(navController: NavController, items: List<HomeItem>, pl
                             .pressHint { prefetchHomeItem(item) }
                             .immersiveClickable(onClick = { onHomeItemClick(navController, item) })
                             .clip(Immersive.CoverMedium)
-                            .background(Immersive.Raised),
+                            .background(tileBg)
+                            .then(
+                                if (item is HomeItem.Zeek) {
+                                    Modifier.border(
+                                        0.75.dp,
+                                        Color(0xFF9B6BFF).copy(alpha = 0.28f),
+                                        Immersive.CoverMedium,
+                                    )
+                                } else Modifier
+                            ),
                     ) {
                         if (item is HomeItem.Zeek) {
                             com.music.spotui.ui.components.ZeekShortcutArt(Modifier.size(56.dp).clip(Immersive.CoverMedium))
