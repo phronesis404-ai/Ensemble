@@ -467,9 +467,9 @@ fun ImmersiveZeekScreen(navController: NavController) {
                     Text(
                         "Tempo data by GetSongBPM.com",
                         style = Immersive.Caption.copy(color = Immersive.Accent),
-                        modifier = Modifier.immersiveClickable {
+                        modifier = Modifier.immersiveClickable(onClick = {
                             runCatching { uriHandler.openUri("https://getsongbpm.com") }
-                        },
+                        }),
                     )
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
