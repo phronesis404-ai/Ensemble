@@ -822,6 +822,38 @@ private fun DownloadsPage(navController: NavController, open: (SettingsPage) -> 
     val registry by com.music.spotui.extensions.Extensions.registry.collectAsStateWithLifecycle()
     val ext = remember(registry) { com.music.spotui.extensions.Extensions.sectionPlacement(app.myspoti.extensions.SettingSection.DOWNLOADS) }
     val extHeader = ext?.let { stringResource(R.string.ext_section_settings, it.name) }
+    val publicSetting = com.music.spotui.data.preferences.isPublicDownloads(ctx)
+    val allFilesGranted = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
+        android.os.Environment.isExternalStorageManager()
+    var customFolderName by remember {
+        mutableStateOf(
+            com.music.spotui.data.offline.OfflineStore.activeCustomFolderUri(ctx)?.let {
+                com.music.spotui.data.preferences.downloadFolderName(ctx)
+                    ?: com.music.spotui.data.offline.OfflineStore.folderDisplayName(android.net.Uri.parse(it))
+            },
+        )
+    }
+    val folderPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
+    ) { pickedUri ->
+        if (pickedUri != null) {
+            val label = com.music.spotui.data.offline.OfflineStore.saveCustomFolder(ctx, pickedUri)
+            if (label != null) {
+                customFolderName = label
+                android.widget.Toast.makeText(
+                    ctx,
+                    ctx.getString(R.string.settings_download_folder_saved, label),
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            } else {
+                android.widget.Toast.makeText(
+                    ctx,
+                    ctx.getString(R.string.settings_download_folder_failed),
+                    android.widget.Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+    }
     ImmersivePage(title = stringResource(R.string.settings_section_downloads), onBack = back) {
         if (ext?.hidesAppQuality != true) immersiveGroup("quality", footerRes = R.string.quality_download_detail) {
             row {
@@ -852,26 +884,48 @@ private fun DownloadsPage(navController: NavController, open: (SettingsPage) -> 
                     onChecked = { com.music.spotui.data.preferences.LyricsOfflinePref.set(ctx, it) }, detail = stringResource(R.string.settings_download_lyrics_detail))
             }
         }
-        // Songs as plain files in the phone's Download folder, visible in the file manager.
+        // Songs as plain files in the phone's Download folder, visible in the file manager,
+        // or in a user-selected folder via Android's folder picker.
         immersiveGroup("visible") {
             row {
-                val public = com.music.spotui.data.preferences.isPublicDownloads(ctx)
-                val granted = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
-                    android.os.Environment.isExternalStorageManager()
-                ImmersiveSwitchRow(stringResource(R.string.settings_download_public_title), checked = public,
+                ImmersiveSwitchRow(stringResource(R.string.settings_download_public_title), checked = publicSetting,
                     onChecked = {
                         com.music.spotui.data.preferences.setPublicDownloads(ctx, it)
                         com.music.spotui.data.offline.OfflineStore.refreshPublicMode(ctx)
                         // All files access exists only on Android 11+: on older phones the
                         // toggle simply stays without effect (the store falls back to private).
-                        if (it && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R && !granted) {
+                        if (it && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R && !allFilesGranted) {
                             ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
                                 data = android.net.Uri.fromParts("package", ctx.packageName, null)
                                 addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                             })
                         }
                     },
-                    detail = stringResource(if (public && !granted) R.string.settings_download_public_needs_access else R.string.settings_download_public_detail))
+                    detail = stringResource(if (publicSetting && !allFilesGranted) R.string.settings_download_public_needs_access else R.string.settings_download_public_detail))
+            }
+            row {
+                val folderDetail = when {
+                    customFolderName != null -> stringResource(R.string.settings_download_folder_custom, customFolderName!!)
+                    publicSetting && allFilesGranted -> stringResource(R.string.settings_download_folder_default_public)
+                    else -> stringResource(R.string.settings_download_folder_default_private)
+                }
+                ImmersiveGroupRow(
+                    title = stringResource(R.string.settings_download_folder_title),
+                    detail = folderDetail,
+                    chevron = true,
+                    onClick = { folderPicker.launch(null) },
+                )
+            }
+            if (customFolderName != null) {
+                row {
+                    ImmersiveGroupRow(
+                        title = stringResource(R.string.settings_download_folder_reset),
+                        onClick = {
+                            com.music.spotui.data.offline.OfflineStore.clearCustomFolder(ctx)
+                            customFolderName = null
+                        },
+                    )
+                }
             }
         }
         // Their space and their removal: in Storage.

@@ -199,8 +199,11 @@ class ZeekViewModel : ViewModel() {
                 isPaused = !SongPlayer.isPlaying(),
             ),
         )
-        // Always pull a fresh blended slice when switching vibes so a new mood breaks out of the prior track bubble.
-        val needsFreshPool = loading.value || latestCandidates.isEmpty() || suggestions.isEmpty() || playing.id != priorTrackId || keepDjRunning
+        // Selecting any steady mode (other than Ascend/Descend ramp modes) always refetches a
+        // fresh queue tailored to the new vibe, even before DJ Mode is actively playing.
+        val needsFreshPool = ZeekSetStore.shouldRefetchForVibe(next) ||
+            loading.value || latestCandidates.isEmpty() || suggestions.isEmpty() ||
+            playing.id != priorTrackId || keepDjRunning
         if (needsFreshPool) {
             refresh(
                 mixItUp = false,
@@ -232,15 +235,14 @@ class ZeekViewModel : ViewModel() {
                 isPaused = !SongPlayer.isPlaying(),
             ),
         )
-        if (keepDjRunning || latestCandidates.isEmpty()) {
-            refresh(
-                mixItUp = false,
-                requeueInContext = context.takeIf { keepDjRunning },
-                vibeShift = true,
-                preserveExisting = canKeepCards,
-                debounceMs = VIBE_SHIFT_DEBOUNCE_MS,
-            )
-        }
+        // Custom vibes always fetch a fresh queue slice for the vibe (not just reranking stale tracks).
+        refresh(
+            mixItUp = false,
+            requeueInContext = context.takeIf { keepDjRunning },
+            vibeShift = true,
+            preserveExisting = canKeepCards,
+            debounceMs = VIBE_SHIFT_DEBOUNCE_MS,
+        )
     }
 
     fun deleteCustomVibe(id: String) {
@@ -340,13 +342,24 @@ class ZeekViewModel : ViewModel() {
             isPlaying = SongPlayer.isPlaying(),
             hasLoadedTrack = hasLoadedTrack,
         )
-        SongPlayer.clearPlaybackContext()
+        val hasReadySet = suggestions.isNotEmpty() &&
+            latestCandidates.isNotEmpty() &&
+            ZeekSetStore.contextTrackId == playing.id &&
+            ZeekSetStore.tracks.isNotEmpty()
+        if (!hasReadySet) SongPlayer.clearPlaybackContext()
         val savedFeedback = feedbackStore.snapshot()
         feedback.value = savedFeedback
         ZeekSetStore.beginSession(playing.id, ZeekSetStore.tracks.toList(), savedFeedback)
         feedback.value = ZeekSetStore.feedback.value
         if (shouldResume) {
             SongPlayer.play(by = "zeek dj start")
+        }
+        // Queue immediately when a set for the playing track is already built; skip the extra
+        // tempo-load + rerank stall that made Start DJ feel buffered/sluggish.
+        if (hasReadySet) {
+            ZeekSetActions.replaceQueue(context)
+        } else {
+            refresh(mixItUp = false, requeueInContext = context, fast = true)
         }
         speechController.speakEvent(
             CommentaryContext(
@@ -356,15 +369,6 @@ class ZeekViewModel : ViewModel() {
                 isPaused = !shouldResume && !SongPlayer.isPlaying(),
             ),
         )
-        if (suggestions.isEmpty() || latestCandidates.isEmpty() || ZeekSetStore.contextTrackId != playing.id) {
-            // If DJ mode is selected before discovery finishes, fetch a set and then replace the
-            // queue; don't leave the user's existing queue untouched just because cards aren't ready.
-            refresh(mixItUp = false, requeueInContext = context)
-        } else {
-            rerankAsync {
-                if (ZeekSetStore.active.value && suggestions.isNotEmpty()) ZeekSetActions.replaceQueue(context)
-            }
-        }
     }
 
     fun stopDjMode() {
@@ -420,6 +424,7 @@ class ZeekViewModel : ViewModel() {
         vibeShift: Boolean = false,
         preserveExisting: Boolean = false,
         debounceMs: Long = 0L,
+        fast: Boolean = false,
     ) {
         val playing = syncCurrent()
         if (!isSpotifyId(playing.id)) {
@@ -437,7 +442,7 @@ class ZeekViewModel : ViewModel() {
                     if (myGen != discoveryGeneration) return@launch
                     if (resolved != null && LocalPlayer.current()?.id == local.id) {
                         LocalPlayer.refreshPublishedState()
-                        refresh(mixItUp, requeueInContext, vibeShift, preserveExisting, debounceMs = 0L)
+                        refresh(mixItUp, requeueInContext, vibeShift, preserveExisting, debounceMs = 0L, fast = fast)
                     } else {
                         suggestions.clear()
                         ZeekSetStore.replace(emptyList())
@@ -484,11 +489,23 @@ class ZeekViewModel : ViewModel() {
                 val (playingTempo, found) = coroutineScope {
                     val tempoDeferred = if (playing.bpm == null && ZeekTempoPrefs.enabled) {
                         async(Dispatchers.IO) {
-                            ZeekTempo.lookup(playing.title, ZeekTempo.leadArtist(playing.artist), trackId = playing.id)
+                            if (fast) {
+                                kotlinx.coroutines.withTimeoutOrNull(FAST_TEMPO_CAP_MS) {
+                                    ZeekTempo.lookup(playing.title, ZeekTempo.leadArtist(playing.artist), trackId = playing.id)
+                                }
+                            } else {
+                                ZeekTempo.lookup(playing.title, ZeekTempo.leadArtist(playing.artist), trackId = playing.id)
+                            }
                         }
                     } else null
                     val discoveryDeferred = async(Dispatchers.IO) {
-                        ZeekDiscovery.discover(playing.id, playing.artistIds, round, extraSeedTrackIds = extraSeeds)
+                        ZeekDiscovery.discover(
+                            playing.id,
+                            playing.artistIds,
+                            round,
+                            extraSeedTrackIds = extraSeeds,
+                            fast = fast,
+                        )
                     }
                     tempoDeferred?.await() to discoveryDeferred.await()
                 }
@@ -856,5 +873,6 @@ class ZeekViewModel : ViewModel() {
         const val MAX_CANDIDATES = 60
         const val QUEUE_CONFIRM_MS = 5_000L
         const val VIBE_SHIFT_DEBOUNCE_MS = 250L
+        const val FAST_TEMPO_CAP_MS = 1_800L
     }
 }

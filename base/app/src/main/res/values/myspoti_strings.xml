@@ -810,6 +810,13 @@
     <string name="settings_download_public_title">Save downloads as visible files</string>
     <string name="settings_download_public_detail">New songs are saved in plain in Download/Revera, visible in the file manager and playable by other apps. Songs already downloaded stay where they are.</string>
     <string name="settings_download_public_needs_access">“All files access” is not granted yet: open Android settings to allow it, then downloads go to Download/Revera.</string>
+    <string name="settings_download_folder_title">Download folder</string>
+    <string name="settings_download_folder_default_public">Default: Download/Revera (tap to choose any folder)</string>
+    <string name="settings_download_folder_default_private">App storage (private · tap to choose a folder)</string>
+    <string name="settings_download_folder_custom">Saving new downloads to %1$s</string>
+    <string name="settings_download_folder_reset">Use default folder</string>
+    <string name="settings_download_folder_saved">Downloads will be saved to %1$s</string>
+    <string name="settings_download_folder_failed">Couldn’t get write access to that folder. Please choose another one.</string>
     <string name="settings_section_storage">Storage</string>
     <string name="settings_storage_media_cache">Media cache</string>
     <string name="settings_storage_media_cache_detail">Canvas videos kept on this phone, so they are not downloaded again.</string>

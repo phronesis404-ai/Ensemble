@@ -416,6 +416,72 @@ fun SettingsScreen(navController: NavController) {
                     }
                 },
             )
+            // Custom download folder via Android's folder picker (works without "All files access").
+            var customFolderName by remember {
+                mutableStateOf(
+                    com.music.spotui.data.offline.OfflineStore.activeCustomFolderUri(ctx)?.let {
+                        com.music.spotui.data.preferences.downloadFolderName(ctx)
+                            ?: com.music.spotui.data.offline.OfflineStore.folderDisplayName(android.net.Uri.parse(it))
+                    },
+                )
+            }
+            val folderPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
+            ) { pickedUri ->
+                if (pickedUri != null) {
+                    val label = com.music.spotui.data.offline.OfflineStore.saveCustomFolder(ctx, pickedUri)
+                    if (label != null) {
+                        customFolderName = label
+                        android.widget.Toast.makeText(
+                            ctx,
+                            ctx.getString(R.string.settings_download_folder_saved, label),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    } else {
+                        android.widget.Toast.makeText(
+                            ctx,
+                            ctx.getString(R.string.settings_download_folder_failed),
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+            }
+            val folderDetail = when {
+                customFolderName != null -> stringResource(R.string.settings_download_folder_custom, customFolderName!!)
+                publicDownloads && allFilesGranted -> stringResource(R.string.settings_download_folder_default_public)
+                else -> stringResource(R.string.settings_download_folder_default_private)
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { folderPicker.launch(null) }
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_download_folder_title),
+                    color = AppText,
+                    fontSize = 16.sp,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = folderDetail,
+                    color = AppMuted,
+                    fontSize = 12.sp,
+                )
+                if (customFolderName != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.settings_download_folder_reset),
+                        color = com.music.spotui.ui.theme.AppAccent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable {
+                            com.music.spotui.data.offline.OfflineStore.clearCustomFolder(ctx)
+                            customFolderName = null
+                        },
+                    )
+                }
+            }
             // What the app keeps on the phone: the caches (emptied here) and the downloads.
             Section(R.string.settings_section_storage)
             StorageRows()

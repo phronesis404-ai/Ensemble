@@ -156,16 +156,25 @@ fun QueueScreen(navController: NavController) {
                     }
             )
             Spacer(modifier = Modifier.width(12.dp))
-            Icon(
-                imageVector = Icons.Filled.Equalizer,
-                contentDescription = stringResource(R.string.zeek_queue_action),
-                tint = if (com.music.spotui.zeek.ZeekSetStore.active.value) AppPalette else AppText,
-                modifier = Modifier.size(24.dp).clickable(
-                    enabled = !moodBusy,
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                ) { com.music.spotui.zeek.ZeekSetActions.replaceQueue(context) },
-            )
+            val djBuilding = com.music.spotui.zeek.ZeekSetActions.building.value
+            if (djBuilding) {
+                androidx.compose.material3.CircularProgressIndicator(
+                    color = AppPalette,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(20.dp),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.Equalizer,
+                    contentDescription = stringResource(R.string.zeek_queue_action),
+                    tint = if (com.music.spotui.zeek.ZeekSetStore.active.value) AppPalette else AppText,
+                    modifier = Modifier.size(24.dp).clickable(
+                        enabled = !moodBusy,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { com.music.spotui.zeek.ZeekSetActions.buildOrReplaceQueue(context) },
+                )
+            }
             if (saveableTrackIds.isNotEmpty()) {
                 Spacer(modifier = Modifier.width(12.dp))
                 Icon(

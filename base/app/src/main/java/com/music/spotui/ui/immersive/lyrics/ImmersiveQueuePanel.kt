@@ -395,7 +395,8 @@ fun ImmersiveQueuePanel(modifier: Modifier = Modifier, contentPadding: PaddingVa
                     }
                 },
                 djActive = com.music.spotui.zeek.ZeekSetStore.active.value,
-                onDj = { com.music.spotui.zeek.ZeekSetActions.replaceQueue(context) },
+                djBusy = com.music.spotui.zeek.ZeekSetActions.building.value,
+                onDj = { com.music.spotui.zeek.ZeekSetActions.buildOrReplaceQueue(context) },
             )
         }
         item(key = "rec-provider") {
@@ -665,6 +666,7 @@ private fun QueueHeader(
     onSaveAsPlaylist: (() -> Unit)? = null,
     onSurpriseMe: (() -> Unit)? = null,
     djActive: Boolean = false,
+    djBusy: Boolean = false,
     onDj: (() -> Unit)? = null,
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -682,7 +684,7 @@ private fun QueueHeader(
             Spacer(Modifier.width(8.dp))
         }
         if (onDj != null) {
-            QueueToggle(Icons.Rounded.GraphicEq, stringResource(R.string.zeek_queue_action), djActive, onDj)
+            QueueToggle(Icons.Rounded.GraphicEq, stringResource(R.string.zeek_queue_action), djActive, onDj, busy = djBusy)
             Spacer(Modifier.width(8.dp))
         }
         QueueToggle(Icons.Rounded.Shuffle, stringResource(R.string.immersive_queue_shuffle), shuffle, onShuffle)
@@ -698,16 +700,30 @@ private fun QueueHeader(
 
 /** A round toggle: lit white when on, a quiet disc when off. */
 @Composable
-private fun QueueToggle(icon: ImageVector, description: String, on: Boolean, onClick: () -> Unit) {
+private fun QueueToggle(
+    icon: ImageVector,
+    description: String,
+    on: Boolean,
+    onClick: () -> Unit,
+    busy: Boolean = false,
+) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(36.dp)
             .clip(CircleShape)
             .background(if (on) Color.White else Color.White.copy(alpha = 0.14f))
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
+            .clickable(enabled = !busy, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
     ) {
-        Icon(icon, contentDescription = description, tint = if (on) Color.Black else Color.White, modifier = Modifier.size(20.dp))
+        if (busy) {
+            androidx.compose.material3.CircularProgressIndicator(
+                color = if (on) Color.Black else Color.White,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(16.dp),
+            )
+        } else {
+            Icon(icon, contentDescription = description, tint = if (on) Color.Black else Color.White, modifier = Modifier.size(20.dp))
+        }
     }
 }
 
