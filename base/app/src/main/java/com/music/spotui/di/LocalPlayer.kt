@@ -496,8 +496,9 @@ object LocalPlayer {
             val extTrack = com.music.spotui.extensions.ExtensionAudio.localTrack(fallbackSong)
             if (extTrack.uri.toString() != uri.toString()) {
                 log("${t.title}: local file unavailable, falling back to stream")
-                NextTrackPreloader.onLocalSourceFailed(t, i, p.getMediaItemAt(i).mediaId, "local file missing")
+                val mediaId = p.getMediaItemAt(i).mediaId
                 swap(p, i, extTrack)
+                NextTrackPreloader.onLocalSourceFailed(extTrack, i, mediaId, "local file missing")
                 p.seekTo(i, at); p.prepare(); p.play()
                 return
             }
@@ -2020,6 +2021,10 @@ object LocalPlayer {
         }
         val key = cur.uri.toString()
         val knownId = spotifyId(cur)
+        if (!com.music.spotui.data.offline.OfflineStore.isOnline(Graph.app)) {
+            if (radioOf == key) forgetRadio()
+            return
+        }
         if (key == radioOf) return
         forgetRadio(); radioOf = key
         radio = prefetch.launch {
@@ -2064,7 +2069,23 @@ object LocalPlayer {
             if (moveOnWhenReady && spotifyId(cur).isNotBlank()) spotifyContinues()
             return
         }
-        val added = more.map(com.music.spotui.extensions.ExtensionAudio::localTrack).let { if (shuffled) it.shuffled() else it }
+        val hasExt = com.music.spotui.extensions.Extensions.hasAudioSource()
+        val playable = more.mapNotNull { s ->
+            val local = com.music.spotui.data.local.LocalLibraryBridge.playbackLocalTrack(s)
+            when {
+                local != null -> local
+                com.music.spotui.data.offline.OfflineStore.isDownloaded(s.spotifyTrackId) ->
+                    com.music.spotui.extensions.ExtensionAudio.localTrack(s)
+                hasExt -> com.music.spotui.extensions.ExtensionAudio.localTrack(s)
+                else -> null
+            }
+        }
+        if (playable.isEmpty()) {
+            radioEmpty = true
+            if (moveOnWhenReady && spotifyId(cur).isNotBlank()) spotifyContinues()
+            return
+        }
+        val added = if (shuffled) playable.shuffled() else playable
         val from = tracks.size
         // Named after the song it goes on from, as Spotify's song radio is.
         radioName = Graph.app.getString(app.myspoti.engine.R.string.song_radio_name, tracks.lastOrNull { spotifyId(it) == id || it.uri.toString() == key }?.title ?: cur.title)
@@ -2233,11 +2254,13 @@ object LocalPlayer {
     }
 
     /** The Spotify id of [t]: a downloaded song's, an extension stream's, or a matched/resolved Offline file's; "" otherwise. */
-    fun spotifyIdOf(t: LocalTrack): String =
-        com.music.spotui.data.offline.OfflineStore.byLocalId(t.id)?.trackId
+    fun spotifyIdOf(t: LocalTrack): String {
+        if (t.isRadio) return ""
+        return com.music.spotui.data.offline.OfflineStore.byLocalId(t.id)?.trackId
             ?: t.uri.takeIf { it.scheme == com.music.spotui.extensions.ExtensionAudio.SCHEME }?.lastPathSegment
             ?: com.music.spotui.data.local.LocalLibraryBridge.spotifyTrackIdForUri(t.uri.toString())
             ?: com.music.spotui.data.local.TrackIdentityResolver.cachedSpotifyId(t.uri.toString()).orEmpty()
+    }
 
     /**
      * A live stream drops often (a weak connection, the server's own hiccup): reconnected instead

@@ -53,10 +53,15 @@ object TrackIdentityResolver {
     private val inFlight = ConcurrentHashMap<String, Deferred<ResolvedTrackIdentity?>>()
     @Volatile private var loadedPrefs = false
 
+    private fun hasUsableArtist(artist: String): Boolean {
+        val trimmed = artist.trim()
+        return trimmed.isNotEmpty() && !trimmed.equals("<unknown>", ignoreCase = true)
+    }
+
     /** Pure-JVM strict matcher reusing [LocalLibraryIndex.match] (title+artist+edition+duration). */
     fun matchCandidate(local: LocalTrack, candidates: List<SongsModel>): ResolvedTrackIdentity? {
         if (local.isRadio || local.speech) return null
-        if (local.title.isBlank() || local.artist.isBlank()) return null
+        if (local.title.isBlank() || !hasUsableArtist(local.artist)) return null
         val singleIndex = LocalLibraryIndex.build(listOf(local))
         if (singleIndex.isEmpty) return null
 
@@ -143,9 +148,12 @@ object TrackIdentityResolver {
         }
     }
 
-    /** Non-blocking memory cache lookup by device file [uri]. */
+    /** Non-blocking memory cache lookup by device file [uri] (prefers the newest entry). */
     fun cached(uri: String): ResolvedTrackIdentity? =
-        byUri.entries.firstOrNull { it.key.substringBefore('|') == uri && it.value.identity != null }
+        byUri.entries
+            .asSequence()
+            .filter { it.key.substringBefore('|') == uri && it.value.identity != null }
+            .maxByOrNull { it.value.atMs }
             ?.value?.identity
 
     /** Non-blocking memory cache lookup returning only the verified 22-char Spotify track ID. */
@@ -154,7 +162,7 @@ object TrackIdentityResolver {
     /** Non-blocking fire-and-forget resolver invoking [onResolved] on Main when a verified hit arrives. */
     fun resolveAsync(context: Context, track: LocalTrack, onResolved: (ResolvedTrackIdentity?) -> Unit) {
         val app = context.applicationContext
-        if (track.isRadio || track.speech || track.title.isBlank() || track.artist.isBlank()) return
+        if (track.isRadio || track.speech || track.title.isBlank() || !hasUsableArtist(track.artist)) return
         ensureLoaded(app)
         val uri = track.uri.toString()
         val key = cacheKey(track)
@@ -177,7 +185,7 @@ object TrackIdentityResolver {
     /** Single-flight suspending lookup; caches hits permanently and online misses for 24 h. */
     suspend fun resolve(context: Context, track: LocalTrack): ResolvedTrackIdentity? {
         val app = context.applicationContext
-        if (track.isRadio || track.speech || track.title.isBlank() || track.artist.isBlank()) return null
+        if (track.isRadio || track.speech || track.title.isBlank() || !hasUsableArtist(track.artist)) return null
         ensureLoaded(app)
         val uri = track.uri.toString()
         val key = cacheKey(track)

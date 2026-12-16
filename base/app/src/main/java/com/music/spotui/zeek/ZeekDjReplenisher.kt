@@ -24,6 +24,7 @@ object ZeekDjReplenisher {
     private val refillLock = Mutex()
     @Volatile private var started = false
     @Volatile private var lastAnnouncedTrackId = ""
+    @Volatile private var lastAnnouncedUri = ""
     @Volatile private var lastAnnouncedBpm: Int? = null
     @Volatile private var lastUnresolvedUri = ""
 
@@ -38,6 +39,7 @@ object ZeekDjReplenisher {
                     .collect { (queue, active, localActive) ->
                         if (!active) {
                             lastAnnouncedTrackId = ""
+                            lastAnnouncedUri = ""
                             lastAnnouncedBpm = null
                             lastUnresolvedUri = ""
                             return@collect
@@ -49,29 +51,35 @@ object ZeekDjReplenisher {
                             ?.takeIf { it.matches(SPOTIFY_ID) }
                             ?: local?.let(LocalPlayer::spotifyIdOf)?.takeIf { it.matches(SPOTIFY_ID) }
                             .orEmpty()
-                        val trackKey = currentId.ifBlank { local?.uri?.toString().orEmpty() }
+                        val rawUri = local?.uri?.toString() ?: currentSong?.url.orEmpty()
+                        val trackKey = currentId.ifBlank { rawUri }
                         if (currentId.isNotBlank()) {
                             lastUnresolvedUri = ""
                             ZeekSetStore.recordPlayedTrackForArc(currentId)
                         }
+                        val sameResolvedPhysicalTrack = rawUri.isNotBlank() && rawUri == lastAnnouncedUri
                         if (trackKey.isNotBlank() && trackKey != lastAnnouncedTrackId && currentSong != null) {
                             val nextBpm = if (currentId.isNotBlank()) {
                                 ZeekTempo.cachedTempo(currentId, currentSong.title, currentSong.singer)?.bpm?.toInt()
                             } else null
                             val prevBpm = lastAnnouncedBpm
                             lastAnnouncedTrackId = trackKey
+                            lastAnnouncedUri = rawUri
                             lastAnnouncedBpm = nextBpm
-                            app.ensemble.zeekvoice.ZeekSpeechController.peek()?.speakEvent(
-                                app.ensemble.zeekvoice.CommentaryContext(
-                                    trigger = app.ensemble.zeekvoice.CommentaryTrigger.TRACK_START,
-                                    trackTitle = currentSong.title,
-                                    artistName = currentSong.singer,
-                                    vibeName = CustomVibeStore.activeCustomVibe()?.displayName ?: ZeekSetStore.vibe.value.displayName,
-                                    bpm = nextBpm,
-                                    previousBpm = prevBpm,
-                                    isPaused = !SongPlayer.isPlaying(),
-                                ),
-                            )
+                            // Don't double-announce when an Offline file silently upgrades from local URI -> Spotify ID.
+                            if (!sameResolvedPhysicalTrack) {
+                                app.ensemble.zeekvoice.ZeekSpeechController.peek()?.speakEvent(
+                                    app.ensemble.zeekvoice.CommentaryContext(
+                                        trigger = app.ensemble.zeekvoice.CommentaryTrigger.TRACK_START,
+                                        trackTitle = currentSong.title,
+                                        artistName = currentSong.singer,
+                                        vibeName = CustomVibeStore.activeCustomVibe()?.displayName ?: ZeekSetStore.vibe.value.displayName,
+                                        bpm = nextBpm,
+                                        previousBpm = prevBpm,
+                                        isPaused = !SongPlayer.isPlaying(),
+                                    ),
+                                )
+                            }
                         }
                         val upcoming = queue.queued.size + queue.nextUp.size
                         val needsSeedResolution = currentId.isBlank() && local != null && !local.speech && local.uri.toString() != lastUnresolvedUri

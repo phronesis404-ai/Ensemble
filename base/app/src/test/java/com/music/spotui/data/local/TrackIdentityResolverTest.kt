@@ -71,8 +71,10 @@ class TrackIdentityResolverTest {
     @Test
     fun `rejects title-only match when artist differs or is missing`() {
         val trackNoArtist = local("Midnight City", "")
+        val trackUnknownArtist = local("Midnight City", "<unknown>")
         val studio = candidate("1eyzqe2QqGZUmfcPZtrIyt", "Midnight City", "M83", durationMs = 243_000)
         assertNull(TrackIdentityResolver.matchCandidate(trackNoArtist, listOf(studio)))
+        assertNull(TrackIdentityResolver.matchCandidate(trackUnknownArtist, listOf(studio)))
 
         val wrongArtist = local("Midnight City", "Another Artist", durationMs = 243_000L)
         assertNull(TrackIdentityResolver.matchCandidate(wrongArtist, listOf(studio)))

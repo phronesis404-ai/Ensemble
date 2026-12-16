@@ -2160,7 +2160,7 @@ object SongPlayer {
                     shuffle = isShuffleOn(),
                     context = name.ifBlank { target.album },
                     contextUri = ctx,
-                    continues = hasExt,
+                    continues = true,
                 )
                 return true
             }

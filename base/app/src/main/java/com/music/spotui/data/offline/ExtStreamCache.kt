@@ -129,6 +129,8 @@ object ExtStreamCache {
         }.apply { isDaemon = true; name = "ext-cache-watch"; start() }
         try {
             writer.cache()
+        } catch (_: java.io.EOFException) {
+            // Remote file ended before reaching the bounded preload cap; keep the bytes already cached.
         } finally {
             watch.interrupt()
         }

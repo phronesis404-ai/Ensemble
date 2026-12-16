@@ -162,14 +162,19 @@ object YouRadioController {
     private fun startQueueWatcher(context: Context) {
         if (watcherStarted) return
         watcherStarted = true
+        var lastAnnouncedUri = ""
         scope.launch {
             snapshotFlow {
                 Triple(SongPlayer.engineQueue.value, _state.value.active, LocalPlayer.active.value)
             }.collect { (engineQueue, isActive, localActive) ->
-                if (!isActive) return@collect
+                if (!isActive) {
+                    lastAnnouncedUri = ""
+                    return@collect
+                }
                 val local = LocalPlayer.current().takeIf { localActive }
                 if (local?.isRadio == true) return@collect
                 val currentSong = engineQueue.current
+                val rawUri = local?.uri?.toString() ?: currentSong?.url.orEmpty()
                 val currentId = feedbackTrackId(
                     currentTrackId = local?.let(LocalPlayer::spotifyIdOf).orEmpty().ifBlank { SongPlayer.currentTrackId },
                     song = currentSong,
@@ -177,10 +182,16 @@ object YouRadioController {
                     fallbackArtist = local?.artist.orEmpty(),
                 )
                 if (currentId.isNotBlank() && currentId != session.currentTrackId) {
+                    val samePhysicalTrack = rawUri.isNotBlank() && rawUri == lastAnnouncedUri
+                    lastAnnouncedUri = rawUri
                     synchronized(persistLock) {
                         val matchedReason = session.queue.firstOrNull { it.trackId == currentId }?.reason
                         if (!matchedReason.isNullOrBlank()) activeTrackReason = matchedReason
-                        val updatedRecent = queueManager.pushRecent(session.recentlyPlayedIds, currentId)
+                        val updatedRecent = if (samePhysicalTrack) {
+                            session.recentlyPlayedIds
+                        } else {
+                            queueManager.pushRecent(session.recentlyPlayedIds, currentId)
+                        }
                         val remaining = session.queue.filterNot { it.trackId == currentId }
                         session = session.copy(
                             currentTrackId = currentId,
@@ -191,7 +202,7 @@ object YouRadioController {
                         store?.saveSession(session)
                     }
                     publishUiState()
-                    if (currentSong != null) {
+                    if (currentSong != null && !samePhysicalTrack) {
                         app.ensemble.zeekvoice.ZeekSpeechController.peek()?.speakEvent(
                             app.ensemble.zeekvoice.CommentaryContext(
                                 trigger = app.ensemble.zeekvoice.CommentaryTrigger.TRACK_START,
@@ -558,8 +569,10 @@ object YouRadioController {
                         emptySet()
                     } else {
                         val engine = SongPlayer.engineQueue.value
-                        (engine.queued + engine.nextUp).mapTo(mutableSetOf()) { it.song.spotifyTrackId } +
-                            session.queue.mapTo(mutableSetOf()) { it.trackId }
+                        ((engine.queued + engine.nextUp).map { it.song.spotifyTrackId } +
+                            session.queue.map { it.trackId })
+                            .filter(String::isNotBlank)
+                            .toSet()
                     }
                     val gen = candidateGenerator.generate(
                         station = station,

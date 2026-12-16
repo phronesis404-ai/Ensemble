@@ -297,7 +297,7 @@ internal class PreloadEngine(
 
         if (needsRetry) {
             val isBufferOnly = ready is PreparedSource.ExtensionStream && ready.stream != null
-            checkpointRetriedKey = next.key
+            synchronized(lock) { checkpointRetriedKey = next.key }
             onEvent("30s checkpoint retry for ${next.title} (${if (isBufferOnly) "buffer" else "resolve"})")
             if (isBufferOnly) {
                 val stream = (ready as PreparedSource.ExtensionStream).stream!!
@@ -646,7 +646,7 @@ object NextTrackPreloader {
                 var buffered = 0L
                 val key = target.spotifyTrackId.ifBlank { Uri.parse(target.rawUri).lastPathSegment.orEmpty() }
                 if (keepGoing() && key.isNotBlank()) {
-                    runCatching {
+                    val headBytes = runCatching {
                         StreamHead.fetch(
                             key = key,
                             url = stream.url,
@@ -654,9 +654,9 @@ object NextTrackPreloader {
                             until = System.currentTimeMillis() + stream.keepMs(PreloadPolicy.HEAD_KEEP_MS),
                             active = keepGoing,
                         )
-                    }
-                    if (!DataSaver.metered) {
-                        buffered = StreamHead.BYTES.toLong()
+                    }.getOrDefault(0L)
+                    if (!DataSaver.metered && headBytes > 0L) {
+                        buffered = headBytes
                     }
                 }
                 if (!DataSaver.metered && !DataSaver.active && keepGoing() && target.rawUri.startsWith("${ExtensionAudio.SCHEME}:")) {

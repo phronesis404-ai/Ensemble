@@ -97,6 +97,7 @@ object LocalLibraryBridge {
         app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_MATCH_ENABLED, enabled).apply()
         if (!enabled) uriToSpotifyId.clear()
+        com.music.spotui.di.NextTrackPreloader.reset()
         version++
         if (enabled) refreshAsync(app, force = true)
     }
@@ -106,6 +107,7 @@ object LocalLibraryBridge {
         preferLocalWhenBetter = enabled
         app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_PREFER_LOCAL_BETTER, enabled).apply()
+        com.music.spotui.di.NextTrackPreloader.reset()
         version++
     }
 
@@ -114,6 +116,7 @@ object LocalLibraryBridge {
         preferLocalAlways = enabled
         app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_PREFER_LOCAL_ALWAYS, enabled).apply()
+        com.music.spotui.di.NextTrackPreloader.reset()
         version++
     }
 
@@ -135,6 +138,7 @@ object LocalLibraryBridge {
         if (choice == LocalSourceChoice.AUTO) editor.remove(KEY_CHOICE_PREFIX + spotifyTrackId)
         else editor.putString(KEY_CHOICE_PREFIX + spotifyTrackId, choice.name)
         editor.apply()
+        com.music.spotui.di.NextTrackPreloader.reset()
         version++
     }
 

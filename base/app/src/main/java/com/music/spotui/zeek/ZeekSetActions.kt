@@ -332,15 +332,23 @@ object ZeekSetActions {
         SongPlayer.clearPlaybackContext()
 
         val expectedIds = set.mapTo(linkedSetOf()) { it.spotifyTrackId }
+        val localExpectedIds = if (LocalPlayer.active.value) {
+            set.filter { com.music.spotui.extensions.ExtensionAudio.queueTrack(it) != null }
+                .mapTo(linkedSetOf()) { it.spotifyTrackId }
+        } else {
+            expectedIds
+        }
         SongPlayer.queueSongs(set, next = true, done = { inserted ->
             app.myspoti.host.android.MyspotiRuntime.scope.launch {
                 try {
-                    val confirmed = inserted == expectedIds.size && withTimeoutOrNull(CONFIRM_TIMEOUT_MS) {
-                        snapshotFlow { SongPlayer.engineQueue.value }.first { queue ->
-                            val visibleIds = (queue.queued + queue.nextUp).mapTo(HashSet()) { it.song.spotifyTrackId }
-                            expectedIds.all(visibleIds::contains)
-                        }
-                    } != null
+                    val confirmed = inserted == expectedIds.size && (
+                        localExpectedIds.isEmpty() || withTimeoutOrNull(CONFIRM_TIMEOUT_MS) {
+                            snapshotFlow { SongPlayer.engineQueue.value }.first { queue ->
+                                val visibleIds = (queue.queued + queue.nextUp).mapTo(HashSet()) { it.song.spotifyTrackId }
+                                localExpectedIds.all(visibleIds::contains)
+                            }
+                        } != null
+                    )
                     if (confirmed) {
                         ZeekSetStore.setSeedTrack(currentId)
                         ZeekSetStore.registerQueueTracks(expectedIds)
