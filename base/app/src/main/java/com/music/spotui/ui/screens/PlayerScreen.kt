@@ -1249,7 +1249,7 @@ fun PlayerInfo(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                     ) {
-                        com.music.spotui.ui.components.Haptics.click()
+                        com.music.spotui.di.Haptics.click()
                         com.music.spotui.zeek.ZeekSetActions.buildOrReplaceQueue(djCtx)
                     },
             ) {

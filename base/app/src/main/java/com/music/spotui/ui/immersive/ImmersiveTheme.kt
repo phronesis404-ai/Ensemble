@@ -51,7 +51,7 @@ object Immersive {
     val Accent: Color get() = com.music.spotui.extensions.ExtensionLook.color(app.myspoti.extensions.UiStyle.ACCENT)
         ?: com.music.spotui.data.api.SupportReminder.run {
             resolveAccentColor(
-                selected = if (immersiveAccentChosen) immersiveAccent else Accent.ADAPTIVE,
+                selected = if (immersiveAccentChosen) immersiveAccent else com.music.spotui.data.api.SupportReminder.Accent.ADAPTIVE,
                 trackAccent = trackAccent,
                 fallback = Color(0xFFFF4F7B),
             )
