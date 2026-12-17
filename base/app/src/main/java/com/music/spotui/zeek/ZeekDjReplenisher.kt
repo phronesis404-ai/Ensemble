@@ -291,9 +291,11 @@ object ZeekDjReplenisher {
                             externalAcousticness = anchorFeats?.acousticness,
                             externalFeaturesSource = anchorFeats?.source,
                         )
-                        val ranked = DjSetPlanner.rankNext(
+                        val spread = (0.08 + discoveryBias.coerceAtLeast(0.0) * 0.10).coerceIn(0.06, 0.16)
+                        val rankedRec = rankAndPickNextDjCandidate(
                             current = anchorCandidate,
-                            candidates = djPool(candidates.map { it.third }, anchorCandidate, queuedArtistUse),
+                            candidates = candidates.map { it.third },
+                            artistUse = queuedArtistUse,
                             vibe = ZeekSetStore.vibe.value,
                             alreadyPlayed = emptySet(),
                             // Artists already queued or playing get a strong anti-repeat penalty; older history gets a tiny nudge.
@@ -305,9 +307,9 @@ object ZeekDjReplenisher {
                             allowHalfDouble = allowHalfDouble,
                             customVibe = activeCustom,
                             discoveryBias = discoveryBias,
+                            spread = spread,
+                            random = rng,
                         )
-                        val spread = (0.08 + discoveryBias.coerceAtLeast(0.0) * 0.10).coerceIn(0.06, 0.16)
-                        val rankedRec = pickWeightedCandidate(ranked, scoreOf = { it.score }, spread = spread, random = rng)
                         val next = rankedRec?.track?.id
                         val tags = if (rankedRec != null && next != null) next to compactReasonTags(rankedRec.reasons) else null
                         val chosenTriple = candidates.firstOrNull { it.third.id == next }

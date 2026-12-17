@@ -282,7 +282,7 @@ internal class PreloadEngine(
         val shouldStart = PreloadPolicy.shouldPrepare(positionMs, durationMs)
         val needsRetry = ready != null && atCheckpoint && checkpointRetriedKey != next.key && (
             (ready is PreparedSource.Failed && ready.transient) ||
-                (ready is PreparedSource.ExtensionStream && ready.bufferedBytes == 0L && isOnline() && !isDataSaver())
+                (ready is PreparedSource.ExtensionStream && ready.bufferedBytes == 0L && isOnline() && !isDataSaver() && !isMetered())
             )
 
         if (!shouldStart) {

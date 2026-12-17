@@ -46,6 +46,7 @@ internal fun rememberDjQueueDrag(listState: LazyListState, bottomPadding: Dp, dj
 
     var dragOrder by remember { mutableStateOf<List<String>?>(null) }
     var dragStartOrder by remember { mutableStateOf<List<String>>(emptyList()) }
+    var dragStartRows by remember { mutableStateOf<Map<String, DjQueueRow>>(emptyMap()) }
     var dragRows by remember { mutableStateOf<Map<String, DjQueueRow>>(emptyMap()) }
     var draggingKey by remember { mutableStateOf<String?>(null) }
 
@@ -77,6 +78,7 @@ internal fun rememberDjQueueDrag(listState: LazyListState, bottomPadding: Dp, dj
             currentOrder.filter { known[it]?.queued == false }.forEach(::add)
         }
         val canLeaveQueue = fromRow.item.provider == SongPlayer.LOCAL || known.values.all { it.queued }
+        val canCross = canLeaveQueue || (!fromRow.queued && toRow.queued)
         val swapped = QueueDragMath.swap(
             order = flatBefore,
             from = fromKey,
@@ -84,7 +86,7 @@ internal fun rememberDjQueueDrag(listState: LazyListState, bottomPadding: Dp, dj
             heading = HEADING_SPLIT,
             canLeaveQueue = canLeaveQueue,
         ) ?: return@rememberReorderableLazyListState
-        val nextFlat = if (fromRow.queued != toRow.queued && canLeaveQueue) {
+        val nextFlat = if (fromRow.queued != toRow.queued && canCross) {
             swapped.filter { it != HEADING_SPLIT }
         } else {
             val reordered = currentOrder.toMutableList()
@@ -95,7 +97,7 @@ internal fun rememberDjQueueDrag(listState: LazyListState, bottomPadding: Dp, dj
             reordered
         }
         // Update row membership when crossing the split so onDragStopped never snaps rows back.
-        val updatedRows = if (fromRow.queued != toRow.queued && canLeaveQueue) {
+        val updatedRows = if (fromRow.queued != toRow.queued && canCross) {
             val queuedKeys = QueueDragMath.queuedPart(swapped, HEADING_SPLIT).toSet()
             known.mapValues { (k, row) ->
                 val isQueued = k in queuedKeys
@@ -109,8 +111,10 @@ internal fun rememberDjQueueDrag(listState: LazyListState, bottomPadding: Dp, dj
 
     val onDragStarted: (String) -> Unit = { key ->
         val start = baseRows.map { it.key }
+        val snapshot = baseRows.associateBy { it.key }
         dragStartOrder = start
-        dragRows = baseRows.associateBy { it.key }
+        dragStartRows = snapshot
+        dragRows = snapshot
         dragOrder = start
         draggingKey = key
         Haptics.click()
@@ -121,8 +125,9 @@ internal fun rememberDjQueueDrag(listState: LazyListState, bottomPadding: Dp, dj
         val after = dragOrder ?: return@stop
         val start = dragStartOrder
         val known = dragRows
-        val startRows = baseRows.associateBy { it.key }
+        val startRows = dragStartRows.ifEmpty { baseRows.associateBy { it.key } }
         dragOrder = null
+        dragStartRows = emptyMap()
         if (start == after && start.all { startRows[it]?.queued == known[it]?.queued }) return@stop
         val row = known[key] ?: return@stop
         val startSplit = buildList {

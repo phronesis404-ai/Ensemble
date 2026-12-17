@@ -296,6 +296,38 @@ object ZeekTempo {
      * energy + valence + danceability arrive in a single round-trip, then fills misses via
      * Deezer → GetSongBPM → SonoVault without double-querying ReccoBeats.
      */
+    /** Fetches and caches ReccoBeats audio features (including energy) for up to 40 Spotify IDs. */
+    suspend fun prefetchFeatures(trackIds: List<String>, budgetMs: Long = 3_500L): Map<String, AudioFeatures> {
+        if (!ZeekTempoPrefs.enabled || !ZeekTempoPrefs.reccoBeatsEnabled || trackIds.isEmpty()) return emptyMap()
+        ensureLoadedAsync()
+        val need = trackIds
+            .filter { it.matches(SPOTIFY_ID_REGEX) && cachedFeatures(it) == null && !isReccoBeatsMissed(it) }
+            .distinct()
+            .take(RECCOBEATS_BATCH_SIZE)
+        if (need.isEmpty()) return emptyMap()
+        val found = HashMap<String, AudioFeatures>()
+        withTimeoutOrNull(budgetMs) {
+            val result = withContext(Dispatchers.IO) { fetchReccoBeatsBatchResult(need) }
+            if (result.ok) {
+                need.forEach { id ->
+                    val feats = result.features[id]
+                    if (feats == null || feats.bpm == null || feats.bpm <= 0.0) {
+                        markReccoBeatsMissed(id)
+                    }
+                }
+            }
+            if (result.features.isNotEmpty()) {
+                result.features.forEach { (id, feats) ->
+                    rememberFeatures(id, feats)
+                    found[id] = feats
+                }
+                withContext(Dispatchers.IO) { persistFeatures() }
+                recordFeatures(found)
+            }
+        }
+        return found
+    }
+
     suspend fun lookupAll(songs: List<SongsModel>, budgetMs: Long = 8_000L): Map<String, Tempo> {
         if (!ZeekTempoPrefs.enabled || songs.isEmpty()) return emptyMap()
         ensureLoadedAsync()

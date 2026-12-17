@@ -85,7 +85,6 @@ class ZeekViewModel : ViewModel() {
     val voiceReady = mutableStateOf(false)
     val selectedVoice = mutableStateOf("")
     val voiceRate = mutableStateOf(1.0f)
-    val voiceNames = mutableStateListOf<ZeekSpeaker.LocalVoice>()
 
     private data class RankResult(
         val suggestions: List<Suggestion>,
@@ -808,17 +807,17 @@ class ZeekViewModel : ViewModel() {
         previous.effectiveEnergy?.let(recentEnergies::add)
         val artistUse = HashMap<String, Int>()
         artistKeysOf(previous).forEach { artistUse[it] = (artistUse[it] ?: 0) + 1 }
-        val rng = kotlin.random.Random(mixRound.toLong() * 31L + playing.id.hashCode())
+        val rng = kotlin.random.Random(mixRound.toLong() * 31L + playing.id.hashCode() + System.nanoTime())
         val spread = (0.08 + discoveryBias.coerceAtLeast(0.0) * 0.10 + if (mixItUp) 0.04 else 0.0).coerceIn(0.06, 0.18)
 
         // Pick one track at each point in the set so Ascend/Descend (or custom vibes) ramp gradually.
         repeat(ZeekSetStore.MAX_SET_SIZE) { position ->
             if (remaining.isEmpty()) return@repeat
             val progress = (position + 1.0) / ZeekSetStore.MAX_SET_SIZE
-            val pool = djPool(remaining.map { it.second }, previous, artistUse)
-            val ranked = DjSetPlanner.rankNext(
+            val next = rankAndPickNextDjCandidate(
                 current = previous,
-                candidates = pool,
+                candidates = remaining.map { it.second },
+                artistUse = artistUse,
                 vibe = activeVibe,
                 alreadyPlayed = recentIds + selectedIds,
                 recentEnergy = recentEnergies,
@@ -830,12 +829,9 @@ class ZeekViewModel : ViewModel() {
                 allowHalfDouble = allowHalfDouble,
                 customVibe = activeCustom,
                 discoveryBias = discoveryBias,
-            )
-            val next = if (mixItUp || discoveryBias >= 0.15) {
-                pickWeightedCandidate(ranked, scoreOf = { it.score }, spread = spread, random = rng)
-            } else {
-                ranked.getOrNull(pickMixRankIndex(ranked.size, position, if (mixItUp) mixRound else 0))
-            } ?: return@repeat
+                spread = spread,
+                random = rng,
+            ) ?: return@repeat
             val pair = remaining.firstOrNull { it.second.id == next.track.id } ?: return@repeat
             rankedSet += Suggestion(pair.first, next.track, next.reasons, next.score)
             tagsMap[next.track.id] = compactReasonTags(next.reasons)

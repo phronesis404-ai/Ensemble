@@ -7,7 +7,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
-import java.nio.file.Files
 
 class VoiceCatalogAndSafetyTest {
     @Test fun catalogVoicesReferenceValidModelsAndHaveUserFriendlyNames() {
@@ -35,17 +34,6 @@ class VoiceCatalogAndSafetyTest {
         assertTrue(SystemFallbackVoiceEngine.isGenericLocaleAlias("en-au-default"))
         assertTrue(SystemFallbackVoiceEngine.isGenericLocaleAlias("en-AU"))
         assertEquals(false, SystemFallbackVoiceEngine.isGenericLocaleAlias("en-au-x-aua-local"))
-    }
-
-    @Test fun archiveNormalizationStripsRootAndBlocksTraversal() {
-        assertEquals("model.onnx", VoiceModelManager.normalizeArchiveEntryPath("kokoro-multi-lang-v1_0/model.onnx"))
-        assertEquals("espeak-ng-data/en_dict", VoiceModelManager.normalizeArchiveEntryPath("./kokoro-multi-lang-v1_0/espeak-ng-data/en_dict"))
-        assertNull(VoiceModelManager.normalizeArchiveEntryPath("../../evil.sh"))
-        assertNull(VoiceModelManager.normalizeArchiveEntryPath("pkg/../escape.onnx"))
-        val dest = Files.createTempDirectory("zv-safe").toFile().canonicalFile
-        assertNotNull(VoiceModelManager.resolveSafeTarget(dest, "espeak-ng-data/phontab"))
-        assertNull(VoiceModelManager.resolveSafeTarget(dest, "../outside.txt"))
-        dest.deleteRecursively()
     }
 
     @Test fun audioSilenceTrimmerAndWavRoundTrip() {

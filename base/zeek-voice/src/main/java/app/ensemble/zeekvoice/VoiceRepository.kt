@@ -2,6 +2,14 @@
 package app.ensemble.zeekvoice
 
 import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,7 +86,7 @@ class VoiceRepository(context: Context) {
         ).normalized()
 
         _eistSettings.value = EistTtsSettings(
-            apiKey = prefs.getString(KEY_EIST_API_KEY, "").orEmpty(),
+            apiKey = readEistApiKey(),
             voice = prefs.getString(KEY_EIST_VOICE, EistTtsSettings.DEFAULT_VOICE)
                 .orEmpty().ifBlank { EistTtsSettings.DEFAULT_VOICE },
             format = EistAudioFormat.fromApiValue(prefs.getString(KEY_EIST_FORMAT, EistAudioFormat.MP3.apiValue)),
@@ -199,14 +207,14 @@ class VoiceRepository(context: Context) {
         editor.apply()
     }
 
-    /** Saves Éist settings locally. The API key is never written into JSON backups. */
+    /** Saves Éist settings locally (API key encrypted via Android Keystore). Never written into JSON backups. */
     fun updateEistSettings(settings: EistTtsSettings, activateProvider: Boolean = false) {
         val clean = settings.normalized()
         _eistSettings.value = clean
         val editor = prefs.edit()
-            .putString(KEY_EIST_API_KEY, clean.apiKey)
             .putString(KEY_EIST_VOICE, clean.voice)
             .putString(KEY_EIST_FORMAT, clean.format.apiValue)
+        writeEistApiKey(editor, clean.apiKey)
         if (activateProvider || _provider.value == TtsProvider.EIST_TTS) {
             val activeId = "eist:${clean.voice}"
             _provider.value = TtsProvider.EIST_TTS
@@ -300,6 +308,77 @@ class VoiceRepository(context: Context) {
         }
     }
 
+    private fun readEistApiKey(): String {
+        val encrypted = prefs.getString(KEY_EIST_API_KEY_ENC, null)
+        if (!encrypted.isNullOrBlank()) {
+            return decryptEistKey(encrypted).orEmpty()
+        }
+        val legacyPlain = prefs.getString(KEY_EIST_API_KEY, "").orEmpty()
+        if (legacyPlain.isNotBlank()) {
+            val sealed = encryptEistKey(legacyPlain)
+            if (sealed != null) {
+                prefs.edit()
+                    .putString(KEY_EIST_API_KEY_ENC, sealed)
+                    .remove(KEY_EIST_API_KEY)
+                    .apply()
+            }
+        }
+        return legacyPlain
+    }
+
+    private fun writeEistApiKey(editor: android.content.SharedPreferences.Editor, apiKey: String) {
+        if (apiKey.isBlank()) {
+            editor.remove(KEY_EIST_API_KEY_ENC).remove(KEY_EIST_API_KEY)
+            return
+        }
+        val sealed = encryptEistKey(apiKey)
+        if (sealed != null) {
+            editor.putString(KEY_EIST_API_KEY_ENC, sealed).remove(KEY_EIST_API_KEY)
+        } else {
+            // Preserve the user's key if Keystore is unavailable in this environment.
+            editor.putString(KEY_EIST_API_KEY, apiKey)
+        }
+    }
+
+    private fun keystoreKey(create: Boolean): SecretKey? = runCatching {
+        val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+        (ks.getKey(KEYSTORE_ALIAS, null) as? SecretKey)?.let { return@runCatching it }
+        if (!create) return@runCatching null
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+        gen.init(
+            KeyGenParameterSpec.Builder(
+                KEYSTORE_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build(),
+        )
+        gen.generateKey()
+    }.getOrNull()
+
+    private fun encryptEistKey(plain: String): String? = runCatching {
+        val key = keystoreKey(create = true) ?: return@runCatching null
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val ivB64 = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+        val ctB64 = Base64.encodeToString(cipher.doFinal(plain.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+        "$ENC_PREFIX$ivB64:$ctB64"
+    }.getOrNull()
+
+    private fun decryptEistKey(encoded: String): String? = runCatching {
+        if (!encoded.startsWith(ENC_PREFIX)) return@runCatching null
+        val parts = encoded.removePrefix(ENC_PREFIX).split(':', limit = 2)
+        if (parts.size != 2) return@runCatching null
+        val key = keystoreKey(create = false) ?: return@runCatching null
+        val iv = Base64.decode(parts[0], Base64.NO_WRAP)
+        val ct = Base64.decode(parts[1], Base64.NO_WRAP)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+        String(cipher.doFinal(ct), Charsets.UTF_8)
+    }.getOrNull()
+
     companion object {
         const val PREFS = "zeek_voice_studio"
         private const val LEGACY_PREFS = "zeek_voice"
@@ -318,6 +397,11 @@ class VoiceRepository(context: Context) {
         private const val KEY_EDGE_RATE_PERCENT = "edge_rate_percent"
         private const val KEY_EDGE_PITCH_HZ = "edge_pitch_hz"
         private const val KEY_EIST_API_KEY = "eist_api_key"
+        private const val KEY_EIST_API_KEY_ENC = "eist_api_key_enc"
+        private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+        private const val KEYSTORE_ALIAS = "ensemble_eist_api_key_v1"
+        private const val ENC_PREFIX = "v1:"
+        private const val GCM_TAG_BITS = 128
         private const val KEY_EIST_VOICE = "eist_voice"
         private const val KEY_EIST_FORMAT = "eist_format"
 

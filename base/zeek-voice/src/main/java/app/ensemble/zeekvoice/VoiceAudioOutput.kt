@@ -338,7 +338,8 @@ class VoiceAudioOutput(
 
     private fun requestFocusIfNeeded(): Boolean {
         if (!runCatching { shouldRequestAudioFocus() }.getOrDefault(true)) return false
-        val ok = runCatching { audioManager?.requestAudioFocus(focusRequest) != AudioManager.AUDIOFOCUS_REQUEST_FAILED }
+        val am = audioManager ?: return false
+        val ok = runCatching { am.requestAudioFocus(focusRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED }
             .getOrDefault(false)
         if (ok) focusHeld.set(true)
         return ok
