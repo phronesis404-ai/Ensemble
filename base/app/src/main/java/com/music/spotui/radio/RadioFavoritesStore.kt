@@ -25,7 +25,7 @@ object RadioFavoritesStore {
     private var file: File? = null
     private val lock = Any()
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainHandler by lazy { runCatching { Handler(Looper.getMainLooper()) }.getOrNull() }
     private var started = false
 
     /** stationUuid → the station, as it was when favorited (the directory's own copy may change). */
@@ -77,7 +77,12 @@ object RadioFavoritesStore {
             favorites.clear()
             favorites.putAll(parsed)
         }
-        if (Looper.myLooper() == Looper.getMainLooper()) apply.run() else mainHandler.post(apply)
+        val main = runCatching { Looper.getMainLooper() }.getOrNull()
+        if (main == null || runCatching { Looper.myLooper() }.getOrNull() == main) {
+            apply.run()
+        } else {
+            mainHandler?.post(apply) ?: apply.run()
+        }
     }
 
     private fun writeAtomically(f: File, text: String) {
@@ -97,8 +102,13 @@ object RadioFavoritesStore {
             snapshotJson = write()
         }
         val f = targetFile ?: return
-        ioScope.launch {
+        val hasAndroidLooper = runCatching { Looper.getMainLooper() }.getOrNull() != null
+        if (!hasAndroidLooper) {
             synchronized(lock) { writeAtomically(f, snapshotJson) }
+        } else {
+            ioScope.launch {
+                synchronized(lock) { writeAtomically(f, snapshotJson) }
+            }
         }
     }
 
