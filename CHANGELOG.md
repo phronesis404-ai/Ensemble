@@ -4,44 +4,39 @@ Each release on GitHub shows its section below. The app shows it too when it off
 
 ## 1.2.0
 
-The full pre-launch feature release combining the DJ back-button fix, **Zeek Voice Studio**, **Zeek DJ 2.0**, and **daily-driver launch hooks**. From here forward, progressing `1.2.x` releases focus on bug fixes and tuning.
+The full **1.2.0** feature release combining the DJ back-button fix, **Zeek Voice Studio** (with Edge TTS, Éist TTS, and offline voices), **YouRadio**, **Zeek DJ 2.0**, **Local Library & Offline unification**, **60-second intelligent track preloading**, **Immersive Liquid Glass & Apple Music-style album headers**, and **daily-driver launch hooks**. From here forward, `1.2.x` releases focus on bug fixes and tuning.
 
 - **Fixed DJ page back-button trap:** `MyNavHost` now always keeps **Home** at the bottom of the back stack (even when resuming an active DJ session or launching from a shortcut/tile/widget), and both `ZeekScreen` and `ImmersiveZeekScreen` use `BackHandler` + safe `Home` fallback so pressing Back never exits the app or forces clearing app data.
 - **Zeek Voice Studio (`:zeek-voice` module):**
-  - Dedicated Voice Studio sheet with collapsible model-category cards, recommended phone RAM badges, voice browsing, previews, speech pace/pitch controls, commentary frequency (`Off`, `Light`, `Balanced`, `Talkative`), and app-private model storage (`filesDir/zeek-voice/`, preserved across cache clears & updates).
-  - Resumable model downloader with SHA-256 verification and ZipSlip-safe `.tar.bz2`/`.tar.gz`/`.zip` extraction for Kokoro-82M (FP32 recommended + flagged INT8 option), Piper lightweight fallback, and experimental Pocket TTS.
-  - Bundled static-linked `sherpa-onnx 1.13.8` runtime so downloaded **Kokoro-82M** and **Piper** AI voice packs run offline alongside AutoMix (`onnxruntime-android:1.32.0`) with zero conflicting `libonnxruntime.so` symbols on shipped ABIs (falls back cleanly to offline Android system voices when no pack is downloaded; Pocket TTS remains gated off).
-  - Fixed **Kokoro v1.0 crash** where missing `lang`/`lexicon` caused `sherpa-onnx` to exit the process immediately (`en-us` default + `en-gb` per utterance for British voices via `generateWithConfig`), surfaced real load errors, and corrected speaker ID for **Marco** (`36`).
-  - **Male-only Zeek voices:** Removed all 8 female catalog voices (`maya`, `clara`, `sofia`, `elena`, `ana`, `bella`, `amy`, `lessac`), keeping 6 male offline voices across 5 packs — adding lightweight **Ryan (Lite)** (`piper:ryan`) and **Alan (Lite)** (`piper:alan`) for 3–4 GB RAM phones alongside **Noah**, **Liam**, **Marco**, and **Adam**. Added OS TTS filtering for explicitly female-labeled device voices, defaulted Online AI TTS to male (`onyx` with `echo`, `ash`, `ballad`, `fable` presets), and auto-migrated legacy female voice selections on upgrade.
-  - **Opt-in Online AI TTS & `More` expander:** Added an optional OpenAI-compatible `/v1/audio/speech` voice engine (off by default, API keys excluded from JSON backups) plus a collapsible **More** settings section on both Immersive and Classic DJ screens.
-- **Classic UI DJ Mode parity:** Updated `ZeekScreen` to match Immersive DJ Mode with the `Zeek` header subtitle, top Start/Turn Off DJ Mode button, inline vibe pills + custom vibes (`+ Custom`), steering bar, and collapsible **More** card (Tempo matching, Zeek voice switch, Voice Studio row with active voice & speed, Time-of-day Home hint, and `Hear Zeek`).
+  - Dedicated Voice Studio sheet with **Microsoft Edge TTS** (primary online), **Éist TTS** (secondary online), and **Offline / System TTS** — each keeping its own voice list, tuning, and cache, with optional automatic online fallback and speech pace/pitch controls.
+  - Bundled static-linked `sherpa-onnx 1.13.8` runtime with zero conflicting `libonnxruntime.so` symbols alongside AutoMix (`onnxruntime-android:1.32.0`), male-only voice catalog curation, and OS TTS filtering for device voices.
+  - **Calm, controlled voice cadence:** completely silent in **YouRadio**, never speaks on likes, dislikes, vibe shifts, or steering actions, and limits DJ commentary to **Off**, **Rare** (at most every 10 songs), **Balanced** (every 6 songs, default), or **Regular** (every 3 songs), enforced in `ZeekCommentaryPolicy`.
 - **YouRadio (independent personalized radio):**
   - Separate local-first recommendation engine (`com.music.spotui.youradio`) sharing playback, metadata, and storage with Ensemble without reusing Zeek's DJ sequencing algorithm (two-way mutual exclusion with Zeek DJ Mode).
   - Four predefined stations (**My Universe**, **Familiar Ground**, **Rabbit Hole**, **New Horizons**) with persisted **Familiarity**, **Discovery**, and **Energy** sliders that rebuild the upcoming queue without interrupting playback.
   - Taste profile tracking plays, completion %, repeats, early vs. late skips (distinct from explicit dislikes), likes/dislikes, time decay without erasing long-term preferences, and isolated **This station** vs. **Global** feedback (global dislikes suppress everywhere).
-  - Continuous queue replenishment with deduplication, exponential backoff, partial provider failure resilience, JSON persistence/session restoration, early-skip capture (`>= 2s`) in `SongPlayer`, cold-start timeout & genre-search fallback, serialized disk writes, replenishment cooldown, accurate active-track reason tags, tap-to-start `Up Next` queue items, **Home** shortcut beside **Zeek** (Classic & Immersive), unified Classic/Immersive `YouRadioScreen`, and `"PLAYING FROM YOURADIO"` player context.
-  - Conversational radio-host `ZeekCommentaryPolicy` (anti-repeat history, cooldowns, pause/seek/control-tap suppression) + app-scoped `ZeekSpeechController` (stays alive after leaving the Zeek screen) + `VoiceAudioOutput` with `AudioFocus` and independent `LocalPlayer` ducking.
-  - Local custom voice recording (`RECORD_AUDIO` requested only on tap), WAV import, leading/trailing silence trimming, preview playback, and profile management.
-- **YouRadio & Classic Zeek UI Refresh:**
-  - Refined `YouRadioScreen` with deep charcoal surfaces, station-colored hero card & animated waveform indicator, About dialog, 2×2 station grid preserving each station's distinct accent color (`My Universe`, `Familiar Ground`, `Rabbit Hole`, `New Horizons`), full-height Familiarity/Discovery/Energy sliders with Reset and non-interrupting rebuild hint, and unified `Up Next` queue card with dislike highlighting & runtime total.
-  - Modernized Classic `ZeekScreen` with header overflow menu, enlarged radial-glow `NOW PLAYING` hero card (`Dislike` / `Mix It Up` / `Like`), full-width gradient Start/Stop DJ Mode pill, refined Vibe/Steering chips, rounded `UPCOMING SONGS` cards with pill reason tags, and matching `More` card.
-- **Local Library ↔ Streaming Unification (read-only):**
-  - Metadata matcher (`LocalLibraryMatcher`) with accent/feat/remaster/edition normalization (incl. en/em dashes & remastered live tags), strict edition separation, ±3 s duration tolerance, and short-artist false-positive protection.
-  - Read-only `LocalAudioProbe` (42-byte FLAC `STREAMINFO` parser + `MediaExtractor` fallback) with debounced disk caching and async indexing (`LocalLibraryBridge`).
-  - Recognizes matched local files as `OfflineStatus.LocalLibrary` across Classic/Immersive context screens and badges, skips duplicate downloads, prefers local copies when higher quality (or under offline/Data Saver mode, including Search/Home single-song taps), exposes codec/bit-depth/sample-rate labels, and supports live `Auto` / `Local file` / `Streaming` switching without copying or deleting user files.
-- **Zeek DJ 2.0:**
-  - **Custom Vibe Builder** (`DjVibeSpec`: custom start/target BPM & energy curves, discovery bias, focus genres).
-  - **Save Zeek Set as Playlist** (one tap to save the active set to Spotify).
-  - **"Why this track?"** compact reason tags on upcoming rows, live steering (**More familiar**, **More obscure**, **Reset curve**), and **Taste History Manager** (view/remove individual likes & dislikes).
-  - **Zeek-linked Sleep Wind-Down** option inside the Sleep Timer sheet (switches active DJ mode to `Descend` with a gentle sign-off).
+  - Deep charcoal UI refresh with station-colored hero card & animated waveform indicator, 2×2 station grid, unified `Up Next` queue card, tap-to-start rows, Home shortcut beside Zeek (Classic & Immersive), and `"PLAYING FROM YOURADIO"` player context.
+  - Now stays completely silent while playing YouRadio (no voice interruptions).
+- **Zeek DJ 2.0 & Responsiveness:**
+  - **Custom Vibe Builder** (`DjVibeSpec`: custom start/target BPM & energy curves, discovery bias, focus genres), **Save Zeek Set as Playlist**, **"Why this track?"** reason tags, live steering (**More familiar**, **More obscure**, **Reset curve**), **Taste History Manager**, and **Zeek-linked Sleep Wind-Down**.
+  - **Queue DJ builder:** build or replace the active queue directly via `ZeekSetActions.buildOrReplaceQueue` with live spinner feedback; steady vibe switches refetch a fresh queue while ramp modes (`Ascend`/`Descend`) keep their curve intact.
+  - **Smooth, debounced DJ controls:** parallelized discovery lookups, live busy phase labels and progress indicators on both Classic and Immersive Zeek screens (no silent disabled states), debounced vibe shifts (`450 ms`) and steering (`350 ms`), identical-queue skip, no live queue rewrite on likes/dislikes, and ReccoBeats/GetSongBPM tempo fallbacks.
+  - **Classic UI DJ Mode parity:** `ZeekScreen` matches Immersive DJ Mode with the `Zeek` header subtitle, enlarged radial-glow `NOW PLAYING` hero card (`Dislike` / `Mix It Up` / `Like`), full-width gradient Start/Stop DJ Mode pill, inline vibe pills + custom vibes (`+ Custom`), steering bar, and collapsible **More** card.
+- **Local Library ↔ Streaming Unification & Offline:**
+  - Renamed **Local Files** to **Offline** with **Album**, **Alphabetical**, and **Artist** sorting across Classic and Immersive views.
+  - **Custom download folder (SAF):** pick a user-selected directory via `DocumentsContract` for downloads, safely persisted with `OfflineTrack.treeUri` and skipped from direct file-path probing.
+  - Read-only **Local Library** matcher (`LocalLibraryMatcher`, **ISRC-first** resolution via `TrackIdentityResolver`) with accent/feat/remaster/edition normalization, strict edition separation, ±3 s duration tolerance, `LocalAudioProbe` codec/bit-depth/sample-rate labels, seamless source handoff, and live `Auto` / `Local file` / `Streaming` switching without modifying user files.
+  - Full DJ & YouRadio support for Offline tracks plus Spotify-style infinite queue continuation.
+- **Intelligent 60s Preloading & Stability Fixes:**
+  - **60-second next-track preloading** (`NextTrackPreloader`) so transitions stay immediate across streaming and local sources.
+  - Fixed wrong-thread ExoPlayer crash in `LocalPlayer` background reads (`main` dispatcher hopping).
+  - Fixed playback pause freezes, mood-switch jank, and inconsistent BPM lookups; auto-resume paused playback on DJ/YouRadio Start.
+- **Immersive Liquid Glass & Apple Music-Style Album UI:**
+  - Added **Immersive Liquid Glass** chrome and refined Classic & Immersive layouts (including Home, Queue, Settings, and Downloads).
+  - Redesigned Immersive Album pages with an Apple Music-style header and a **continuous album-tinted gradient** fading seamlessly through the cover (`DstIn` alpha mask), metadata, action buttons, and transparent track rows with no horizontal seam or black cut above Track 1.
 - **Daily-Driver Polish & Launch Hooks:**
-  - Upgraded **Now Playing Widget** (resizable + quick `ZK` launch button) and new compact **Zeek DJ Widget** (2×1).
-  - Android **Quick Settings Tile** for Zeek DJ (`ZeekTileService`).
-  - Launcher long-press **App Shortcuts** (`Start Zeek DJ`, `Liked Songs`, `Search`).
-  - **Shareable Zeek Session Card** (1080×1920 PNG recap with BPM flow arc sparkline and top tracks).
-  - **Backup & Restore (JSON)** in Settings for custom vibes, taste history, Voice Studio settings, Zeek preferences, and radio favorites (zero passwords or tokens).
-  - **Time-aware Zeek Home chip** (local-clock subtitle, toggleable).
-- **Bundled Extensions:** Pre-packaged **Obsidian** (`audio.hd.obsidian` 1.1.2) and **Quartz** (`io.github.prakha194.melzo.stream` 1.0.9) as built-in sources.
+  - Upgraded **Now Playing Widget** (resizable + quick `ZK` launch button), new compact **Zeek DJ Widget** (2×1), **Quick Settings Tile** (`ZeekTileService`), launcher **App Shortcuts** (`Start Zeek DJ`, `Liked Songs`, `Search`), **Shareable Zeek Session Card** (1080×1920 PNG recap), **Backup & Restore (JSON)** in Settings (no passwords or tokens), **Nightly updates toggle**, and **Time-aware Zeek Home chip**.
+- **Bundled Extensions:** Pre-packaged **Obsidian** (`audio.hd.obsidian` 1.1.2) and **Quartz** (`io.github.prakha194.melzo.stream` 1.0.9) as built-in sources with in-app Obsidian source UI.
 - **Repo Hygiene:** Added structured GitHub bug report & feature request issue templates linking Discord.
 
 ## 1.0.7
