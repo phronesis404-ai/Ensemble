@@ -118,7 +118,8 @@ internal fun <T> chooseMixPool(
 ): List<T> = chooseMixPool(
     basePool = basePool,
     idOf = idOf,
-    suggestedOrdered = softExclude.toList(),
+    // Reverse so an insertion-ordered set (e.g. setOf("a", "b")) releases in original order.
+    suggestedOrdered = softExclude.toList().asReversed(),
     previousMixIds = previousMixIds,
     targetSize = targetSize,
 )
