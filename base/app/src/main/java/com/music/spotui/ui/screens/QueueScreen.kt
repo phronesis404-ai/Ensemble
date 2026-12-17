@@ -156,8 +156,9 @@ fun QueueScreen(navController: NavController) {
                     }
             )
             Spacer(modifier = Modifier.width(12.dp))
-            val djBuilding = com.music.spotui.zeek.ZeekSetActions.building.value
-            if (djBuilding) {
+            val djBusy = com.music.spotui.zeek.ZeekSetActions.building.value ||
+                com.music.spotui.zeek.ZeekSetActions.queuing.value
+            if (djBusy) {
                 androidx.compose.material3.CircularProgressIndicator(
                     color = AppPalette,
                     strokeWidth = 2.dp,

@@ -76,6 +76,7 @@ object ZeekSetStore {
         }
         active.value = enabled
         prefs?.edit()?.putBoolean(KEY_ACTIVE, enabled)?.apply()
+        if (!enabled) SongPlayer.refreshQueueDisplay()
     }
 
     @Synchronized
@@ -93,12 +94,13 @@ object ZeekSetStore {
         currentTrackId: String,
         initialTracks: List<SongsModel>,
         persistedFeedback: ZeekFeedback = feedback.value,
+        enterStandalone: Boolean = true,
     ) {
         feedback.value = persistedFeedback
         discoveryRound = 0
         seedTrackId = currentTrackId
         externalTrackId = ""
-        standaloneContext.value = true
+        if (enterStandalone) standaloneContext.value = true
         seenTrackIds.clear()
         djQueueTrackIds.clear()
         genreByTrack.clear()
@@ -306,26 +308,53 @@ object ZeekSetActions {
     val building = mutableStateOf(false)
     val queuing = mutableStateOf(false)
 
+    /** Pure rule: when local playback (Quartz/Obsidian/downloads/files) is active, prefer its track ID over any stale engine ID. */
+    internal fun resolveCurrentSpotifyId(
+        localActive: Boolean,
+        localSpotifyId: String?,
+        engineTrackId: String?,
+    ): String {
+        val localId = localSpotifyId?.takeIf { it.matches(spotifyId) }
+        val engineId = engineTrackId?.takeIf { it.matches(spotifyId) }
+        return if (localActive) (localId ?: engineId).orEmpty() else (engineId ?: localId).orEmpty()
+    }
+
+    /** Pure rule: in standalone DJ Mode, ignore hidden leftover playlist items in [nextUpCount]. */
+    internal fun upcomingDjCount(standalone: Boolean, queuedCount: Int, nextUpCount: Int): Int =
+        if (standalone) queuedCount.coerceAtLeast(0) else (queuedCount + nextUpCount).coerceAtLeast(0)
+
+    /** Pure rule: true when DJ Mode is already active and [expectedIds] already sit at the front of the queue in order. */
+    internal fun isSameSetAlreadyQueued(
+        wasActive: Boolean,
+        expectedIds: List<String>,
+        queuedIds: List<String>,
+    ): Boolean = wasActive && expectedIds.isNotEmpty() && queuedIds.take(expectedIds.size) == expectedIds
+
     fun clearPendingReplace() {
         pendingReplaceContext.set(null)
     }
 
     /**
-     * Triggered by the Queue DJ button: immediately queues the ready set when one matches the
+     * Triggered by the DJ button: immediately queues the ready set when one matches the
      * playing track, otherwise builds a fresh DJ set directly from the current song and queues it
      * without requiring the user to open Zeek first.
      */
     fun buildOrReplaceQueue(context: Context) {
+        if (building.value || queuing.value) return
         val appContext = context.applicationContext
-        val currentId = SongPlayer.currentTrackId.ifBlank {
-            LocalPlayer.current()?.let(LocalPlayer::spotifyIdOf).orEmpty()
-        }
+        val localActive = LocalPlayer.active.value
+        val currentLocal = if (localActive) LocalPlayer.current() else null
+        val currentId = resolveCurrentSpotifyId(
+            localActive = localActive && currentLocal != null,
+            localSpotifyId = currentLocal?.let(LocalPlayer::spotifyIdOf),
+            engineTrackId = SongPlayer.currentTrackId,
+        )
         val ready = ZeekSetStore.tracks.toList()
             .takeIf { ZeekSetStore.contextTrackId == currentId && currentId.matches(spotifyId) }
             .orEmpty()
             .filter { it.playable && it.spotifyTrackId.matches(spotifyId) && it.spotifyTrackId != currentId }
         if (ready.isNotEmpty()) {
-            replaceQueue(appContext)
+            replaceQueue(appContext, expectedTrackId = currentId)
             return
         }
         if (!buildInFlight.compareAndSet(false, true)) return
@@ -490,11 +519,26 @@ object ZeekSetActions {
                         Toast.makeText(appContext, R.string.zeek_set_build_failed, Toast.LENGTH_SHORT).show()
                         return@withContext
                     }
+                    val nowLocal = if (LocalPlayer.active.value) LocalPlayer.current()?.takeIf { !it.isRadio && !it.speech } else null
+                    val nowId = resolveCurrentSpotifyId(
+                        localActive = LocalPlayer.active.value && nowLocal != null,
+                        localSpotifyId = nowLocal?.let(LocalPlayer::spotifyIdOf),
+                        engineTrackId = SongPlayer.currentTrackId,
+                    )
+                    val sameTrack = if (local != null) {
+                        nowLocal?.id == local.id || nowId == seedId
+                    } else {
+                        nowId.isBlank() || nowId == seedId
+                    }
+                    if (!sameTrack) {
+                        Toast.makeText(appContext, R.string.zeek_track_changed_retry, Toast.LENGTH_SHORT).show()
+                        return@withContext
+                    }
                     val savedFeedback = ZeekFeedbackStore(appContext).snapshot()
                     ZeekSetStore.beginSession(seedId, songs, savedFeedback)
                     ZeekSetStore.replaceReasonTags(tagsMap)
                     ZeekSetStore.replace(songs, forTrackId = seedId)
-                    replaceQueue(appContext)
+                    replaceQueue(appContext, expectedTrackId = seedId)
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -509,13 +553,17 @@ object ZeekSetActions {
         }
     }
 
-    fun replaceQueue(context: Context) {
+    fun replaceQueue(context: Context, expectedTrackId: String? = null) {
         val appContext = context.applicationContext
         val wasActive = ZeekSetStore.active.value
         val sessionGeneration = ZeekSetStore.generation()
-        val currentId = SongPlayer.currentTrackId.ifBlank {
-            LocalPlayer.current()?.let(LocalPlayer::spotifyIdOf).orEmpty()
-        }
+        val localActive = LocalPlayer.active.value
+        val currentLocal = if (localActive) LocalPlayer.current() else null
+        val currentId = expectedTrackId?.takeIf { it.matches(spotifyId) } ?: resolveCurrentSpotifyId(
+            localActive = localActive && currentLocal != null,
+            localSpotifyId = currentLocal?.let(LocalPlayer::spotifyIdOf),
+            engineTrackId = SongPlayer.currentTrackId,
+        )
         val set = ZeekSetStore.tracks.toList()
             .takeIf { ZeekSetStore.contextTrackId == currentId }
             .orEmpty()
@@ -528,10 +576,11 @@ object ZeekSetActions {
         }
         val expectedIds = set.mapTo(linkedSetOf()) { it.spotifyTrackId }
         // Skip redundant queue writes when the exact same DJ set is already live and ordered.
-        val liveUpcomingIds = (SongPlayer.engineQueue.value.queued + SongPlayer.engineQueue.value.nextUp)
+        val liveQueuedIds = SongPlayer.engineQueue.value.queued
             .map { it.song.spotifyTrackId }
             .filter { it.matches(spotifyId) }
-        if (wasActive && liveUpcomingIds.take(set.size) == set.map { it.spotifyTrackId }) {
+        if (isSameSetAlreadyQueued(wasActive = wasActive, expectedIds = expectedIds.toList(), queuedIds = liveQueuedIds)) {
+            Toast.makeText(appContext, R.string.zeek_set_already_next, Toast.LENGTH_SHORT).show()
             return
         }
         if (!queueInFlight.compareAndSet(false, true)) {

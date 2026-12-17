@@ -78,4 +78,38 @@ class ZeekDjStateTest {
         assertFalse(ZeekSetStore.shouldRefetchForVibe(DjVibe.ASCEND))
         assertFalse(ZeekSetStore.shouldRefetchForVibe(DjVibe.DESCEND))
     }
+
+    @Test fun resolveCurrentSpotifyIdPrefersLocalTrackWhenLocalPlayerIsActive() {
+        val localId = "2CGNAOSuO1MEFCbBRgUzjd"
+        val staleSpotifyId = "0VjIjW4GlUZAMYd2vXMi3b"
+        assertEquals(
+            localId,
+            ZeekSetActions.resolveCurrentSpotifyId(localActive = true, localSpotifyId = localId, engineTrackId = staleSpotifyId),
+        )
+        assertEquals(
+            staleSpotifyId,
+            ZeekSetActions.resolveCurrentSpotifyId(localActive = true, localSpotifyId = "", engineTrackId = staleSpotifyId),
+        )
+        assertEquals(
+            staleSpotifyId,
+            ZeekSetActions.resolveCurrentSpotifyId(localActive = false, localSpotifyId = localId, engineTrackId = staleSpotifyId),
+        )
+        assertEquals(
+            "",
+            ZeekSetActions.resolveCurrentSpotifyId(localActive = true, localSpotifyId = "local:123", engineTrackId = "bad"),
+        )
+    }
+
+    @Test fun upcomingDjCountIgnoresHiddenPlaylistTailInStandaloneMode() {
+        assertEquals(6, ZeekSetActions.upcomingDjCount(standalone = true, queuedCount = 6, nextUpCount = 19))
+        assertEquals(25, ZeekSetActions.upcomingDjCount(standalone = false, queuedCount = 6, nextUpCount = 19))
+    }
+
+    @Test fun isSameSetAlreadyQueuedChecksActiveAndOrderedQueuePrefix() {
+        val expected = listOf("2CGNAOSuO1MEFCbBRgUzjd", "0VjIjW4GlUZAMYd2vXMi3b")
+        assertTrue(ZeekSetActions.isSameSetAlreadyQueued(wasActive = true, expectedIds = expected, queuedIds = expected + "4uLU6hMCjMI75M1A2tKUQC"))
+        assertFalse(ZeekSetActions.isSameSetAlreadyQueued(wasActive = false, expectedIds = expected, queuedIds = expected))
+        assertFalse(ZeekSetActions.isSameSetAlreadyQueued(wasActive = true, expectedIds = expected, queuedIds = expected.reversed()))
+        assertFalse(ZeekSetActions.isSameSetAlreadyQueued(wasActive = true, expectedIds = emptyList(), queuedIds = expected))
+    }
 }

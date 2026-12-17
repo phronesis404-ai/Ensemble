@@ -1911,19 +1911,23 @@ object LocalPlayer {
     /** "Clear queue": the songs the user queued go; the list's own stay. */
     fun clearQueued() {
         val p = exo ?: return
-        for (i in tracks.indices.reversed()) if (i > p.currentMediaItemIndex && tracks[i] in queued) {
+        val cur = p.currentMediaItemIndex
+        if (cur < 0) return
+        for (i in tracks.indices.reversed()) if (i > cur && tracks[i] in queued) {
             p.removeMediaItem(i); queued -= tracks.removeAt(i)
         }
         prefetchNext(p)
         publish()
     }
 
-    /** Clears the active playlist/album source label when entering standalone DJ Mode. */
+    /** Clears the active playlist/album source label and background radio when entering standalone DJ Mode. */
     fun clearContext() {
         listName = ""
         listUri = ""
         radioName = ""
         radioSongs.clear()
+        continues = false
+        forgetRadio()
     }
 
     fun remove(index: Int) {

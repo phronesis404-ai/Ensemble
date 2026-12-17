@@ -133,9 +133,11 @@ class ZeekViewModel : ViewModel() {
     fun syncCurrent(): PlayingTrack {
         val state = Graph.currentSongState
         val local = if (LocalPlayer.active.value) LocalPlayer.current() else null
-        val currentId = SongPlayer.currentTrackId.takeIf(::isSpotifyId)
-            ?: local?.let(LocalPlayer::spotifyIdOf)?.takeIf(::isSpotifyId)
-            .orEmpty()
+        val currentId = ZeekSetActions.resolveCurrentSpotifyId(
+            localActive = local != null,
+            localSpotifyId = local?.let(LocalPlayer::spotifyIdOf),
+            engineTrackId = SongPlayer.currentTrackId,
+        )
         val engineSong = SongPlayer.engineQueue.value.current
         val listSong = state.queue.value.getOrNull(state.songIndex.value)
         val song = listOfNotNull(engineSong, listSong).firstOrNull { it.spotifyTrackId == currentId }
@@ -333,10 +335,15 @@ class ZeekViewModel : ViewModel() {
             latestCandidates.isNotEmpty() &&
             ZeekSetStore.contextTrackId == playing.id &&
             ZeekSetStore.tracks.isNotEmpty()
-        if (!hasReadySet) SongPlayer.clearPlaybackContext()
+        if (hasReadySet) SongPlayer.clearPlaybackContext()
         val savedFeedback = feedbackStore.snapshot()
         feedback.value = savedFeedback
-        ZeekSetStore.beginSession(playing.id, ZeekSetStore.tracks.toList(), savedFeedback)
+        ZeekSetStore.beginSession(
+            currentTrackId = playing.id,
+            initialTracks = ZeekSetStore.tracks.toList(),
+            persistedFeedback = savedFeedback,
+            enterStandalone = hasReadySet,
+        )
         feedback.value = ZeekSetStore.feedback.value
         if (shouldResume) {
             SongPlayer.play(by = "zeek dj start")
@@ -837,7 +844,7 @@ class ZeekViewModel : ViewModel() {
 
     private companion object {
         const val MAX_CANDIDATES = 60
-        const val QUEUE_CONFIRM_MS = 5_000L
+        const val QUEUE_CONFIRM_MS = 10_000L
         const val VIBE_SHIFT_DEBOUNCE_MS = 450L
         const val STEER_DEBOUNCE_MS = 350L
         const val FAST_TEMPO_CAP_MS = 1_800L

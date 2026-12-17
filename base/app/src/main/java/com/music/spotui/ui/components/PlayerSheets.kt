@@ -656,7 +656,14 @@ fun QueueSheet(contextName: String, onDismiss: () -> Unit) {
                 QueueAction(Icons.Outlined.Timer, stringResource(R.string.np_content_desc_sleep_timer), SongPlayer.sleepEndsAt.value != null, Modifier.weight(1f)) {
                     showTimer = true
                 }
-                QueueAction(Icons.Filled.Equalizer, stringResource(R.string.zeek_queue_action), djActive, Modifier.weight(1f)) {
+                QueueAction(
+                    Icons.Filled.Equalizer,
+                    stringResource(R.string.zeek_queue_action),
+                    djActive,
+                    Modifier.weight(1f),
+                    busy = com.music.spotui.zeek.ZeekSetActions.building.value ||
+                        com.music.spotui.zeek.ZeekSetActions.queuing.value,
+                ) {
                     com.music.spotui.zeek.ZeekSetActions.buildOrReplaceQueue(Graph.app)
                 }
             }
@@ -1118,16 +1125,31 @@ private fun QueueSheetRow(
 }
 
 @Composable
-private fun QueueAction(icon: ImageVector, label: String, active: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun QueueAction(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    modifier: Modifier,
+    busy: Boolean = false,
+    onClick: () -> Unit,
+) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))
             .background(tone(0xFF3E3E3E))
-            .clickable(onClick = onClick)
+            .clickable(enabled = !busy, onClick = onClick)
             .padding(vertical = 10.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = if (active) Green else AppText, modifier = Modifier.size(26.dp))
+        if (busy) {
+            androidx.compose.material3.CircularProgressIndicator(
+                color = if (active) Green else AppText,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(22.dp),
+            )
+        } else {
+            Icon(icon, contentDescription = null, tint = if (active) Green else AppText, modifier = Modifier.size(26.dp))
+        }
         Spacer(Modifier.height(4.dp))
         Text(label, color = if (active) Green else AppText, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }

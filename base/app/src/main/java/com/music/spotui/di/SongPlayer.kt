@@ -3737,7 +3737,6 @@ object SongPlayer {
         Haptics.confirm()
         scope.launch {
             val local = LocalPlayer.active.value
-            if (replaceExisting && local) withContext(Dispatchers.Main) { LocalPlayer.clearQueued() }
             val rows = songs.filter { it.playable && !it.isUnmatchedLocal }
             val files = if (local && rows.any { it.isDeviceFile })
                 runCatching { com.music.spotui.data.local.LocalMusic.tracks(Graph.app) }.getOrDefault(emptyList()).associateBy { com.music.spotui.data.local.LocalFileMatch.key(it) }
@@ -3753,6 +3752,9 @@ object SongPlayer {
                 }
                 val own = if (local && !s.url.startsWith("episode:") && !s.url.startsWith("chapter:")) com.music.spotui.extensions.ExtensionAudio.queueTrack(s) else null
                 if (own != null) toLocal += own else toSpotify += uri
+            }
+            if (replaceExisting && local && (toLocal.isNotEmpty() || toSpotify.isNotEmpty())) {
+                withContext(Dispatchers.Main) { LocalPlayer.clearQueued() }
             }
             val spotifyAdded = if (toSpotify.isNotEmpty()) {
                 val batches = toSpotify.chunked(QUEUE_BATCH)
@@ -4188,6 +4190,21 @@ object SongPlayer {
     }
 
     /**
+     * Re-publishes the visible queue after a mode switch (for example, restoring "Next up" once
+     * standalone DJ Mode turns off) without waiting for the next track change.
+     */
+    internal fun refreshQueueDisplay() {
+        main.post {
+            if (!acceptsSessionUpdates()) return@post
+            if (LocalPlayer.active.value) {
+                LocalPlayer.refreshPublishedState()
+            } else {
+                applyQueue(api.player.queue.value ?: apiQueue)
+            }
+        }
+    }
+
+    /**
      * The local player's queue: [upcoming] are the songs after [current], with their list index as
      * uid; its first [queuedCount] are the ones the user queued ("Next in queue"), the rest the list's.
      */
@@ -4199,7 +4216,12 @@ object SongPlayer {
                 return@post
             }
             val items = upcoming.map { (i, t) -> QueueItem(localSong(t), "local:${t.id}", i.toString(), LOCAL) }
-            val nextQueue = EngineQueue(current = localSong(current), queued = items.take(queuedCount), nextUp = items.drop(queuedCount))
+            val djStandalone = com.music.spotui.zeek.ZeekSetStore.standaloneContext.value
+            val nextQueue = EngineQueue(
+                current = localSong(current),
+                queued = items.take(queuedCount),
+                nextUp = if (djStandalone) emptyList() else items.drop(queuedCount),
+            )
             if (nextQueue != _queue.value) _queue.value = nextQueue
         }
     }

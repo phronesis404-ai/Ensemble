@@ -45,7 +45,6 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
@@ -394,9 +393,6 @@ fun ImmersiveQueuePanel(modifier: Modifier = Modifier, contentPadding: PaddingVa
                         }
                     }
                 },
-                djActive = com.music.spotui.zeek.ZeekSetStore.active.value,
-                djBusy = com.music.spotui.zeek.ZeekSetActions.building.value,
-                onDj = { com.music.spotui.zeek.ZeekSetActions.buildOrReplaceQueue(context) },
             )
         }
         item(key = "rec-provider") {
@@ -665,9 +661,6 @@ private fun QueueHeader(
     onRepeat: () -> Unit,
     onSaveAsPlaylist: (() -> Unit)? = null,
     onSurpriseMe: (() -> Unit)? = null,
-    djActive: Boolean = false,
-    djBusy: Boolean = false,
-    onDj: (() -> Unit)? = null,
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
@@ -681,10 +674,6 @@ private fun QueueHeader(
         }
         if (onSaveAsPlaylist != null) {
             QueueToggle(Icons.AutoMirrored.Rounded.PlaylistAdd, stringResource(R.string.save_queue_as_playlist), false, onSaveAsPlaylist)
-            Spacer(Modifier.width(8.dp))
-        }
-        if (onDj != null) {
-            QueueToggle(Icons.Rounded.GraphicEq, stringResource(R.string.zeek_queue_action), djActive, onDj, busy = djBusy)
             Spacer(Modifier.width(8.dp))
         }
         QueueToggle(Icons.Rounded.Shuffle, stringResource(R.string.immersive_queue_shuffle), shuffle, onShuffle)
@@ -705,7 +694,6 @@ private fun QueueToggle(
     description: String,
     on: Boolean,
     onClick: () -> Unit,
-    busy: Boolean = false,
 ) {
     Box(
         contentAlignment = Alignment.Center,
@@ -713,17 +701,9 @@ private fun QueueToggle(
             .size(36.dp)
             .clip(CircleShape)
             .background(if (on) Color.White else Color.White.copy(alpha = 0.14f))
-            .clickable(enabled = !busy, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
     ) {
-        if (busy) {
-            androidx.compose.material3.CircularProgressIndicator(
-                color = if (on) Color.Black else Color.White,
-                strokeWidth = 2.dp,
-                modifier = Modifier.size(16.dp),
-            )
-        } else {
-            Icon(icon, contentDescription = description, tint = if (on) Color.Black else Color.White, modifier = Modifier.size(20.dp))
-        }
+        Icon(icon, contentDescription = description, tint = if (on) Color.Black else Color.White, modifier = Modifier.size(20.dp))
     }
 }
 
