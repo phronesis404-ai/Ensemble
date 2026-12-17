@@ -451,7 +451,7 @@ private fun ImmersiveContextContent(
     fun onPlay() = when {
         selectedGenre != null && playedGenre != selectedGenre && playTracks.isNotEmpty() -> playGenreSong(if (shuffle) playTracks.random() else sort.apply(playTracks).first())
         isThisContext && playing -> SongPlayer.pause()
-        isThisContext -> SongPlayer.play()
+        isThisContext -> { SongPlayer.stopAutoModes(); SongPlayer.play() }
         playTracks.isNotEmpty() && SmartShuffle.on.value == p.uri -> vm.playSmart(p, null)
         playTracks.isNotEmpty() -> playGenreSong(if (shuffle) playTracks.random() else sort.apply(playTracks).first())
         else -> Unit
@@ -734,7 +734,7 @@ private fun ImmersiveContextContent(
                             imageUrl = item.artUri,
                             round = false,
                             playing = LocalPlayer.active.value && np.uri == "local:${track.id}",
-                            onClick = { LocalPlayer.play(additions.map { it.toTrack() }, index, context = p.name, continues = true) },
+                            onClick = { SongPlayer.stopAutoModes(); LocalPlayer.play(additions.map { it.toTrack() }, index, context = p.name, continues = true) },
                             trailing = {
                                 Icon(
                                     Icons.Rounded.Close,

@@ -1407,6 +1407,16 @@ object SongPlayer {
      * [alone]: no list at all, not even the one that registered the track (a search hit), so
      * Spotify goes on with its own autoplay of related songs instead of, say, Liked Songs.
      */
+    /** Deactivates Zeek DJ Mode and YouRadio so explicit playlist/album playback takes over cleanly. */
+    fun stopAutoModes() {
+        AutoModeGuard.stopIfActive(
+            djActive = com.music.spotui.zeek.ZeekSetStore.active.value,
+            radioActive = com.music.spotui.youradio.YouRadioController.state.value.active,
+            stopDj = { com.music.spotui.zeek.ZeekSetStore.setActive(false) },
+            stopRadio = { com.music.spotui.youradio.YouRadioController.stopRadio() },
+        )
+    }
+
     fun playSong(
         song: String, context: Context? = null, contextUri: String? = null, order: List<String>? = null, positionMs: Long? = null,
         songs: List<SongsModel>? = null, askExtensions: Boolean = true, alone: Boolean = false,
@@ -1414,6 +1424,9 @@ object SongPlayer {
     ) {
         userActed()
         MixedPlaylistQueue.clear()
+        if (AutoModeGuard.shouldStopForPlaySong(contextUri, alone)) {
+            stopAutoModes()
+        }
         // A song of another provider (the catalog's): played as its Spotify recording once found, alone.
         val catalogSong = song.startsWith(com.music.spotui.data.catalog.CatalogRuntime.PLAY_PREFIX)
         val spoken = song.startsWith("episode:") || song.startsWith("chapter:")
