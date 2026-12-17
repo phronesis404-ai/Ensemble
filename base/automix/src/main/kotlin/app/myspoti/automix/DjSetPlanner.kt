@@ -313,6 +313,8 @@ object DjSetPlanner {
         allowHalfDouble: Boolean = true,
         customVibe: DjVibeSpec? = null,
         discoveryBias: Double = 0.0,
+        jitter: Double = 0.0,
+        random: kotlin.random.Random? = null,
     ): List<DjRecommendation> {
         val targetEnergy = customVibe?.energyAt(modeProgress) ?: vibe.energyAt(modeProgress)
         val targetBpm = customVibe?.bpmAt(modeProgress) ?: vibe.bpmAt(modeProgress)
@@ -426,15 +428,15 @@ object DjSetPlanner {
 
             candidate.artistAffinity?.let { affinity ->
                 val adjustedAffinity = if (effectiveBias > 0.0) 1.0 - affinity * effectiveBias.coerceAtMost(1.0) else affinity
-                val affinityWeight = ((if (mixItUp) 0.04 else 0.10) * (1.0 - effectiveBias * 0.6)).coerceIn(0.02, 0.18)
+                // Keep meaningful weight when steering more obscure so deeper cuts actually rise.
+                val affinityWeight = when {
+                    effectiveBias >= 0.15 -> 0.14
+                    mixItUp -> 0.05
+                    else -> 0.10
+                }
                 parts += adjustedAffinity.coerceIn(0.0, 1.0) to affinityWeight
                 if (effectiveBias >= 0.25 && affinity < 0.45) reasons += "deeper cut discovery"
                 else if (affinity >= 0.65) reasons += "artist connection"
-            }
-            val currentArtists = current?.artistIds.orEmpty()
-            if (currentArtists.isNotEmpty() && candidate.artistIds.isNotEmpty()) {
-                val overlap = currentArtists.intersect(candidate.artistIds).size.toDouble() / currentArtists.union(candidate.artistIds).size
-                parts += overlap to 0.08
             }
             val currentGenres = current?.genres.orEmpty().map(::normalizeGenre).filter(String::isNotEmpty).toSet()
             val candidateGenres = candidate.genres.map(::normalizeGenre).filter(String::isNotEmpty).toSet()
@@ -468,8 +470,8 @@ object DjSetPlanner {
                 if (vibeAligned && overlap >= 0.5) reasons += "shares a genre with what's playing"
             }
 
-            feedbackFit(setOf(candidate.id), feedback.likedTracks, feedback.dislikedTracks)?.let { parts += it to 0.22 }
-            feedbackFit(candidate.artistIds, feedback.likedArtists, feedback.dislikedArtists)?.let { parts += it to 0.12 }
+            feedbackFit(setOf(candidate.id), feedback.likedTracks, feedback.dislikedTracks)?.let { parts += it to 0.16 }
+            feedbackFit(candidate.artistIds, feedback.likedArtists, feedback.dislikedArtists)?.let { parts += it to 0.08 }
             feedbackFit(candidateGenres, feedback.likedGenres.map(::normalizeGenre).toSet(), feedback.dislikedGenres.map(::normalizeGenre).toSet())?.let { parts += it to 0.10 }
             if (candidate.id in feedback.likedTracks) reasons += "you've liked this track before"
             if (candidate.artistIds.any { it in feedback.dislikedArtists }) reasons += "artist feedback applied"
@@ -491,7 +493,8 @@ object DjSetPlanner {
             } else 0.0
             if (recentArtistPenalty > OLDER_ARTIST_PENALTY) reasons += "variety: artist heard recently"
             if (albumPenalty > 0.0) reasons += "variety: same album"
-            val score = (baseScore - recentArtistPenalty - albumPenalty - stepJumpPenalty - energyJumpPenalty).coerceIn(0.0, 1.0)
+            val noise = if (random != null && jitter > 0.0) (random.nextDouble() - 0.5) * jitter else 0.0
+            val score = (baseScore - recentArtistPenalty - albumPenalty - stepJumpPenalty - energyJumpPenalty + noise).coerceIn(0.0, 1.0)
             if (candidate.source == DjTrackSource.SPOTIFY_STREAM) {
                 reasons += "Spotify audio is not locally analyzed; playback will hand off normally"
             }

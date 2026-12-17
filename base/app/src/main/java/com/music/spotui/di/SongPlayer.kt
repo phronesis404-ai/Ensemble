@@ -618,6 +618,9 @@ object SongPlayer {
     internal fun songOf(n: app.myspoti.api.NowPlaying): SongsModel {
         val id = trackIdOf(n.uri)
         val artists = n.artists.joinToString(", ") { it.name }
+        val artistIds = n.artists.mapNotNull { ref ->
+            ref.uri.substringAfterLast(':').takeIf { it.length == 22 }
+        }
         return SongsModel(
             id = songIdFor(id, n.uri),
             title = n.name,
@@ -629,6 +632,7 @@ object SongPlayer {
             explicit = n.explicit,
             durationMs = n.durationMs.toInt(),
             albumId = n.album?.uri?.substringAfterLast(':').orEmpty(),
+            artistIds = artistIds,
         )
     }
 
@@ -1162,6 +1166,9 @@ object SongPlayer {
                         durationMs = durMs,
                         wasSkipped = wasSkipped,
                     )
+                    if (wasSkipped) {
+                        com.music.spotui.zeek.ZeekSetStore.recordEarlySkip(listenKey, s)
+                    }
                 }
             }
             listenKey = key; listenSong = song; listenSource = source; listenPlayedMs = 0
@@ -4110,7 +4117,9 @@ object SongPlayer {
             AccountSync.onLocal(t, isPlaying, pos, dur)
             val source = if (t.uri.scheme == "file") com.music.spotui.data.local.ListenHistory.Source.DOWNLOAD
                 else com.music.spotui.data.local.ListenHistory.Source.LOCAL
-            trackListen("local:${t.id}", song, source, isPlaying)
+            // Preserve the canonical Spotify id when known so Zeek's listen cooldown sees extension/download plays.
+            val listenKey = if (trackId.isNotBlank()) SPOTIFY_TRACK_PREFIX + trackId else "local:${t.id}"
+            trackListen(listenKey, song, source, isPlaying)
             // An extension's stream or a download (it has a Spotify id): kept to come back to at launch.
             if (likeUri != null) {
                 val needQueueSnapshot = songChanged || lastTrackPrefs().getString("uri", "") != likeUri

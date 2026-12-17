@@ -43,13 +43,12 @@ class ZeekPoolTest {
 
     @Test fun keepsUnknownTempoTracksWhileFilteringOutOfRangeTempos() {
         val prev = stream("prev", externalBpm = 120.0)
-        val in1 = stream("in1", externalBpm = 122.0)
-        val in2 = stream("in2", externalBpm = 116.0)
+        val matches = (1..MIN_TEMPO_MATCHES).map { i -> stream("in$i", externalBpm = 118.0 + (i % 5)) }
         val far = stream("far", externalBpm = 88.0)
         val unknown = stream("unknown", externalBpm = null)
 
         val pool = djPool(
-            candidates = listOf(in1, in2, far, unknown),
+            candidates = matches + listOf(far, unknown),
             previous = prev,
             artistUse = emptyMap(),
             tempoEnabled = true,
@@ -57,35 +56,51 @@ class ZeekPoolTest {
             halfDouble = false,
         )
 
-        assertEquals(listOf("in1", "in2", "unknown"), pool.map { it.id })
+        assertEquals(matches.map { it.id } + "unknown", pool.map { it.id })
     }
 
-    @Test fun respectsHalfDoubleToggleInPoolFilter() {
+    @Test fun respectsHalfDoubleToggleAndStepsOutwardBeforeRelaxing() {
         val prev = stream("prev", externalBpm = 140.0)
-        val exact = stream("exact", externalBpm = 138.0)
-        val half = stream("half", externalBpm = 70.0)
+        val exact = (1..3).map { i -> stream("exact$i", externalBpm = 138.0 + i) }
+        val half = (1..3).map { i -> stream("half$i", externalBpm = 69.0 + i) }
         val far = stream("far", externalBpm = 95.0)
 
         val withHalf = djPool(
-            candidates = listOf(exact, half, far),
+            candidates = exact + half + listOf(far),
             previous = prev,
             artistUse = emptyMap(),
             tempoEnabled = true,
             range = TempoRange.NORMAL,
             halfDouble = true,
         )
-        assertEquals(listOf("exact", "half"), withHalf.map { it.id })
+        assertEquals((exact + half).map { it.id }, withHalf.map { it.id })
 
-        // Without half/double time only one track matches (< MIN_TEMPO_MATCHES), so the pool relaxes.
+        // Without half/double time only 3 tracks match (< MIN_TEMPO_MATCHES), so the pool relaxes.
         val withoutHalf = djPool(
-            candidates = listOf(exact, half, far),
+            candidates = exact + half + listOf(far),
             previous = prev,
             artistUse = emptyMap(),
             tempoEnabled = true,
             range = TempoRange.NORMAL,
             halfDouble = false,
         )
-        assertEquals(listOf("exact", "half", "far"), withoutHalf.map { it.id })
+        assertEquals((exact + half + listOf(far)).map { it.id }, withoutHalf.map { it.id })
+    }
+
+    @Test fun fallsBackToNormalizedArtistNameWhenIdsMissing() {
+        val prev = stream("prev", artists = emptySet()).copy(artist = "Daft Punk")
+        val sameArtist = stream("same", artists = emptySet()).copy(artist = "Daft Punk feat. Pharrell")
+        val other = stream("other", artists = emptySet()).copy(artist = "Justice")
+
+        val pool = djPool(
+            candidates = listOf(sameArtist, other),
+            previous = prev,
+            artistUse = mapOf("name:daft punk" to MAX_PER_ARTIST),
+            tempoEnabled = false,
+            range = TempoRange.NORMAL,
+            halfDouble = true,
+        )
+        assertEquals(listOf("other"), pool.map { it.id })
     }
 
     @Test fun disablesTempoFilteringWhenTempoMatchingIsOff() {

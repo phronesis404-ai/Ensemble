@@ -151,4 +151,60 @@ class ZeekDjStateTest {
         assertEquals(3, rotateRelatedArtistsStart(relatedSize = 10, mixRound = 1, perMix = 3))
         assertEquals(6, rotateRelatedArtistsStart(relatedSize = 10, mixRound = 2, perMix = 3))
     }
+
+    @Test fun chooseMixPoolReleasesOldestSuggestionsGradually() {
+        val base = listOf("fresh1", "fresh2", "newest", "middle", "oldest")
+        // suggestedOrdered is newest-first; targetSize=3 keeps fresh1/fresh2 + ONLY oldest (not newest/middle).
+        val chosen = chooseMixPool(
+            basePool = base,
+            idOf = { it },
+            suggestedOrdered = listOf("newest", "middle", "oldest"),
+            previousMixIds = emptySet(),
+            targetSize = 3,
+        )
+        assertEquals(listOf("fresh1", "fresh2", "oldest"), chosen)
+    }
+
+    @Test fun interleaveBySourceBalancesAllSourcesRoundRobin() {
+        val out = interleaveBySource(listOf("a1", "a2", "a3"), listOf("b1", "b2"), listOf("c1"))
+        assertEquals(listOf("a1", "b1", "c1", "a2", "b2", "a3"), out)
+    }
+
+    @Test fun recentHistoryMatchesIncludesLocalEntriesBySignature() {
+        val listens = listOf(
+            com.music.spotui.data.local.ListenHistory.Listen(
+                atMs = 1L,
+                key = "local:42",
+                title = "Midnight City (Remastered)",
+                artist = "M83 feat. Someone",
+                album = "",
+                cover = "",
+                playedMs = 45_000L,
+                source = com.music.spotui.data.local.ListenHistory.Source.DOWNLOAD,
+            ),
+            com.music.spotui.data.local.ListenHistory.Listen(
+                atMs = 2L,
+                key = "spotify:track:2CGNAOSuO1MEFCbBRgUzjd",
+                title = "Blinding Lights",
+                artist = "The Weeknd",
+                album = "",
+                cover = "",
+                playedMs = 60_000L,
+                source = com.music.spotui.data.local.ListenHistory.Source.SPOTIFY,
+            ),
+        )
+        val (ids, sigs) = ZeekSetStore.recentHistoryMatches(listens)
+        assertTrue("2CGNAOSuO1MEFCbBRgUzjd" in ids)
+        assertTrue(trackSignature("Midnight City", "M83") in sigs)
+    }
+
+    @Test fun pickWeightedCandidateRespectsDeterministicFallbackAndBand() {
+        val items = listOf("a" to 0.90, "b" to 0.88, "far" to 0.40)
+        assertEquals("a", pickWeightedCandidate(items, { it.second }, spread = 0.0, random = kotlin.random.Random(1))?.first)
+        val picks = (1..40).mapNotNull { seed ->
+            pickWeightedCandidate(items, { it.second }, spread = 0.08, random = kotlin.random.Random(seed))?.first
+        }.toSet()
+        assertTrue("a" in picks && "b" in picks)
+        assertFalse("far" in picks)
+    }
 }

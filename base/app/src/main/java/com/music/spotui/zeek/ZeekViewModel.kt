@@ -148,7 +148,12 @@ class ZeekViewModel : ViewModel() {
         val analysis = local?.let { com.music.spotui.automix.AutoMix.analysis(it.uri) }
         val id = currentId.ifBlank { song?.spotifyTrackId.orEmpty() }
         val cachedMeta = local?.let { com.music.spotui.data.local.TrackIdentityResolver.cached(it.uri.toString()) }
-        val resolvedArtists = song?.artistIds?.takeIf { it.isNotEmpty() } ?: cachedMeta?.artistIds.orEmpty()
+        val resolvedArtists = listOfNotNull(
+            engineSong?.artistIds?.takeIf { it.isNotEmpty() },
+            listSong?.artistIds?.takeIf { it.isNotEmpty() },
+            ZeekSetStore.artistIdsFor(id).takeIf { it.isNotEmpty() },
+            cachedMeta?.artistIds?.takeIf { it.isNotEmpty() },
+        ).firstOrNull().orEmpty()
         // A looked-up tempo belongs to the track it was found for; keep it while that track plays.
         val prior = current.value.takeIf { it.id == id && id.isNotBlank() }
         return PlayingTrack(
@@ -269,8 +274,21 @@ class ZeekViewModel : ViewModel() {
         steerJob?.cancel()
         steerJob = viewModelScope.launch {
             delay(STEER_DEBOUNCE_MS)
-            rerankAsync {
-                if (ZeekSetStore.active.value && suggestions.isNotEmpty()) ZeekSetActions.replaceQueue(appContext)
+            val bias = ZeekSetStore.discoveryBias.value
+            if (kotlin.math.abs(bias) >= 0.15) {
+                // Steering strongly obscure or familiar actually fetches fresh material instead of only re-sorting.
+                refresh(
+                    mixItUp = false,
+                    requeueInContext = appContext.takeIf { ZeekSetStore.active.value },
+                    vibeShift = true,
+                    preserveExisting = suggestions.isNotEmpty(),
+                    fast = true,
+                    statusText = if (bias > 0) "Digging deeper cuts…" else "Finding familiar favorites…",
+                )
+            } else {
+                rerankAsync {
+                    if (ZeekSetStore.active.value && suggestions.isNotEmpty()) ZeekSetActions.replaceQueue(appContext)
+                }
             }
         }
     }
@@ -501,8 +519,23 @@ class ZeekViewModel : ViewModel() {
                 val discoveryBias = ZeekSetStore.discoveryBias.value
                 val currentSource = if (playing.bpm != null || playing.key != null) DjTrackSource.LOCAL_AUDIO else DjTrackSource.SPOTIFY_STREAM
                 val queuedIds = queuedTrackIds()
-                val extraSeeds = if (mixItUp || vibeShift) {
-                    val liked = activeFeedback.likedTracks.filter { it != playing.id && isSpotifyId(it) }
+                val (recentIds, recentSigs) = ZeekSetStore.recentHistoryMatches(ListenHistory.all(), limit = 120)
+                val hardExclude = buildSet {
+                    add(playing.id)
+                    addAll(activeFeedback.dislikedTracks)
+                    addAll(recentIds)
+                    addAll(queuedIds)
+                    addAll(ZeekSetStore.sessionTrackIds())
+                    addAll(ZeekSetStore.earlySkippedTrackIds())
+                }
+                val excludedSigs = buildSet {
+                    trackSignature(playing.title, playing.artist).takeIf(String::isNotBlank)?.let(::add)
+                    addAll(recentSigs)
+                    addAll(ZeekSetStore.earlySkippedSignatures())
+                }
+                val focusGenres = activeCustom?.focusGenres.orEmpty()
+                val extraSeeds = if (mixItUp || vibeShift || kotlin.math.abs(discoveryBias) >= 0.15) {
+                    val liked = feedbackStore.likedTracksOrdered().filter { it != playing.id && isSpotifyId(it) }
                     if (liked.isEmpty()) emptyList() else listOf(liked[Math.floorMod(round, liked.size)])
                 } else emptyList()
 
@@ -521,11 +554,15 @@ class ZeekViewModel : ViewModel() {
                     } else null
                     val discoveryDeferred = async(Dispatchers.IO) {
                         ZeekDiscovery.discover(
-                            playing.id,
-                            playing.artistIds,
-                            round,
+                            trackId = playing.id,
+                            artistIds = playing.artistIds,
+                            mixRound = round,
                             extraSeedTrackIds = extraSeeds,
                             fast = fast,
+                            excludeIds = hardExclude,
+                            excludeSignatures = excludedSigs,
+                            discoveryBias = discoveryBias,
+                            focusGenres = focusGenres,
                         )
                     }
                     tempoDeferred?.await() to discoveryDeferred.await()
@@ -534,26 +571,27 @@ class ZeekViewModel : ViewModel() {
                 if (current.value.id == playing.id) current.value = playingNow
                 val seedGenres = found.firstOrNull()?.seedGenres.orEmpty()
                 currentGenres = seedGenres
+                ZeekSetStore.rememberTrack(playing.id, genres = seedGenres, artistIds = playing.artistIds)
 
                 val gen = ++rankGeneration
                 val (unique, rankedResult) = withContext(Dispatchers.Default) {
-                    val recentIds = recentTrackIds()
-                    val hardExclude = buildSet {
-                        add(playing.id)
-                        addAll(activeFeedback.dislikedTracks)
-                        addAll(recentIds)
-                        addAll(queuedIds)
-                    }
-                    val softExclude = feedbackStore.suggestedTrackIds()
+                    val suggestedOrdered = feedbackStore.suggestedTrackIdsOrdered()
                     val olderArtists = feedbackStore.suggestedArtistIds()
+                    val seenSigs = HashSet<String>(excludedSigs)
                     val basePool = found.asSequence()
-                        .filter { it.song.playable && isSpotifyId(it.song.spotifyTrackId) && it.song.spotifyTrackId !in hardExclude }
+                        .filter { cand ->
+                            val id = cand.song.spotifyTrackId
+                            if (!cand.song.playable || !isSpotifyId(id) || id in hardExclude) return@filter false
+                            val sig = trackSignature(cand.song.title, cand.song.singer)
+                            if (sig.isNotBlank() && !seenSigs.add(sig)) return@filter false
+                            true
+                        }
                         .distinctBy { it.song.spotifyTrackId }
                         .toList()
                     val chosenPool = chooseMixPool(
                         basePool = basePool,
                         idOf = { it.song.spotifyTrackId },
-                        softExclude = softExclude,
+                        suggestedOrdered = suggestedOrdered,
                         previousMixIds = avoidedMixIds,
                         targetSize = ZeekSetStore.MAX_SET_SIZE,
                     )
@@ -568,7 +606,7 @@ class ZeekViewModel : ViewModel() {
                         activeVibe = activeVibe,
                         activeCustom = activeCustom,
                         activeFeedback = activeFeedback,
-                        recentIds = recentIds,
+                        recentIds = hardExclude,
                         olderArtists = olderArtists,
                         mixItUp = round > 0,
                         mixRound = round,
@@ -587,6 +625,9 @@ class ZeekViewModel : ViewModel() {
                 suggestions.clear(); suggestions.addAll(ranked)
                 ZeekSetStore.replace(ranked.map { it.song }, forTrackId = playing.id)
                 feedbackStore.recordSuggested(ranked.map { it.song })
+                ranked.forEach { s ->
+                    ZeekSetStore.rememberTrack(s.song.spotifyTrackId, genres = s.candidate.genres, artistIds = s.song.artistIds)
+                }
                 if (requeueInContext != null && ranked.isNotEmpty()) {
                     ZeekSetActions.replaceQueue(requeueInContext, expectedTrackId = playing.id)
                 }
@@ -766,6 +807,9 @@ class ZeekViewModel : ViewModel() {
         val recentEnergies = mutableListOf<Double>()
         previous.effectiveEnergy?.let(recentEnergies::add)
         val artistUse = HashMap<String, Int>()
+        artistKeysOf(previous).forEach { artistUse[it] = (artistUse[it] ?: 0) + 1 }
+        val rng = kotlin.random.Random(mixRound.toLong() * 31L + playing.id.hashCode())
+        val spread = (0.08 + discoveryBias.coerceAtLeast(0.0) * 0.10 + if (mixItUp) 0.04 else 0.0).coerceIn(0.06, 0.18)
 
         // Pick one track at each point in the set so Ascend/Descend (or custom vibes) ramp gradually.
         repeat(ZeekSetStore.MAX_SET_SIZE) { position ->
@@ -787,12 +831,16 @@ class ZeekViewModel : ViewModel() {
                 customVibe = activeCustom,
                 discoveryBias = discoveryBias,
             )
-            val next = ranked.getOrNull(pickMixRankIndex(ranked.size, position, if (mixItUp) mixRound else 0)) ?: return@repeat
+            val next = if (mixItUp || discoveryBias >= 0.15) {
+                pickWeightedCandidate(ranked, scoreOf = { it.score }, spread = spread, random = rng)
+            } else {
+                ranked.getOrNull(pickMixRankIndex(ranked.size, position, if (mixItUp) mixRound else 0))
+            } ?: return@repeat
             val pair = remaining.firstOrNull { it.second.id == next.track.id } ?: return@repeat
             rankedSet += Suggestion(pair.first, next.track, next.reasons, next.score)
             tagsMap[next.track.id] = compactReasonTags(next.reasons)
             selectedIds += next.track.id
-            next.track.artistIds.forEach { artistUse[it] = (artistUse[it] ?: 0) + 1 }
+            artistKeysOf(next.track).forEach { artistUse[it] = (artistUse[it] ?: 0) + 1 }
             next.track.effectiveEnergy?.let(recentEnergies::add)
             previous = next.track
             remaining.removeAll { it.second.id == next.track.id }
