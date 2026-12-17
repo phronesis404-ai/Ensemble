@@ -28,7 +28,7 @@ internal fun trackSignature(title: String, artist: String): String {
  *  1. an artist already used [MAX_PER_ARTIST] times is left out (falling back to normalized lead
  *     artist name when Spotify artist IDs are missing);
  *  2. with tempo matching on and a known tempo for [previous], step outward from [range] to
- *     [TempoRange.LOOSE] before dropping the gate so a tiny BPM island never traps the DJ.
+ *     [TempoRange.WIDE] before dropping the gate so a tiny BPM island never traps the DJ.
  */
 internal fun djPool(
     candidates: List<DjTrackCandidate>,
@@ -56,7 +56,7 @@ internal fun djPool(
         .takeIf { it.isNotEmpty() } ?: candidates
     val from = previous.tempo
     if (!tempoEnabled || from == null) return varied
-    val steps = if (range == TempoRange.LOOSE) listOf(TempoRange.LOOSE) else listOf(range, TempoRange.LOOSE)
+    val steps = if (range == TempoRange.WIDE) listOf(TempoRange.WIDE) else listOf(range, TempoRange.WIDE)
     for (step in steps) {
         val inRange = varied.filter { c -> c.tempo?.let { step.accepts(from, it, halfDouble) } == true }
         if (inRange.size >= MIN_TEMPO_MATCHES) {
