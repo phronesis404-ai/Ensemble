@@ -24,12 +24,12 @@ internal object BundledExtensions {
     private const val SEEDED_FILE = "bundled_seeded.json"
 
     /**
-     * Seed order matters: each new entry calls [Registry.firstOnInstall], so the last entry ends
-     * up at #1 in Audio & Download source priority (Obsidian #1, Quartz #2, account player below).
+     * Only Quartz stays bundled as a lightweight fallback. Obsidian (`audio.hd.obsidian`) is now
+     * hosted in `phronesis404-ai/ensemble-extensions` as a third-party extension and offered during
+     * setup so it can be updated or removed independently of Ensemble.
      */
     val BUNDLED_IDS: List<String> = listOf(
         "io.github.prakha194.melzo.stream",
-        "audio.hd.obsidian",
     )
 
     private val SeededJson = Json { ignoreUnknownKeys = true }

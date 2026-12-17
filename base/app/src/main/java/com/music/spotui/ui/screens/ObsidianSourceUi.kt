@@ -13,10 +13,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -27,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,9 +48,11 @@ import com.music.spotui.ui.theme.AppAccent
 import com.music.spotui.ui.theme.AppMuted
 import com.music.spotui.ui.theme.AppText
 import com.music.spotui.ui.theme.tone
+import kotlinx.coroutines.launch
 
 /**
- * First-class in-app source card for Obsidian (bundled Hi-Res audio & download engine).
+ * First-class in-app source card for Obsidian (third-party Hi-Res audio & download extension
+ * hosted in `phronesis404-ai/ensemble-extensions`).
  * Shown right inside Settings → Sources and accessible directly from Zeek (DJ Mode).
  */
 @Composable
@@ -54,8 +62,53 @@ internal fun ObsidianInAppSourceCard(
 ) {
     val registry by Extensions.registry.collectAsStateWithLifecycle()
     val session by Extensions.sessionSource.collectAsStateWithLifecycle()
+    val installState by ObsidianSource.installState.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
     val available = remember(registry) { ObsidianSource.isAvailable() }
-    if (!available) return
+
+    val cardTint = androidx.compose.ui.graphics.lerp(tone(0xFF202024), Color(0xFF7C4DFF), 0.10f)
+    if (!available) {
+        Surface(
+            color = cardTint,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(0.75.dp, Color(0xFF9B6BFF).copy(alpha = 0.28f)),
+            modifier = modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "Obsidian · Third-party Extension",
+                    color = look.text,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "Install from ensemble-extensions (SHA-256 verified) to power Zeek DJ audio and Hi-Res streaming.",
+                    color = look.muted,
+                    fontSize = 12.sp,
+                )
+                installState.status?.let { Text(it, color = Color(0xFFB794F6), fontSize = 12.sp) }
+                installState.error?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 12.sp) }
+                Button(
+                    onClick = { scope.launch { ObsidianSource.installFromOfficialRepo() } },
+                    enabled = !installState.installing,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C4DFF), contentColor = Color.White),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (installState.installing) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Installing…", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    } else {
+                        Text(if (installState.error != null) "Retry install" else "Install Obsidian", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+        return
+    }
 
     val enabled = remember(registry) { ObsidianSource.isEnabled() }
     val primary = remember(registry, session) { ObsidianSource.isPrimary() }
@@ -63,7 +116,6 @@ internal fun ObsidianInAppSourceCard(
     val summary = remember(registry, session, preferDj) { ObsidianSource.summaryLine() }
     var showSettings by remember { mutableStateOf(false) }
 
-    val cardTint = androidx.compose.ui.graphics.lerp(tone(0xFF202024), Color(0xFF7C4DFF), 0.10f)
     Surface(
         color = cardTint,
         shape = RoundedCornerShape(14.dp),
@@ -81,7 +133,7 @@ internal fun ObsidianInAppSourceCard(
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "Obsidian · Built-in Source",
+                        "Obsidian · Third-party Source",
                         color = look.text,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -170,6 +222,9 @@ internal fun ObsidianInAppSourceCard(
 @Composable
 fun ObsidianSettingsDialog(onDismiss: () -> Unit) {
     val registry by Extensions.registry.collectAsStateWithLifecycle()
+    val installState by ObsidianSource.installState.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val available = remember(registry) { ObsidianSource.isAvailable() }
     val settings = remember(registry) { ObsidianSource.settings() }
     val grouped = remember(settings) {
         settings.groupBy { ObsidianSource.groupKey(it.key) }
@@ -197,9 +252,32 @@ fun ObsidianSettingsDialog(onDismiss: () -> Unit) {
                     .fillMaxWidth()
                     .heightIn(max = 460.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (settings.isEmpty()) {
+                if (!available) {
+                    Text(
+                        "Obsidian is a third-party extension hosted in phronesis404-ai/ensemble-extensions. Install it to enable Hi-Res streaming and Zeek DJ audio resolution.",
+                        color = AppMuted,
+                        fontSize = 13.sp,
+                    )
+                    installState.status?.let { Text(it, color = Color(0xFFB794F6), fontSize = 12.sp) }
+                    installState.error?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 12.sp) }
+                    Spacer(Modifier.height(4.dp))
+                    Button(
+                        onClick = { scope.launch { ObsidianSource.installFromOfficialRepo() } },
+                        enabled = !installState.installing,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C4DFF), contentColor = Color.White),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (installState.installing) {
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Installing…", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        } else {
+                            Text(if (installState.error != null) "Retry install" else "Install Obsidian", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                } else if (settings.isEmpty()) {
                     Text(
                         "Obsidian is initializing. Try again in a moment.",
                         color = AppMuted,

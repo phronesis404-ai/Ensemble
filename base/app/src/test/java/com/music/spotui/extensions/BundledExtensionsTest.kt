@@ -50,7 +50,7 @@ class BundledExtensionsTest {
     }
 
     @Test
-    fun seedingOrderPlacesObsidianFirstAndQuartzSecond() {
+    fun seedingOrderPlacesQuartzAsDefaultBundledSource() {
         val root = bundledRoot()
         var registry = Registry()
         for (id in BundledExtensions.BUNDLED_IDS) {
@@ -68,23 +68,21 @@ class BundledExtensionsTest {
             registry = registry.put(entry).firstOnInstall(id, manifest)
         }
         assertEquals(
-            listOf("audio.hd.obsidian", "io.github.prakha194.melzo.stream"),
+            listOf("io.github.prakha194.melzo.stream"),
             registry.priority[Action.AUDIO_SOURCE.key],
         )
         assertEquals(
-            listOf("audio.hd.obsidian", "io.github.prakha194.melzo.stream"),
+            listOf("io.github.prakha194.melzo.stream"),
             registry.priority[Action.DOWNLOAD_SOURCE.key],
         )
     }
 
     @Test
-    fun obsidianSettingsAllCategorizeCleanlyForInAppSourceUi() {
-        val manifest = Manifest.parse(File(bundledRoot(), "${ObsidianSource.ID}/manifest.json").readText())
-        assertTrue("Expected Obsidian manifest settings", manifest.settings.isNotEmpty())
-        val allowed = setOf("Playback & Matching", "Providers & Keys", "Cloud Pool & APIs", "Actions")
-        for (setting in manifest.settings) {
-            val group = ObsidianSource.groupKey(setting.key)
-            assertTrue("Unexpected group '$group' for ${setting.key}", group in allowed)
-        }
+    fun obsidianSettingsKeysCategorizeCleanlyForInAppSourceUi() {
+        assertEquals("Playback & Matching", ObsidianSource.groupKey("preferred_quality"))
+        assertEquals("Providers & Keys", ObsidianSource.groupKey("netease_enabled"))
+        assertEquals("Providers & Keys", ObsidianSource.groupKey("tidal_token"))
+        assertEquals("Cloud Pool & APIs", ObsidianSource.groupKey("pool_url"))
+        assertEquals("Actions", ObsidianSource.groupKey("btn_diagnostics"))
     }
 }
