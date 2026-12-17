@@ -36,13 +36,11 @@ class MyspotiApplication : Application() {
         com.music.spotui.zeek.CustomVibeStore.init(this)
         com.music.spotui.zeek.ZeekTimeAware.init(this)
         com.music.spotui.zeek.AppLaunchBridge.registerShortcuts(this)
-        app.ensemble.zeekvoice.ZeekSpeechController.get(
-            context = this,
-            duckCallback = { gain -> com.music.spotui.di.LocalPlayer.setVoiceDuckGain(gain) },
-            shouldRequestAudioFocus = {
-                !(com.music.spotui.di.LocalPlayer.active.value && com.music.spotui.di.LocalPlayer.isPlaying())
-            },
-        )
+        app.ensemble.zeekvoice.ZeekSpeechController.get(this) { gain ->
+            com.music.spotui.di.LocalPlayer.setVoiceDuckGain(gain)
+        }.setShouldRequestAudioFocus {
+            !(com.music.spotui.di.LocalPlayer.active.value && com.music.spotui.di.LocalPlayer.isPlaying())
+        }
         com.music.spotui.zeek.ZeekDjReplenisher.start(this)
         com.music.spotui.youradio.YouRadioController.init(this)
         com.music.spotui.data.local.LocalLibraryBridge.init(this)

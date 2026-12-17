@@ -577,19 +577,17 @@ class ZeekSpeechController private constructor(
         fun get(
             context: Context,
             duckCallback: (Float) -> Unit = NO_OP_DUCK,
-            shouldRequestAudioFocus: (() -> Boolean)? = null,
         ): ZeekSpeechController =
             instance ?: synchronized(this) {
                 instance ?: ZeekSpeechController(
                     context.applicationContext,
                     duckCallback,
-                    shouldRequestAudioFocus ?: { true },
+                    { true },
                 ).also {
                     instance = it
                 }
             }.also { existing ->
                 if (duckCallback !== NO_OP_DUCK) existing.setDuckCallback(duckCallback)
-                if (shouldRequestAudioFocus != null) existing.setShouldRequestAudioFocus(shouldRequestAudioFocus)
             }
 
         fun peek(): ZeekSpeechController? = instance
