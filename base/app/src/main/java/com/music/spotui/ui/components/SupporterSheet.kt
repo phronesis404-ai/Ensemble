@@ -107,6 +107,13 @@ private fun accentName(a: Accent) = when (a) {
     Accent.PURPLE -> R.string.color_purple
     Accent.PINK -> R.string.color_pink
     Accent.ORANGE -> R.string.color_orange
+    Accent.RED -> R.string.color_red
+    Accent.CORAL -> R.string.color_coral
+    Accent.AMBER -> R.string.color_amber
+    Accent.GOLD -> R.string.color_gold
+    Accent.TEAL -> R.string.color_teal
+    Accent.CYAN -> R.string.color_cyan
+    Accent.INDIGO -> R.string.color_indigo
     Accent.ADAPTIVE -> R.string.color_adaptive
 }
 
@@ -117,10 +124,10 @@ private fun iconMark(a: Accent) = when (a) {
     Accent.PURPLE -> R.drawable.ensemble_mark_purple
     Accent.PINK -> R.drawable.ensemble_mark_pink
     Accent.ORANGE -> R.drawable.ensemble_mark_orange
-    Accent.ADAPTIVE -> R.drawable.ensemble_mark_green
+    else -> R.drawable.ensemble_mark_green
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SupporterSheet(onDismiss: () -> Unit) {
     val context = LocalContext.current
@@ -259,7 +266,10 @@ fun SupporterSheet(onDismiss: () -> Unit) {
 
             if (state?.perks == true) {
                 Text(stringResource(R.string.supporter_accent), color = AppText, fontSize = 16.sp, modifier = Modifier.padding(top = 22.dp, bottom = 10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     for (a in Accent.entries) {
                         val selected = SupportReminder.accentOf(LookPref.look) == a
                         val name = stringResource(accentName(a))

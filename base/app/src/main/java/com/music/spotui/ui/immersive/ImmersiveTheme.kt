@@ -35,16 +35,25 @@ object Immersive {
     val TextSecondary = Color.White.copy(alpha = 0.60f)
     val TextTertiary = Color.White.copy(alpha = 0.38f)
     var trackAccent by mutableStateOf<Color?>(null)
+    /** Real swatches extracted straight from the playing cover art (empty until a cover decodes). */
+    var detectedCoverColors by mutableStateOf<List<Color>>(emptyList())
+    /** Uppercase `#RRGGBB` representation of the live cover accent, when one is detected. */
+    val trackAccentHex: String? get() = trackAccent?.let(com.music.spotui.data.api.SupportReminder::formatHex)
 
+    /**
+     * Picks the live accent colour from the playing cover's extracted swatches while preserving
+     * the cover's actual hue and saturation (only clamping extreme lightness so controls stay
+     * legible against OLED black).
+     */
     fun accentFromPalette(colors: List<Color>): Color? {
+        if (colors.isEmpty()) return null
         val best = colors
-            .filter { maxOf(it.red, it.green, it.blue) - minOf(it.red, it.green, it.blue) >= 0.06f }
+            .filter { maxOf(it.red, it.green, it.blue) - minOf(it.red, it.green, it.blue) >= 0.08f }
             .maxByOrNull { maxOf(it.red, it.green, it.blue) - minOf(it.red, it.green, it.blue) }
-            ?: return null
+            ?: colors.first()
         val hsl = FloatArray(3)
         ColorUtils.colorToHSL(best.toArgb(), hsl)
-        hsl[1] = (hsl[1] * 1.4f).coerceIn(0.62f, 0.92f)
-        hsl[2] = hsl[2].coerceIn(0.58f, 0.70f)
+        hsl[2] = hsl[2].coerceIn(0.42f, 0.80f)
         return Color(ColorUtils.HSLToColor(hsl))
     }
 
@@ -54,6 +63,7 @@ object Immersive {
                 selected = if (immersiveAccentChosen) immersiveAccent else com.music.spotui.data.api.SupportReminder.Accent.ADAPTIVE,
                 trackAccent = trackAccent,
                 fallback = Color(0xFFFF4F7B),
+                customColor = immersiveCustomHex?.let(::parseHexColor),
             )
         }
     val GlassFill = Color(0xFF222228).copy(alpha = 0.72f)

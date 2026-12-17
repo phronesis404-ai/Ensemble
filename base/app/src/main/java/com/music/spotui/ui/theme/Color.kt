@@ -13,10 +13,13 @@ val GridBackground: Color get() = com.music.spotui.extensions.ExtensionLook.colo
 val AppPalette: Color get() = AppAccent
 val AppAccent: Color get() =
     com.music.spotui.extensions.ExtensionLook.color(app.myspoti.extensions.UiStyle.ACCENT)
-        ?: if (com.music.spotui.data.api.SupportReminder.accentOf(com.music.spotui.data.preferences.LookPref.look).isAdaptive) {
-            com.music.spotui.data.api.SupportReminder.accentColor
-        } else {
-            com.music.spotui.data.preferences.DynamicColorPref.accent()
+        ?: run {
+            val look = com.music.spotui.data.preferences.LookPref.look
+            val bypassDynamic = com.music.spotui.data.api.SupportReminder.accentOf(look).isAdaptive ||
+                (look == com.music.spotui.data.preferences.Look.IMMERSIVE &&
+                    com.music.spotui.data.api.SupportReminder.immersiveCustomHex != null)
+            if (bypassDynamic) com.music.spotui.data.api.SupportReminder.accentColor
+            else com.music.spotui.data.preferences.DynamicColorPref.accent()
                 ?: com.music.spotui.data.api.SupportReminder.accentColor
         }
 
