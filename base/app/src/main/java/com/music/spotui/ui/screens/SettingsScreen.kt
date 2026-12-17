@@ -33,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Refresh
@@ -758,29 +759,70 @@ private fun LookRow() {
 }
 
 /** The accent colour of one look, for everyone (the same palette the supporter sheet uses). */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun AccentRow(look: com.music.spotui.data.preferences.Look) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    val current = com.music.spotui.data.api.SupportReminder.accentOf(look)
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
         Text(stringResource(R.string.supporter_accent), color = AppText, fontSize = 16.sp)
-        Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp), modifier = Modifier.padding(top = 10.dp)) {
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(top = 10.dp),
+        ) {
             for (a in com.music.spotui.data.api.SupportReminder.Accent.entries) {
-                val selected = com.music.spotui.data.api.SupportReminder.accentOf(look) == a
+                val selected = current == a
                 val name = stringResource(when (a) {
                     com.music.spotui.data.api.SupportReminder.Accent.GREEN -> R.string.color_green
                     com.music.spotui.data.api.SupportReminder.Accent.BLUE -> R.string.color_blue
                     com.music.spotui.data.api.SupportReminder.Accent.PURPLE -> R.string.color_purple
                     com.music.spotui.data.api.SupportReminder.Accent.PINK -> R.string.color_pink
                     com.music.spotui.data.api.SupportReminder.Accent.ORANGE -> R.string.color_orange
+                    com.music.spotui.data.api.SupportReminder.Accent.RED -> R.string.color_red
+                    com.music.spotui.data.api.SupportReminder.Accent.CORAL -> R.string.color_coral
+                    com.music.spotui.data.api.SupportReminder.Accent.AMBER -> R.string.color_amber
+                    com.music.spotui.data.api.SupportReminder.Accent.GOLD -> R.string.color_gold
+                    com.music.spotui.data.api.SupportReminder.Accent.TEAL -> R.string.color_teal
+                    com.music.spotui.data.api.SupportReminder.Accent.CYAN -> R.string.color_cyan
+                    com.music.spotui.data.api.SupportReminder.Accent.INDIGO -> R.string.color_indigo
+                    com.music.spotui.data.api.SupportReminder.Accent.ADAPTIVE -> R.string.color_adaptive
                 })
                 Box(
-                    Modifier.size(40.dp)
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(36.dp)
                         .semantics { contentDescription = name; role = Role.RadioButton }
-                        .clip(CircleShape).background(a.color)
+                        .clip(CircleShape)
+                        .then(
+                            if (a.isAdaptive) Modifier.background(com.music.spotui.ui.theme.adaptiveAccentBrush())
+                            else Modifier.background(a.color),
+                        )
                         .then(if (selected) Modifier.border(3.dp, AppText, CircleShape) else Modifier)
                         .clickable { com.music.spotui.data.api.SupportReminder.setAccent(ctx, look, a) },
-                )
+                ) {
+                    if (a.isAdaptive) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(20.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.28f)),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                    }
+                }
             }
+        }
+        if (current.isAdaptive) {
+            Text(
+                stringResource(R.string.color_adaptive_desc),
+                color = AppMuted,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 8.dp),
+            )
         }
     }
 }

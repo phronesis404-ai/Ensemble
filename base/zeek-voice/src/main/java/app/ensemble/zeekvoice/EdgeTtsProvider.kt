@@ -57,7 +57,7 @@ class EdgeTtsProvider(
     private var cachedVoicesAtMs: Long = 0L
 
     override fun cacheKeyFor(request: TtsSynthesisRequest): String {
-        val settings = settingsProvider().normalized()
+        val settings = (request.edgeSettingsOverride ?: settingsProvider()).normalized()
         val ratePct = effectiveRatePercent(settings, request.rateMultiplier)
         val pitchHz = effectivePitchHz(settings, request.pitchMultiplier)
         val normalized = request.text.trim().replace(Regex("\\s+"), " ")
@@ -72,7 +72,7 @@ class EdgeTtsProvider(
         if (cleanText.isEmpty()) {
             return Result.failure(TtsProviderException("Nothing to speak.", provider))
         }
-        val settings = settingsProvider().normalized()
+        val settings = (request.edgeSettingsOverride ?: settingsProvider()).normalized()
         val rateStr = EdgeTtsSettings.formatRatePercent(effectiveRatePercent(settings, request.rateMultiplier))
         val pitchStr = EdgeTtsSettings.formatPitchHz(effectivePitchHz(settings, request.pitchMultiplier))
         val chunks = splitTextForSsml(cleanText, MAX_CHUNK_BYTES)
@@ -272,9 +272,9 @@ class EdgeTtsProvider(
         val turnEnded = AtomicBoolean(false)
         val written = AtomicLong(0L)
 
-        fun fail(err: Throwable) {
+        fun fail(webSocket: WebSocket?, err: Throwable) {
             if (finished.compareAndSet(false, true)) {
-                activeSocket.set(null)
+                if (webSocket != null) activeSocket.compareAndSet(webSocket, null) else activeSocket.set(null)
                 if (cont.isActive) cont.resumeWithException(err)
             }
         }
@@ -292,7 +292,7 @@ class EdgeTtsProvider(
                 )
                 val ssmlMsg = buildSsmlMessage(requestId = requestId, timestamp = timestamp, ssml = ssml)
                 if (!webSocket.send(speechConfig) || !webSocket.send(ssmlMsg)) {
-                    fail(TtsProviderException("Failed to send synthesis request to Edge TTS.", provider))
+                    fail(webSocket, TtsProviderException("Failed to send synthesis request to Edge TTS.", provider))
                     webSocket.cancel()
                 }
             }
@@ -301,7 +301,7 @@ class EdgeTtsProvider(
                 if (text.contains("Path:turn.end")) {
                     turnEnded.set(true)
                     if (finished.compareAndSet(false, true)) {
-                        activeSocket.set(null)
+                        activeSocket.compareAndSet(webSocket, null)
                         webSocket.close(1000, "done")
                         if (cont.isActive) cont.resume(written.get())
                     }
@@ -314,6 +314,7 @@ class EdgeTtsProvider(
                 if (totalNow > TtsAudioCache.DEFAULT_MAX_FILE_BYTES) {
                     webSocket.cancel()
                     fail(
+                        webSocket,
                         TtsProviderException(
                             "Microsoft Edge TTS audio exceeded 2 MB limit.",
                             provider = provider,
@@ -326,7 +327,7 @@ class EdgeTtsProvider(
                     written.addAndGet(frame.size.toLong())
                 } catch (io: Throwable) {
                     webSocket.cancel()
-                    fail(TtsProviderException("Failed to cache Edge TTS audio.", provider, cause = io))
+                    fail(webSocket, TtsProviderException("Failed to cache Edge TTS audio.", provider, cause = io))
                 }
             }
 
@@ -337,11 +338,12 @@ class EdgeTtsProvider(
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (turnEnded.get() && written.get() > 0L) {
                     if (finished.compareAndSet(false, true)) {
-                        activeSocket.set(null)
+                        activeSocket.compareAndSet(webSocket, null)
                         if (cont.isActive) cont.resume(written.get())
                     }
                 } else {
                     fail(
+                        webSocket,
                         TtsProviderException(
                             message = reason.ifBlank { "Edge TTS closed stream before completing ($code)." },
                             provider = provider,
@@ -356,6 +358,7 @@ class EdgeTtsProvider(
                 if (code == 403) {
                     val adjusted = EdgeTtsDrm.adjustClockSkewFromDateHeader(response.header("Date"))
                     fail(
+                        webSocket,
                         TtsProviderException(
                             message = if (adjusted) "Clock skew adjusted; retrying Edge TTS." else "Edge TTS rejected handshake (HTTP 403).",
                             provider = provider,
@@ -379,6 +382,7 @@ class EdgeTtsProvider(
                         else -> "Microsoft Edge TTS error (HTTP $code)."
                     }
                     fail(
+                        webSocket,
                         TtsProviderException(
                             message = msg,
                             provider = provider,
@@ -513,7 +517,7 @@ class EdgeTtsProvider(
             escapedText: String,
         ): String =
             "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>" +
-                "<voice name='$voiceFullName'>" +
+                "<voice name='${escapeXml(voiceFullName)}'>" +
                 "<prosody pitch='$pitch' rate='$rate' volume='$volume'>" +
                 escapedText +
                 "</prosody></voice></speak>"

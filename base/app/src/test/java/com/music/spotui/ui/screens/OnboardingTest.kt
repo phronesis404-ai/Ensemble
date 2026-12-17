@@ -63,7 +63,7 @@ class OnboardingTest {
         assertEquals(Entry.SETUP, entry(signedIn = true, chosen = true, provider = AccountProviders.SPOTIFY))
         val steps = Setup.steps(app)
         assertFalse(STEP_ACCOUNT in steps)
-        assertEquals(listOf(STEP_INTRO, STEP_LOOK, STEP_QUALITY, STEP_PERMISSIONS, STEP_EXTENSIONS), steps)
+        assertEquals(listOf(STEP_INTRO, STEP_LOOK, STEP_QUALITY, STEP_PERMISSIONS, STEP_OBSIDIAN, STEP_EXTENSIONS), steps)
     }
 
     @Test fun `no account or YouTube Music opens with no Spotify sign-in`() {
@@ -82,7 +82,7 @@ class OnboardingTest {
     @Test fun `someone already signed in is asked nothing again`() {
         // An update: signed in, every step seen. Straight to the app, no choice, no sign-in.
         prefs("myspoti_prefs").edit().putBoolean("SetupDone", true).putBoolean("SetupExtensionsSeen", true)
-            .putBoolean("SetupAccountSeen", true).commit()
+            .putBoolean("SetupAccountSeen", true).putBoolean("SetupObsidianSeen", true).commit()
         com.music.spotui.data.preferences.setQualityChosen(app)
         LookPref.setChosen(app)
         assertFalse(Setup.needed(app))

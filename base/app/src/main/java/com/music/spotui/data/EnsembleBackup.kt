@@ -20,6 +20,8 @@ import java.io.File
  */
 object EnsembleBackup {
     private const val SCHEMA_VERSION = 1
+    private const val MAX_BACKUP_BYTES = 2 * 1024 * 1024
+    private val ALLOWED_UI_PREFS = setOf("clear_media_on_new_session", "amoled_theme", "look_mode")
 
     data class ImportSummary(val sectionsRestored: Int)
 
@@ -69,7 +71,7 @@ object EnsembleBackup {
         // 6. Selected non-sensitive app preferences
         val prefs = app.getSharedPreferences("myspoti_prefs", Context.MODE_PRIVATE)
         val uiPrefs = JSONObject()
-        listOf("clear_media_on_new_session", "amoled_theme", "look_mode").forEach { key ->
+        ALLOWED_UI_PREFS.forEach { key ->
             prefs.all[key]?.let { uiPrefs.put(key, it) }
         }
         if (uiPrefs.length() > 0) root.put("appUiPrefs", uiPrefs)
@@ -79,7 +81,8 @@ object EnsembleBackup {
     suspend fun exportToUri(context: Context, uri: Uri): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val payload = buildJson(context).toString(2)
-            val stream = context.contentResolver.openOutputStream(uri)
+            // Truncate when overwriting an existing longer document on Android 10+.
+            val stream = context.contentResolver.openOutputStream(uri, "wt")
                 ?: throw IllegalStateException("Could not open destination file")
             stream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
         }
@@ -89,8 +92,26 @@ object EnsembleBackup {
         runCatching {
             val stream = context.contentResolver.openInputStream(uri)
                 ?: throw IllegalStateException("Could not open backup file")
-            val text = stream.use { it.readBytes().toString(Charsets.UTF_8) }
+            val text = stream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_BACKUP_BYTES) {
+                        throw IllegalArgumentException("Backup file is too large (max ${MAX_BACKUP_BYTES / (1024 * 1024)} MB).")
+                    }
+                    out.write(buf, 0, read)
+                }
+                out.toString(Charsets.UTF_8.name())
+            }
             val json = JSONObject(text)
+            val version = json.optInt("schemaVersion", 0)
+            if (version !in 1..SCHEMA_VERSION) {
+                throw IllegalArgumentException("Unsupported backup schema version ($version).")
+            }
             applyJson(context, json)
         }
     }
@@ -105,22 +126,19 @@ object EnsembleBackup {
         }
 
         root.optJSONObject("zeekTaste")?.let { taste ->
-            val store = ZeekFeedbackStore(app)
-            val likedArtists = taste.optStringList("likedArtists")
-            val dislikedArtists = taste.optStringList("dislikedArtists")
-            val likedGenres = taste.optStringList("likedGenres").toSet()
-            val dislikedGenres = taste.optStringList("dislikedGenres").toSet()
-            taste.optStringList("likedTracks").forEach { id ->
-                store.rateTrack(id, likedArtists, liked = true, genres = likedGenres)
-            }
-            taste.optStringList("dislikedTracks").forEach { id ->
-                store.rateTrack(id, dislikedArtists, liked = false, genres = dislikedGenres)
-            }
+            ZeekFeedbackStore(app).importBulk(
+                likedTracks = taste.optStringList("likedTracks"),
+                dislikedTracks = taste.optStringList("dislikedTracks"),
+                likedArtists = taste.optStringList("likedArtists"),
+                dislikedArtists = taste.optStringList("dislikedArtists"),
+                likedGenres = taste.optStringList("likedGenres"),
+                dislikedGenres = taste.optStringList("dislikedGenres"),
+            )
             count++
         }
 
         root.optJSONObject("voiceStudio")?.let { voice ->
-            ZeekSpeechController.peek()?.repository?.importJson(voice)
+            ZeekSpeechController.get(app).repository.importJson(voice)
             count++
         }
 
@@ -136,13 +154,14 @@ object EnsembleBackup {
         }
 
         root.optJSONObject("radioFavorites")?.let { rf ->
-            File(app.filesDir, "radio_favorites.json").writeText(rf.toString())
+            com.music.spotui.radio.RadioFavoritesStore.importJson(app, rf.toString())
             count++
         }
 
         root.optJSONObject("appUiPrefs")?.let { ui ->
             val editor = app.getSharedPreferences("myspoti_prefs", Context.MODE_PRIVATE).edit()
             ui.keys().forEach { key ->
+                if (key !in ALLOWED_UI_PREFS) return@forEach
                 when (val value = ui.opt(key)) {
                     is Boolean -> editor.putBoolean(key, value)
                     is Int -> editor.putInt(key, value)

@@ -61,6 +61,8 @@ data class OfflineTrack(
      * download location configured. Null for private or Download/Revera files.
      */
     val treeUri: String? = null,
+    /** Canonical Spotify artist IDs preserved so offline playback keeps DJ/YouRadio anti-repeat intact. */
+    val artistIds: List<String> = emptyList(),
 ) {
     val isEpisode: Boolean get() = kind == KIND_PODCAST
 
@@ -73,6 +75,7 @@ data class OfflineTrack(
         .apply { providerId?.let { put("providerId", it) } }
         .apply { extensionQuality?.let { put("extQuality", it) } }
         .apply { treeUri?.let { put("treeUri", it) } }
+        .apply { if (artistIds.isNotEmpty()) put("artistIds", JSONArray(artistIds)) }
 
     companion object {
         const val KIND_MUSIC = "MUSIC"
@@ -92,6 +95,11 @@ data class OfflineTrack(
             // Absent in an index written before visible files: those entries are all private.
             public = o.optBoolean("public"),
             treeUri = o.optString("treeUri").ifBlank { null },
+            artistIds = o.optJSONArray("artistIds")?.let { arr ->
+                buildList {
+                    for (i in 0 until arr.length()) arr.optString(i).takeIf(String::isNotBlank)?.let(::add)
+                }
+            }.orEmpty(),
         )
     }
 }
@@ -518,6 +526,7 @@ object OfflineStore {
         url = if (t.isEpisode) t.trackId else "spotify:track:${t.trackId}",
         spotifyTrackId = if (t.isEpisode) "" else t.trackId,
         durationMs = t.durationMs.toInt(), albumId = t.albumId,
+        artistIds = t.artistIds,
     )
 
     /** Negative, so it never collides with a MediaStore id (Local Files). */

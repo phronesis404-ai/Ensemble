@@ -52,7 +52,7 @@ class EistTtsProvider(
     private var cachedVoicesAtMs: Long = 0L
 
     override fun cacheKeyFor(request: TtsSynthesisRequest): String {
-        val settings = settingsProvider().normalized()
+        val settings = (request.eistSettingsOverride ?: settingsProvider()).normalized()
         val normalized = request.text.trim().replace(Regex("\\s+"), " ")
         return sha256Hex("eist|${settings.model}|${settings.voice}|${settings.format.apiValue}|$normalized")
     }
@@ -61,7 +61,7 @@ class EistTtsProvider(
         request: TtsSynthesisRequest,
         targetFile: File,
     ): Result<TtsAudioFile> {
-        val settings = settingsProvider().normalized()
+        val settings = (request.eistSettingsOverride ?: settingsProvider()).normalized()
         if (settings.apiKey.isBlank()) {
             return Result.failure(
                 TtsProviderException(

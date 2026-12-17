@@ -94,7 +94,15 @@ internal fun rememberDjQueueDrag(listState: LazyListState, bottomPadding: Dp, dj
             reordered.add(ti, reordered.removeAt(fi))
             reordered
         }
-        dragRows = known
+        // Update row membership when crossing the split so onDragStopped never snaps rows back.
+        val updatedRows = if (fromRow.queued != toRow.queued && canLeaveQueue) {
+            val queuedKeys = QueueDragMath.queuedPart(swapped, HEADING_SPLIT).toSet()
+            known.mapValues { (k, row) ->
+                val isQueued = k in queuedKeys
+                if (row.queued == isQueued) row else row.copy(queued = isQueued)
+            }
+        } else known
+        dragRows = updatedRows
         dragOrder = nextFlat
         Haptics.tick()
     }
@@ -113,13 +121,14 @@ internal fun rememberDjQueueDrag(listState: LazyListState, bottomPadding: Dp, dj
         val after = dragOrder ?: return@stop
         val start = dragStartOrder
         val known = dragRows
+        val startRows = baseRows.associateBy { it.key }
         dragOrder = null
-        if (start == after) return@stop
+        if (start == after && start.all { startRows[it]?.queued == known[it]?.queued }) return@stop
         val row = known[key] ?: return@stop
         val startSplit = buildList {
-            start.filter { known[it]?.queued == true }.forEach(::add)
+            start.filter { startRows[it]?.queued == true }.forEach(::add)
             add(HEADING_SPLIT)
-            start.filter { known[it]?.queued == false }.forEach(::add)
+            start.filter { startRows[it]?.queued == false }.forEach(::add)
         }
         val afterSplit = buildList {
             after.filter { known[it]?.queued == true }.forEach(::add)

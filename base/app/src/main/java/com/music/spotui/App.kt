@@ -78,8 +78,11 @@ fun App() {
     val playingCover = com.music.spotui.di.Graph.currentSongState.coverUri.value
     val liveCoverPalette = com.music.spotui.ui.look.rememberArtworkColors(playingCover.takeIf { it.isNotBlank() })
     val targetTrackAccent = remember(liveCoverPalette, playingCover) {
-        if (playingCover.isBlank()) null else com.music.spotui.ui.immersive.Immersive.accentFromPalette(liveCoverPalette.colors)
+        if (playingCover.isBlank() || !liveCoverPalette.isFromCover) null
+        else com.music.spotui.ui.immersive.Immersive.accentFromPalette(liveCoverPalette.colors)
     }
+    com.music.spotui.ui.immersive.Immersive.detectedCoverColors =
+        if (playingCover.isBlank() || !liveCoverPalette.isFromCover) emptyList() else liveCoverPalette.colors
     val animatedTrackAccent by androidx.compose.animation.animateColorAsState(
         targetValue = targetTrackAccent ?: androidx.compose.ui.graphics.Color(0xFFFF4F7B),
         animationSpec = androidx.compose.animation.core.tween(750),

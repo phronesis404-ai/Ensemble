@@ -1,5 +1,6 @@
 package com.music.spotui.ui.theme
 
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 
@@ -8,11 +9,34 @@ val AppBackground: Color get() =
     if (app.myspoti.power.EnergySettings.oledBlack) Color.Black
     else com.music.spotui.extensions.ExtensionLook.color(app.myspoti.extensions.UiStyle.BACKGROUND) ?: Color(0xFF0E0E10)
 val GridBackground: Color get() = com.music.spotui.extensions.ExtensionLook.color(app.myspoti.extensions.UiStyle.SURFACE) ?: tone(0xFF1D1D22)
-/** The accent (Spotify green, the colour chosen in the settings, the wallpaper's: see DynamicColorPref, or an extension's look). */
+/** The accent (Spotify green, the colour chosen in the settings, the wallpaper's: see DynamicColorPref, the playing cover when Adaptive, or an extension's look). */
 val AppPalette: Color get() = AppAccent
 val AppAccent: Color get() =
     com.music.spotui.extensions.ExtensionLook.color(app.myspoti.extensions.UiStyle.ACCENT)
-        ?: com.music.spotui.data.preferences.DynamicColorPref.accent() ?: com.music.spotui.data.api.SupportReminder.accentColor
+        ?: run {
+            val look = com.music.spotui.data.preferences.LookPref.look
+            val bypassDynamic = com.music.spotui.data.api.SupportReminder.accentOf(look).isAdaptive ||
+                (look == com.music.spotui.data.preferences.Look.IMMERSIVE &&
+                    com.music.spotui.data.api.SupportReminder.immersiveCustomHex != null)
+            if (bypassDynamic) com.music.spotui.data.api.SupportReminder.accentColor
+            else com.music.spotui.data.preferences.DynamicColorPref.accent()
+                ?: com.music.spotui.data.api.SupportReminder.accentColor
+        }
+
+/** Multi-colour ring for the Adaptive accent swatch, subtly anchored on the live cover colour when available. */
+fun adaptiveAccentBrush(): Brush {
+    val live = com.music.spotui.ui.immersive.Immersive.trackAccent
+    return Brush.sweepGradient(
+        listOf(
+            live ?: Color(0xFFFF4F7B),
+            Color(0xFFAF7AF6),
+            Color(0xFF509BF5),
+            Color(0xFF1ED760),
+            Color(0xFFFF9E3D),
+            live ?: Color(0xFFFF4F7B),
+        ),
+    )
+}
 
 /** Primary text and icons. */
 val AppText: Color = Color(0xFFF5F5F7)

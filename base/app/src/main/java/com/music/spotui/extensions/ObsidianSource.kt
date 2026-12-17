@@ -4,8 +4,13 @@ package com.music.spotui.extensions
 import android.content.Context
 import androidx.compose.runtime.mutableStateOf
 import app.myspoti.extensions.Action
+import app.myspoti.extensions.ExtensionException
 import app.myspoti.extensions.Setting
 import com.music.spotui.di.Graph
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -13,19 +18,28 @@ import kotlinx.serialization.json.jsonPrimitive
 /**
  * First-class in-app audio source controller for Obsidian (`audio.hd.obsidian`).
  *
- * Obsidian ships bundled inside Ensemble and acts as the default Hi-Res audio & download source
- * (NetEase, Tidal, Qobuz, Deezer, JioSaavn, QQ Music, Amazon proxy, YouTube Music).
- * Exposing it here lets users adjust all of Obsidian's settings directly from Settings → Sources
- * and Zeek without digging into Extensions, and keeps Obsidian as the primary source for DJ Mode.
+ * Obsidian is hosted as a third-party package in `phronesis404-ai/ensemble-extensions` (not baked
+ * into Ensemble's core code) so it can be updated, swapped, or removed independently.
+ * Exposing it here lets users install it during setup or from Settings → Sources / Zeek DJ,
+ * adjust its settings without digging into Extensions, and keep it as the primary DJ Mode source.
  */
 object ObsidianSource {
     const val ID = "audio.hd.obsidian"
     private const val PREFS = "obsidian_source_prefs"
     private const val KEY_PREFER_DJ = "prefer_for_dj_mode"
 
+    data class InstallState(
+        val installing: Boolean = false,
+        val status: String? = null,
+        val error: String? = null,
+    )
+
     @Volatile private var loaded = false
     @Volatile private var appliedDjSessionOverride = false
     private val preferForDjState = mutableStateOf(true)
+
+    private val _installState = MutableStateFlow(InstallState())
+    val installState: StateFlow<InstallState> = _installState.asStateFlow()
 
     val preferForDjMode: Boolean
         get() {
@@ -132,7 +146,7 @@ object ObsidianSource {
     }
 
     fun summaryLine(): String {
-        if (!isAvailable()) return "Not loaded"
+        if (!isAvailable()) return "Not installed · Tap to install for Zeek DJ"
         if (!isEnabled()) return "Turned off · Tap to enable"
         val providers = enabledProviders()
         val providerText = if (providers.isEmpty()) "No providers enabled" else providers.take(4).joinToString(" · ") +
@@ -144,6 +158,47 @@ object ObsidianSource {
             else -> "Standby"
         }
         return "$role · ${qualityLabel()} · $providerText"
+    }
+
+    /**
+     * Downloads, SHA-256 verifies, installs, enables, and promotes Obsidian from
+     * `phronesis404-ai/ensemble-extensions`. Safe to call from Setup, Settings, or Zeek DJ.
+     */
+    suspend fun installFromOfficialRepo(): Result<Unit> {
+        if (_installState.value.installing) return Result.success(Unit)
+        _installState.value = InstallState(installing = true, status = "Checking ensemble-extensions…", error = null)
+        return try {
+            val catalog = Extensions.catalog(ExtensionStore.OFFICIAL_REPO, fresh = true)
+            val entry = catalog.extensions.firstOrNull { it.id == ID }
+                ?: throw ExtensionException("Obsidian is not currently listed in ensemble-extensions.")
+            _installState.value = InstallState(installing = true, status = "Downloading Obsidian ${entry.version}…", error = null)
+            val fetched = Extensions.fetch(ExtensionStore.OFFICIAL_REPO, entry)
+            _installState.value = InstallState(installing = true, status = "Installing & verifying SHA-256…", error = null)
+            Extensions.install(
+                zip = fetched.zip,
+                p = fetched.pkg,
+                granted = Grants.keys(fetched.pkg.manifest),
+                source = ExtensionStore.OFFICIAL_REPO,
+                noticeAccepted = true,
+                origin = fetched.origin,
+                accepted = true,
+            )
+            makePrimary()
+            _installState.value = InstallState(installing = false, status = "Obsidian ${fetched.pkg.manifest.version} installed & ready for Zeek DJ", error = null)
+            Result.success(Unit)
+        } catch (ce: CancellationException) {
+            _installState.value = InstallState()
+            throw ce
+        } catch (e: Throwable) {
+            val msg = e.message?.takeIf { it.isNotBlank() } ?: "Could not install Obsidian. Check your connection and try again."
+            _installState.value = InstallState(installing = false, status = null, error = msg)
+            Result.failure(e)
+        }
+    }
+
+    fun clearInstallError() {
+        val current = _installState.value
+        if (current.error != null) _installState.value = current.copy(error = null)
     }
 
     /** Pure helper for unit tests: categorizes Obsidian manifest setting keys cleanly. */

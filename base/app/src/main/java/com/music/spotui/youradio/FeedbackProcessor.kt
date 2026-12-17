@@ -27,22 +27,33 @@ object FeedbackProcessor {
     ): FeedbackResult {
         if (feedbackType == FeedbackType.NEUTRAL) {
             return if (scope == FeedbackScope.GLOBAL) {
+                val prior = when {
+                    trackId in profile.likedTrackIds -> ListeningEventType.LIKE
+                    trackId in profile.dislikedTrackIds -> ListeningEventType.DISLIKE
+                    else -> null
+                }
+                val reverted = if (prior != null) {
+                    TasteProfileManager.revertFeedback(profile, trackId, artistIds, albumId, genres, prior, timestampMs)
+                } else {
+                    profile.copy(lastUpdatedMs = timestampMs)
+                }
                 FeedbackResult(
-                    globalProfile = profile.copy(
-                        likedTrackIds = profile.likedTrackIds - trackId,
-                        dislikedTrackIds = profile.dislikedTrackIds - trackId,
-                        lastUpdatedMs = timestampMs,
-                    ),
+                    globalProfile = reverted,
                     stationOverlay = overlays[stationId],
-                    entry = StationFeedbackEntry(trackId, stationId, FeedbackType.NEUTRAL, timestampMs),
+                    entry = StationFeedbackEntry(trackId, "global", FeedbackType.NEUTRAL, timestampMs),
                 )
             } else {
                 val base = overlays[stationId] ?: StationTasteOverlay(stationId = stationId)
-                val updated = base.copy(
-                    likedTrackIds = base.likedTrackIds - trackId,
-                    dislikedTrackIds = base.dislikedTrackIds - trackId,
-                    lastUpdatedMs = timestampMs,
-                )
+                val prior = when {
+                    trackId in base.likedTrackIds -> ListeningEventType.LIKE
+                    trackId in base.dislikedTrackIds -> ListeningEventType.DISLIKE
+                    else -> null
+                }
+                val updated = if (prior != null) {
+                    TasteProfileManager.revertStationFeedback(base, trackId, artistIds, genres, prior, timestampMs)
+                } else {
+                    base.copy(lastUpdatedMs = timestampMs)
+                }
                 FeedbackResult(
                     globalProfile = profile,
                     stationOverlay = updated,

@@ -15,8 +15,11 @@
     <string name="zeek_set_not_ready">Open Zeek and let it build a set first.</string>
     <string name="zeek_set_building">Building a DJ set…</string>
     <string name="zeek_set_build_failed">Couldn’t build a DJ set right now. Try again in a moment.</string>
+    <string name="zeek_mix_failed">Couldn’t refresh mix right now. Try again.</string>
     <string name="zeek_queue_action">DJ</string>
     <string name="zeek_set_added">Zeek’s set is next (%1$d tracks).</string>
+    <string name="zeek_set_already_next">Zeek’s set is already next.</string>
+    <string name="zeek_track_changed_retry">Track changed — tap DJ again for this song.</string>
     <string name="zeek_set_failed">Couldn’t confirm the DJ set in the queue (%1$d tracks added).</string>
     <string name="zeek_loading">Listening for a direction…</string>
     <string name="zeek_no_recommendations">I couldn’t find a fresh match right now. Try Mix It Up in a moment.</string>

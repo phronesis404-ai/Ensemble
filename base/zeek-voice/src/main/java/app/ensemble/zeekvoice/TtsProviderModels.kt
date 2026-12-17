@@ -194,6 +194,9 @@ data class TtsSynthesisRequest(
     val text: String,
     val rateMultiplier: Float = 1.0f,
     val pitchMultiplier: Float = 1.0f,
+    /** Ephemeral provider settings override used for non-destructive voice previews. */
+    val edgeSettingsOverride: EdgeTtsSettings? = null,
+    val eistSettingsOverride: EistTtsSettings? = null,
 )
 
 /** Audio output ready for non-blocking playback. */

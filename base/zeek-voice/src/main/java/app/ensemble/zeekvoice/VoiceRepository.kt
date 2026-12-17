@@ -262,8 +262,8 @@ class VoiceRepository(context: Context) {
         if (json.has("autoFallbackOnline")) {
             setAutoFallbackOnline(json.optBoolean("autoFallbackOnline", false))
         }
-        val importedSys = json.optString("systemVoice", "").takeIf { json.has("systemVoice") }
-        if (importedSys != null && importedSys.isNotBlank()) {
+        if (json.has("systemVoice")) {
+            val importedSys = json.optString("systemVoice", "").trim()
             _selectedSystemVoiceName.value = importedSys
             prefs.edit().putString(KEY_SYSTEM_VOICE, importedSys).apply()
         }

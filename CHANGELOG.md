@@ -2,6 +2,44 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.2.1
+
+A stability and tuning update on top of **1.2.0** covering Zeek DJ anti-repeat & discovery refinements, Voice Studio audio-focus and EQ compatibility, YouRadio queue/feedback fixes, hardened backup & restore, Immersive accent & player DJ controls, dynamic launcher shortcuts, and externalized extensions.
+
+### Playback, Queue & Offline
+- **Atomic play + queue (`playAndQueue`):** extension playback receives the first track and upcoming queue in one `LocalPlayer` batch (Spotify fallback queues after `playSong`), eliminating races in YouRadio track starts and refills.
+- **Cleaner standalone sessions:** entering standalone Zeek DJ or YouRadio trims leftover trailing `nextUp` items and prevents `LocalPlayer.continueIfLast` from hijacking playback.
+- **Stale DJ queue insert fix:** added `SpotifyQueueReplace` and updated local/Quartz queuing so queuing a DJ set after `clearQueue` no longer leaves a stale `playNext` insert behind.
+- **Consistent ducked volume:** centralized `LocalPlayer.targetVolume()` across fades, recovery aborts, restores, and segues.
+- **Data Saver:** `NextTrackPreloader` skips head pre-fetches when on a metered connection.
+- **Offline metadata:** persisted `artistIds` on `OfflineTrack` (backward-compatible) and populated them in downloads and playback conversion.
+- **Main-thread hygiene:** `TrackIdentityResolver` loads off Main and delivers resolved callbacks on Main.
+
+### Zeek Voice Studio & Audio Focus
+- **Preserved phone EQ:** switched voice output and system fallback TTS from `USAGE_ASSISTANCE_NAVIGATION_GUIDANCE` to `USAGE_MEDIA`.
+- **Smarter audio focus:** skips requesting external audio focus when `LocalPlayer` is already playing (relying on smooth internal ducking instead), while still requesting `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` for external players like Spotify.
+- **No stuck ducking:** cleanup and `abandonFocus()` run inside `NonCancellable` and on `VoiceAudioOutput.stop()`.
+- **Ephemeral previews:** previewing Edge TTS or Éist voices uses per-request overrides instead of mutating or activating saved provider settings.
+- **Audio & voice polish:** refreshes system voices when OS TTS finishes initializing, preserves trailing odd PCM bytes across reads, XML-escapes Edge TTS SSML voice names, guards WebSocket teardown with `compareAndSet`, and switches `_status` updates to atomic `.update { ... }`.
+
+### Zeek DJ, Controls & Immersive UI
+- **Anti-repeat & discovery tuning:** ordered+TTL feedback exclusions, oldest-first relaxation, early-skip tracking, queue-tail anchoring, weighted controlled sampling, preserved release order in `softExclude`, `TempoRange.WIDE` outward pool stepping, artist/signature dedupe, and `ZeekCommentaryPolicy` template-ID dedupe.
+- **Mix It Up consistency:** stabilized Mix It Up behavior and auto-rebuilds the DJ set for newly selected out-of-queue tracks.
+- **Queue drag fix:** dragging tracks across the `nextUp` / `queued` split keeps their dropped section instead of snapping back.
+- **Easier DJ access:** moved the DJ button into the Immersive Player row and added a DJ button beside `+` in the Classic player.
+- **Expanded Immersive colours:** added **Adaptive** cover accent mode, expanded the Immersive accent palette, and surfaced exact cover-detected hex colours with a custom hex input dialog.
+
+### YouRadio
+- **Cancellation & staleness safety:** cancellable `replenishAsync` and `previewStationQueue` jobs check session and station state before mutating the queue or calling `SongPlayer`, and properly rethrow `CancellationException`.
+- **Accurate feedback handling:** `DISLIKE` removes the track from the active queue, and `NEUTRAL` cleanly reverts prior `LIKE` / `DISLIKE` affinity deltas instead of ratcheting (covered by unit test).
+- **Scoring & responsiveness:** feeds cached track energy (`providerEnergy`) into scoring, records `recentlyPlayedIds`, combines active state in the queue watcher, persists feedback asynchronously off the caller thread, and displays toasts on Main.
+
+### Extensions, Backup, Shortcuts & Widgets
+- **Extensions repo & setup prompt:** switched to `phronesis404-ai/ensemble-extensions`, unbundled Obsidian (`audio.hd.obsidian`), and added an onboarding step prompting users to install Obsidian.
+- **Dynamic app shortcuts:** replaced hardcoded static `shortcuts.xml` entries with `ShortcutManager` shortcuts (`Start Zeek DJ`, `Liked Songs`, `Search`) that work across package IDs.
+- **Widget & UI hygiene:** `ZeekDjWidget.refresh` updates immediately when Zeek active state or vibe changes, sticky `pendingStartDj` flags clear on screen exit, and the 1080×1920 share-card bitmap is recycled after export.
+- **Hardened JSON Backup & Restore:** uses `"wt"` export mode, enforces a 2 MB import limit, validates `schemaVersion`, allowlists UI preference keys, performs atomic `RadioFavoritesStore.importJson` (with Main-thread map updates and JVM-test Looper safety), adds `ZeekFeedbackStore.importBulk`, and allows blank `systemVoice` import to reset to the device default.
+
 ## 1.2.0
 
 The full **1.2.0** feature release combining the DJ back-button fix, **Zeek Voice Studio** (with Edge TTS, Éist TTS, and offline voices), **YouRadio**, **Zeek DJ 2.0**, **Local Library & Offline unification**, **60-second intelligent track preloading**, **Immersive Liquid Glass & Apple Music-style album headers**, and **daily-driver launch hooks**. From here forward, `1.2.x` releases focus on bug fixes and tuning.

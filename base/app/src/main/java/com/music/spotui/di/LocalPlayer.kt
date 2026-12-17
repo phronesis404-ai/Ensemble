@@ -1305,7 +1305,7 @@ object LocalPlayer {
                 run.state = MixState.RESTORING
             } else if (plan.segue != null) {
                 // The lanes play in the audio chain; the players stay at full volume and hold the beat.
-                a.volume = 1f; d.volume = 1f
+                a.volume = targetVolume(); d.volume = targetVolume()
                 if (plan.ramped) {
                     if (plan.ramped && a.isPlaying) {
                         val speedA = (plan.speedA(a.currentPosition / 1000.0) * rate()).toFloat()
@@ -1339,7 +1339,7 @@ object LocalPlayer {
             // Do not apply the abandoned plan's stale speed/gain restore curve to B.
             run.eq?.neutral()
             segueStages[d]?.disarm()
-            d.volume = 1f
+            d.volume = targetVolume()
             d.playbackParameters = androidx.media3.common.PlaybackParameters(rate())
             run.lastSpeed = rate()
             mix = null
@@ -1349,7 +1349,7 @@ object LocalPlayer {
         // Restoring: the song's own speed and full gain.
         val tB = d.currentPosition / 1000.0
         run.eq?.set(0.0, 0.0)
-        d.volume = plan.gainAfter(tB).toFloat()
+        d.volume = plan.gainAfter(tB).toFloat() * targetVolume()
         // What is left of B's way back to its tempo (nothing once A's glide went through): at the
         // plan's pace, about 0.1 % a beat.
         val left = run.endFactor - 1
@@ -1362,7 +1362,7 @@ object LocalPlayer {
         if (kotlin.math.abs(speed - run.lastSpeed) > 0.0005f) { d.playbackParameters = mixParameters(run.plan, speed); run.lastSpeed = speed }
         if (k >= 1.0 && plan.gainAfter(tB) >= 0.999) {
             mix = null
-            d.volume = 1f
+            d.volume = targetVolume()
             tune(d)
             com.music.spotui.automix.AutoMix.journal("back to the song's own speed")
             return d.isPlaying
@@ -1416,7 +1416,7 @@ object LocalPlayer {
         run.eqA?.release()
         run.eq?.neutral()
         segueStages[run.deck]?.release()
-        if (run.plan.segue != null) run.deck.volume = 1f
+        if (run.plan.segue != null) run.deck.volume = targetVolume()
         if (exo === run.deck) tune(run.deck)
         com.music.spotui.automix.AutoMix.journal("mix ended early")
     }
@@ -1676,14 +1676,14 @@ object LocalPlayer {
         }, ready)
     }
 
-    /** Ends a fade (done, or interrupted by a skip/seek/stop): the copy goes, the main player is at full volume. */
+    /** Ends a fade (done, or interrupted by a skip/seek/stop): the copy goes, the main player restores target gain. */
     private fun endFade() {
         handler.removeCallbacks(tick)
         outgoing?.let { it.stop(); it.release() }
         if (outgoing != null) SongPlayer.onLocalFade(false)
         outgoing = null
         endMix()
-        exo?.let { it.volume = 1f; if (it.isPlaying) handler.postDelayed(tick, 200) }
+        exo?.let { it.volume = targetVolume(); if (it.isPlaying) handler.postDelayed(tick, 200) }
     }
 
     /**
@@ -1708,10 +1708,12 @@ object LocalPlayer {
     @Volatile private var baseGain: Float = 1f
     @Volatile private var voiceDuckGain: Float = 1f
 
+    private fun targetVolume(): Float = (baseGain * voiceDuckGain).coerceIn(0f, 1f)
+
     /** The sleep timer's fade: the player's volume (a crossfade owns it while it runs, the fade then goes on after it). */
     fun setGain(gain: Float) {
         baseGain = gain.coerceIn(0f, 1f)
-        if (outgoing == null && mix == null) exo?.volume = (baseGain * voiceDuckGain).coerceIn(0f, 1f)
+        if (outgoing == null && mix == null) exo?.volume = targetVolume()
     }
 
     /** Temporary music ducking while Zeek speaks; independent of sleep timer and crossfade state. */
@@ -1720,7 +1722,7 @@ object LocalPlayer {
         voiceDuckGain = clamped
         val apply = Runnable {
             if (outgoing == null && mix == null) {
-                exo?.volume = (baseGain * voiceDuckGain).coerceIn(0f, 1f)
+                exo?.volume = targetVolume()
             }
         }
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
@@ -1895,9 +1897,9 @@ object LocalPlayer {
      * added song by song re-published the queue for each). Copies, so a song twice in [list] is two
      * queue rows ([queued] holds items by identity).
      */
-    fun enqueueAll(list: List<LocalTrack>, next: Boolean) {
-        val p = exo ?: return
-        if (list.isEmpty()) return
+    fun enqueueAll(list: List<LocalTrack>, next: Boolean): Int {
+        val p = exo ?: return 0
+        if (list.isEmpty()) return 0
         val songs = list.map { it.copy() }
         val at = LocalQueueOrder.insertIndex(tracks, p.currentMediaItemIndex, next, isQueued)
         queued += songs
@@ -1905,24 +1907,46 @@ object LocalPlayer {
         tracks.addAll(at, songs)
         prefetchNext(p)
         publish()
+        return songs.size
     }
 
     /** "Clear queue": the songs the user queued go; the list's own stay. */
     fun clearQueued() {
         val p = exo ?: return
-        for (i in tracks.indices.reversed()) if (i > p.currentMediaItemIndex && tracks[i] in queued) {
+        val cur = p.currentMediaItemIndex
+        if (cur < 0) return
+        for (i in tracks.indices.reversed()) if (i > cur && tracks[i] in queued) {
             p.removeMediaItem(i); queued -= tracks.removeAt(i)
         }
         prefetchNext(p)
         publish()
     }
 
-    /** Clears the active playlist/album source label when entering standalone DJ Mode. */
-    fun clearContext() {
+    /**
+     * Clears the active playlist/album source label and background radio when entering standalone
+     * DJ / YouRadio mode. When [trimUpcoming] is true, trailing non-current items are removed from
+     * ExoPlayer so stale playlist rows never stall replenishment.
+     */
+    fun clearContext(trimUpcoming: Boolean = false) {
         listName = ""
         listUri = ""
         radioName = ""
         radioSongs.clear()
+        continues = false
+        forgetRadio()
+        if (trimUpcoming) {
+            val p = exo ?: return
+            val cur = p.currentMediaItemIndex
+            if (cur >= 0 && cur + 1 < tracks.size) {
+                if (cur + 1 < p.mediaItemCount) p.removeMediaItems(cur + 1, p.mediaItemCount)
+                val removed = tracks.subList(cur + 1, tracks.size).toSet()
+                tracks.subList(cur + 1, tracks.size).clear()
+                queued.removeAll(removed)
+                unshuffled = unshuffled?.filterNot { it in removed }
+                prefetchNext(p)
+                publish()
+            }
+        }
     }
 
     fun remove(index: Int) {
@@ -2020,6 +2044,9 @@ object LocalPlayer {
      */
     private fun continueIfLast(p: ExoPlayer) {
         if (p.mediaItemCount == 0 || p.currentMediaItemIndex != p.mediaItemCount - 1) return
+        if (com.music.spotui.zeek.ZeekSetStore.active.value || com.music.spotui.youradio.YouRadioController.state.value.active) {
+            forgetRadio(); return
+        }
         val cur = current() ?: return
         if (!continues || cur.isRadio || repeat == LocalRepeat.ALL || !com.music.spotui.data.preferences.AutoplayPref.on) {
             forgetRadio(); return

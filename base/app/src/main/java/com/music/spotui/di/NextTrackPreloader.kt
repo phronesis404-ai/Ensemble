@@ -645,7 +645,7 @@ object NextTrackPreloader {
             } else {
                 var buffered = 0L
                 val key = target.spotifyTrackId.ifBlank { Uri.parse(target.rawUri).lastPathSegment.orEmpty() }
-                if (keepGoing() && key.isNotBlank()) {
+                if (!DataSaver.metered && keepGoing() && key.isNotBlank()) {
                     val headBytes = runCatching {
                         StreamHead.fetch(
                             key = key,
@@ -655,7 +655,7 @@ object NextTrackPreloader {
                             active = keepGoing,
                         )
                     }.getOrDefault(0L)
-                    if (!DataSaver.metered && headBytes > 0L) {
+                    if (headBytes > 0L) {
                         buffered = headBytes
                     }
                 }

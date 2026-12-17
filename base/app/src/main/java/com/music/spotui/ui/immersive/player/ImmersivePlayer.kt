@@ -78,6 +78,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
@@ -1250,18 +1251,42 @@ private fun RowScope.PlayerCredits(
             )
         }
     }
-    Spacer(Modifier.width(10.dp))
+    val showDj = !state.adPlaying
+    val actionCount = when {
+        onCollapseLyrics != null -> 2
+        else -> 1 + (if (showDj) 1 else 0) + (if (onMore != null) 1 else 0)
+    }
+    val actionGap = if (actionCount >= 3) 6.dp else 8.dp
+    Spacer(Modifier.width(if (actionCount >= 3) 8.dp else 10.dp))
     val actionsWidth by animateDpAsState(
-        if (onMore != null || onCollapseLyrics != null) 76.dp else 34.dp,
+        34.dp * actionCount + actionGap * (actionCount - 1).coerceAtLeast(0),
         tween(if (com.music.spotui.ui.look.rememberReduceMotion()) 0 else PANEL_TRAVEL_MS),
         label = "lyricsHeaderActionsWidth",
     )
+    val context = LocalContext.current
+    val djActive by com.music.spotui.zeek.ZeekSetStore.active
+    val djBusy = com.music.spotui.zeek.ZeekSetActions.building.value ||
+        com.music.spotui.zeek.ZeekSetActions.queuing.value
     // Keep the cover and credits in the same layout while the actions dissolve in place.
     Crossfade(targetState = onCollapseLyrics != null, modifier = Modifier.width(actionsWidth), label = "lyricsHeaderActions") { expanded ->
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.End,
+    ) {
     if (expanded) {
         LyricsFullscreenActions(onCollapse = { onCollapseLyrics?.invoke() })
     } else {
+    if (showDj) {
+        CircleGlyph(
+            icon = Icons.Rounded.GraphicEq,
+            contentDescription = stringResource(R.string.zeek_queue_action),
+            onClick = { com.music.spotui.zeek.ZeekSetActions.buildOrReplaceQueue(context) },
+            active = djActive,
+            busy = djBusy,
+        )
+        Spacer(Modifier.width(actionGap))
+    }
     CircleGlyph(
         icon = if (state.liked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
         contentDescription = stringResource(if (state.liked) R.string.immersive_player_unlike else R.string.immersive_player_like),
@@ -1269,7 +1294,7 @@ private fun RowScope.PlayerCredits(
         active = state.liked,
     )
     if (onMore != null) {
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(actionGap))
         CircleGlyph(
             icon = Icons.Rounded.MoreHoriz,
             contentDescription = stringResource(R.string.immersive_player_more),

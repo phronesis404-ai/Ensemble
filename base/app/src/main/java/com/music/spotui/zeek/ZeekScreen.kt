@@ -199,6 +199,9 @@ fun ZeekScreen(navController: NavController) {
             if (!djActive) vm.startDjMode(context)
         }
     }
+    DisposableEffect(Unit) {
+        onDispose { AppLaunchBridge.pendingStartDj.value = false }
+    }
 
     if (showAutomixPrompt) {
         ZeekAutomixRecommendationDialog(

@@ -37,6 +37,9 @@ object ZeekSetStore {
     private val djQueueTrackIds = linkedSetOf<String>()
     private val arcTrackIds = linkedSetOf<String>()
     private val genreByTrack = linkedMapOf<String, Set<String>>()
+    private val artistIdsByTrack = linkedMapOf<String, List<String>>()
+    private val earlySkippedIds = linkedSetOf<String>()
+    private val earlySkippedSigs = linkedSetOf<String>()
     private var arcStartTrackId = ""
     private var discoveryRound = 0
     private var sessionGeneration = 0L
@@ -76,6 +79,8 @@ object ZeekSetStore {
         }
         active.value = enabled
         prefs?.edit()?.putBoolean(KEY_ACTIVE, enabled)?.apply()
+        if (!enabled) SongPlayer.refreshQueueDisplay()
+        runCatching { com.music.spotui.widget.ZeekDjWidget.refresh(com.music.spotui.di.Graph.app) }
     }
 
     @Synchronized
@@ -86,6 +91,7 @@ object ZeekSetStore {
         vibe.value = selected
         clearArcLocked(startTrackId = if (selected.settledVibe != null) startTrackId else "")
         prefs?.edit()?.putString(KEY_VIBE, selected.name)?.apply()
+        runCatching { com.music.spotui.widget.ZeekDjWidget.refresh(com.music.spotui.di.Graph.app) }
     }
 
     @Synchronized
@@ -93,19 +99,18 @@ object ZeekSetStore {
         currentTrackId: String,
         initialTracks: List<SongsModel>,
         persistedFeedback: ZeekFeedback = feedback.value,
+        enterStandalone: Boolean = true,
     ) {
         feedback.value = persistedFeedback
         discoveryRound = 0
         seedTrackId = currentTrackId
         externalTrackId = ""
-        standaloneContext.value = true
-        seenTrackIds.clear()
+        if (enterStandalone) standaloneContext.value = true
         djQueueTrackIds.clear()
-        genreByTrack.clear()
         clearArcLocked(startTrackId = if (vibe.value.settledVibe != null) currentTrackId else "")
         rememberTrack(currentTrackId)
         initialTracks.forEach {
-            rememberTrack(it.spotifyTrackId)
+            rememberTrack(it.spotifyTrackId, artistIds = it.artistIds)
             if (it.spotifyTrackId.isNotBlank()) djQueueTrackIds.add(it.spotifyTrackId)
         }
     }
@@ -166,6 +171,9 @@ object ZeekSetStore {
         id.isNotBlank() && (id == seedTrackId || id in djQueueTrackIds)
 
     @Synchronized
+    fun hasSession(): Boolean = seedTrackId.isNotBlank() || djQueueTrackIds.isNotEmpty()
+
+    @Synchronized
     fun markExternalTrack(id: String) {
         if (id.isNotBlank()) externalTrackId = id
     }
@@ -190,20 +198,92 @@ object ZeekSetStore {
             inDjQueue = isInDjQueue(currentId),
         )
 
+    /** True when the playing track is outside the current DJ queue and should auto-build a new 8-track set. */
     @Synchronized
-    fun rememberTrack(id: String, genres: Set<String> = emptySet()) {
+    fun shouldAutoRebuildForTrack(currentId: String): Boolean =
+        shouldAutoRebuildForTrack(
+            djActive = active.value,
+            currentId = currentId,
+            externalId = externalTrackId,
+            inDjQueue = isInDjQueue(currentId),
+            hasSession = hasSession(),
+        )
+
+    @Synchronized
+    fun rememberTrack(id: String, genres: Set<String> = emptySet(), artistIds: List<String> = emptyList()) {
         if (id.isBlank()) return
         seenTrackIds.remove(id)
         seenTrackIds.add(id)
         while (seenTrackIds.size > MAX_SEEN_TRACKS) seenTrackIds.remove(seenTrackIds.first())
-        if (genres.isNotEmpty()) genreByTrack[id] = genres.map { it.lowercase().trim() }.filter(String::isNotBlank).toSet()
+        if (genres.isNotEmpty()) {
+            genreByTrack[id] = genres.map { it.lowercase().trim() }.filter(String::isNotBlank).toSet()
+            while (genreByTrack.size > MAX_SEEN_TRACKS) genreByTrack.keys.firstOrNull()?.let { genreByTrack.remove(it) } ?: break
+        }
+        val cleanArtists = artistIds.filter(String::isNotBlank).distinct()
+        if (cleanArtists.isNotEmpty()) {
+            artistIdsByTrack[id] = cleanArtists
+            while (artistIdsByTrack.size > MAX_SEEN_TRACKS) artistIdsByTrack.keys.firstOrNull()?.let { artistIdsByTrack.remove(it) } ?: break
+        }
     }
+
+    /** Records an early skip (< 80% played or manually skipped) so Zeek avoids repeating it in this session. */
+    @Synchronized
+    fun recordEarlySkip(key: String, song: SongsModel) {
+        val id = song.spotifyTrackId.ifBlank {
+            if (key.startsWith("spotify:track:")) key.removePrefix("spotify:track:").substringBefore('|') else ""
+        }
+        if (id.isNotBlank()) {
+            earlySkippedIds.remove(id)
+            earlySkippedIds.add(id)
+            while (earlySkippedIds.size > MAX_EARLY_SKIPS) earlySkippedIds.remove(earlySkippedIds.first())
+        }
+        val sig = trackSignature(song.title, song.singer)
+        if (sig.isNotBlank()) {
+            earlySkippedSigs.remove(sig)
+            earlySkippedSigs.add(sig)
+            while (earlySkippedSigs.size > MAX_EARLY_SKIPS) earlySkippedSigs.remove(earlySkippedSigs.first())
+        }
+    }
+
+    @Synchronized
+    fun earlySkippedTrackIds(): Set<String> = earlySkippedIds.toSet()
+
+    @Synchronized
+    fun earlySkippedSignatures(): Set<String> = earlySkippedSigs.toSet()
+
+    @Synchronized
+    fun artistIdsFor(id: String): List<String> = artistIdsByTrack[id].orEmpty()
 
     @Synchronized
     fun sessionTrackIds(): Set<String> = seenTrackIds.toSet()
 
     @Synchronized
     fun genresFor(id: String): Set<String> = genreByTrack[id].orEmpty()
+
+    /**
+     * Extracts both canonical Spotify IDs and normalized `(leadArtist|cleanTitle)` signatures from
+     * [listens], so extension streams / downloads logged under `local:` keys still enter cooldown.
+     */
+    internal fun recentHistoryMatches(
+        listens: List<com.music.spotui.data.local.ListenHistory.Listen>,
+        limit: Int = 120,
+    ): Pair<Set<String>, Set<String>> {
+        val ids = HashSet<String>()
+        val sigs = HashSet<String>()
+        listens.takeLast(limit).forEach { listen ->
+            val key = listen.key
+            when {
+                key.startsWith("spotify:track:") -> key.removePrefix("spotify:track:").substringBefore('|')
+                    .takeIf { it.length == 22 }?.let(ids::add)
+                key.length == 22 -> ids.add(key)
+            }
+            val sig = trackSignature(listen.title, listen.artist)
+            if (sig.isNotBlank()) sigs.add(sig)
+        }
+        return ids to sigs
+    }
+
+    private const val MAX_EARLY_SKIPS = 80
 
     @Synchronized
     fun nextDiscoveryRound(): Int = ++discoveryRound
@@ -278,6 +358,18 @@ object ZeekSetStore {
         inDjQueue: Boolean,
     ): Boolean = djActive && currentId.isNotBlank() && (externalId.isBlank() || inDjQueue)
 
+    /**
+     * Pure rule: when DJ Mode is active and the user starts a song outside the current DJ queue,
+     * auto-fetch and queue a fresh 8-track set seeded from that new song.
+     */
+    internal fun shouldAutoRebuildForTrack(
+        djActive: Boolean,
+        currentId: String,
+        externalId: String,
+        inDjQueue: Boolean,
+        hasSession: Boolean,
+    ): Boolean = djActive && currentId.isNotBlank() && !inDjQueue && (externalId == currentId || hasSession)
+
     /** Pure rule: ramp progress (0.1..1.0) for a track appended behind [upcoming] queued songs. */
     internal fun arcProgressForAppend(playedInArc: Int, upcoming: Int, maxSetSize: Int): Double =
         ((playedInArc.coerceAtLeast(0) + upcoming.coerceAtLeast(0) + 1).toDouble() / maxSetSize.coerceAtLeast(1)).coerceIn(0.1, 1.0)
@@ -306,32 +398,99 @@ object ZeekSetActions {
     val building = mutableStateOf(false)
     val queuing = mutableStateOf(false)
 
+    /** Pure rule: when local playback (Quartz/Obsidian/downloads/files) is active, prefer its track ID over any stale engine ID. */
+    internal fun resolveCurrentSpotifyId(
+        localActive: Boolean,
+        localSpotifyId: String?,
+        engineTrackId: String?,
+    ): String {
+        val localId = localSpotifyId?.takeIf { it.matches(spotifyId) }
+        val engineId = engineTrackId?.takeIf { it.matches(spotifyId) }
+        return if (localActive) (localId ?: engineId).orEmpty() else (engineId ?: localId).orEmpty()
+    }
+
+    /** Pure rule: in standalone DJ Mode, ignore hidden leftover playlist items in [nextUpCount]. */
+    internal fun upcomingDjCount(standalone: Boolean, queuedCount: Int, nextUpCount: Int): Int =
+        if (standalone) queuedCount.coerceAtLeast(0) else (queuedCount + nextUpCount).coerceAtLeast(0)
+
+    /** Pure rule: true when DJ Mode is already active and [expectedIds] already sit at the front of the queue in order. */
+    internal fun isSameSetAlreadyQueued(
+        wasActive: Boolean,
+        expectedIds: List<String>,
+        queuedIds: List<String>,
+    ): Boolean = wasActive && expectedIds.isNotEmpty() && queuedIds.take(expectedIds.size) == expectedIds
+
     fun clearPendingReplace() {
         pendingReplaceContext.set(null)
     }
 
     /**
-     * Triggered by the Queue DJ button: immediately queues the ready set when one matches the
+     * Triggered by the DJ button: immediately queues the ready set when one matches the
      * playing track, otherwise builds a fresh DJ set directly from the current song and queues it
      * without requiring the user to open Zeek first.
      */
     fun buildOrReplaceQueue(context: Context) {
-        val appContext = context.applicationContext
-        val currentId = SongPlayer.currentTrackId.ifBlank {
-            LocalPlayer.current()?.let(LocalPlayer::spotifyIdOf).orEmpty()
-        }
-        val ready = ZeekSetStore.tracks.toList()
-            .takeIf { ZeekSetStore.contextTrackId == currentId && currentId.matches(spotifyId) }
-            .orEmpty()
-            .filter { it.playable && it.spotifyTrackId.matches(spotifyId) && it.spotifyTrackId != currentId }
-        if (ready.isNotEmpty()) {
-            replaceQueue(appContext)
+        buildAndQueueSet(
+            context = context,
+            forceRebuild = false,
+            expectedTrackId = null,
+            silentOnTrackChange = false,
+            onFinished = null,
+        )
+    }
+
+    /**
+     * Triggered automatically when DJ Mode is active and the user starts a song that is not in
+     * the current DJ queue: builds a brand-new 8-track set seeded from [expectedTrackId] and
+     * replaces the live queue behind it.
+     */
+    fun rebuildForTrack(
+        context: Context,
+        expectedTrackId: String,
+        onFinished: ((Boolean) -> Unit)? = null,
+    ) {
+        buildAndQueueSet(
+            context = context,
+            forceRebuild = true,
+            expectedTrackId = expectedTrackId,
+            silentOnTrackChange = true,
+            onFinished = onFinished,
+        )
+    }
+
+    private fun buildAndQueueSet(
+        context: Context,
+        forceRebuild: Boolean,
+        expectedTrackId: String?,
+        silentOnTrackChange: Boolean,
+        onFinished: ((Boolean) -> Unit)?,
+    ) {
+        if (building.value || queuing.value) {
             return
+        }
+        val appContext = context.applicationContext
+        val localActive = LocalPlayer.active.value
+        val currentLocal = if (localActive) LocalPlayer.current() else null
+        val currentId = expectedTrackId?.takeIf { it.matches(spotifyId) } ?: resolveCurrentSpotifyId(
+            localActive = localActive && currentLocal != null,
+            localSpotifyId = currentLocal?.let(LocalPlayer::spotifyIdOf),
+            engineTrackId = SongPlayer.currentTrackId,
+        )
+        if (!forceRebuild) {
+            val ready = ZeekSetStore.tracks.toList()
+                .takeIf { ZeekSetStore.contextTrackId == currentId && currentId.matches(spotifyId) }
+                .orEmpty()
+                .filter { it.playable && it.spotifyTrackId.matches(spotifyId) && it.spotifyTrackId != currentId }
+            if (ready.isNotEmpty()) {
+                replaceQueue(appContext, expectedTrackId = currentId, onFinished = onFinished)
+                return
+            }
         }
         if (!buildInFlight.compareAndSet(false, true)) return
         building.value = true
         Toast.makeText(appContext, R.string.zeek_set_building, Toast.LENGTH_SHORT).show()
         app.myspoti.host.android.MyspotiRuntime.scope.launch {
+            var handedOffToQueue = false
             try {
                 val local = if (LocalPlayer.active.value) LocalPlayer.current()?.takeIf { !it.isRadio && !it.speech } else null
                 var seedId = currentId.takeIf { it.matches(spotifyId) }.orEmpty()
@@ -340,6 +499,7 @@ object ZeekSetActions {
                 }
                 val currentSong = queueSnapshot.current
                 var seedArtistIds = currentSong?.artistIds.orEmpty()
+                    .ifEmpty { ZeekSetStore.artistIdsFor(seedId) }
                 var seedTitle = currentSong?.title.orEmpty()
                 var seedArtist = currentSong?.singer.orEmpty()
                 var seedAlbum = currentSong?.album.orEmpty()
@@ -368,80 +528,116 @@ object ZeekSetActions {
                     val allowHalfDouble = ZeekTempoPrefs.halfDouble
                     val activeVibe = ZeekSetStore.vibe.value
                     val activeCustom = CustomVibeStore.activeCustomVibe()
+                    val focusGenres = activeCustom?.focusGenres.orEmpty()
                     val discoveryBias = ZeekSetStore.discoveryBias.value
                     val feedbackStore = ZeekFeedbackStore(appContext)
                     val activeFeedback = feedbackStore.snapshot()
-                    val extraSeeds = activeFeedback.likedTracks
-                        .lastOrNull { it != seedId && it.matches(spotifyId) }
-                        ?.let(::listOf)
-                        .orEmpty()
+                    val likedOrdered = feedbackStore.likedTracksOrdered().filter { it != seedId && it.matches(spotifyId) }
                     val round = ZeekSetStore.nextDiscoveryRound()
+                    val extraSeeds = if (likedOrdered.isEmpty()) emptyList()
+                        else listOf(likedOrdered[Math.floorMod(round, likedOrdered.size)])
+                    val (recentIds, recentSigs) = ZeekSetStore.recentHistoryMatches(
+                        com.music.spotui.data.local.ListenHistory.all(),
+                        limit = 120,
+                    )
+                    val excluded = buildSet {
+                        add(seedId)
+                        addAll(activeFeedback.dislikedTracks)
+                        addAll(recentIds)
+                        addAll(ZeekSetStore.sessionTrackIds())
+                        addAll(ZeekSetStore.earlySkippedTrackIds())
+                    }
+                    val excludedSigs = buildSet {
+                        trackSignature(seedTitle, seedArtist).takeIf(String::isNotBlank)?.let(::add)
+                        addAll(recentSigs)
+                        addAll(ZeekSetStore.earlySkippedSignatures())
+                    }
                     val found = ZeekDiscovery.discover(
                         trackId = seedId,
                         artistIds = seedArtistIds,
                         mixRound = round,
                         extraSeedTrackIds = extraSeeds,
                         fast = true,
+                        excludeIds = excluded,
+                        excludeSignatures = excludedSigs,
+                        discoveryBias = discoveryBias,
+                        focusGenres = focusGenres,
                     )
                     val seedTempo = if (useExternalTempo && seedTitle.isNotBlank() && seedArtist.isNotBlank()) {
                         withTimeoutOrNull(1_800L) {
                             ZeekTempo.lookup(seedTitle, ZeekTempo.leadArtist(seedArtist), trackId = seedId)
                         }
                     } else null
-                    val recentIds = com.music.spotui.data.local.ListenHistory.all().takeLast(120).mapNotNull { listen ->
-                        val key = listen.key
-                        when {
-                            key.startsWith("spotify:track:") -> key.removePrefix("spotify:track:").substringBefore('|')
-                            key.matches(spotifyId) -> key
-                            else -> null
-                        }
-                    }.toSet()
-                    val excluded = buildSet {
-                        add(seedId)
-                        addAll(activeFeedback.dislikedTracks)
-                        addAll(recentIds)
-                    }
+                    val suggestedOrdered = feedbackStore.suggestedTrackIdsOrdered()
                     val olderArtists = feedbackStore.suggestedArtistIds()
-                    val candidates = found.asSequence()
-                        .filter { it.song.playable && it.song.spotifyTrackId.matches(spotifyId) && it.song.spotifyTrackId !in excluded }
+                    val seenSigs = HashSet<String>(excludedSigs)
+                    val baseCandidates = found.asSequence()
+                        .filter { cand ->
+                            val id = cand.song.spotifyTrackId
+                            if (!cand.song.playable || !id.matches(spotifyId) || id in excluded) return@filter false
+                            val sig = trackSignature(cand.song.title, cand.song.singer)
+                            if (sig.isNotBlank() && !seenSigs.add(sig)) return@filter false
+                            true
+                        }
                         .distinctBy { it.song.spotifyTrackId }
+                        .toList()
+                    val freshCandidates = chooseMixPool(
+                        basePool = baseCandidates,
+                        idOf = { it.song.spotifyTrackId },
+                        suggestedOrdered = suggestedOrdered,
+                        previousMixIds = emptySet(),
+                        targetSize = ZeekSetStore.MAX_SET_SIZE,
+                    )
+                    val candidates = freshCandidates
                         .take(MAX_POOL_SIZE)
                         .map { candidate ->
                             val feats = candidate.features.takeIf { useExternalTempo }
-                            candidate.song to app.myspoti.automix.DjTrackCandidate(
-                                id = candidate.song.spotifyTrackId,
-                                title = candidate.song.title,
-                                artist = candidate.song.singer,
-                                source = app.myspoti.automix.DjTrackSource.SPOTIFY_STREAM,
-                                artistIds = candidate.song.artistIds.toSet(),
-                                genres = candidate.genres,
-                                artistAffinity = candidate.artistAffinity,
-                                externalBpm = candidate.tempo?.bpm?.takeIf { useExternalTempo },
-                                externalBpmSource = candidate.tempo?.source?.takeIf { useExternalTempo },
-                                album = candidate.song.album,
-                                externalEnergy = feats?.energy,
-                                externalKey = feats?.key,
-                                externalDanceability = feats?.danceability,
-                                externalValence = feats?.valence,
-                                externalAcousticness = feats?.acousticness,
-                                externalFeaturesSource = feats?.source,
+                            Triple(
+                                candidate,
+                                candidate.song,
+                                app.myspoti.automix.DjTrackCandidate(
+                                    id = candidate.song.spotifyTrackId,
+                                    title = candidate.song.title,
+                                    artist = candidate.song.singer,
+                                    source = app.myspoti.automix.DjTrackSource.SPOTIFY_STREAM,
+                                    artistIds = candidate.song.artistIds.toSet(),
+                                    genres = candidate.genres,
+                                    artistAffinity = candidate.artistAffinity,
+                                    externalBpm = candidate.tempo?.bpm?.takeIf { useExternalTempo },
+                                    externalBpmSource = candidate.tempo?.source?.takeIf { useExternalTempo },
+                                    album = candidate.song.album,
+                                    externalEnergy = feats?.energy,
+                                    externalKey = feats?.key,
+                                    externalDanceability = feats?.danceability,
+                                    externalValence = feats?.valence,
+                                    externalAcousticness = feats?.acousticness,
+                                    externalFeaturesSource = feats?.source,
+                                ),
                             )
-                        }.toList()
+                        }
                     if (candidates.isEmpty()) return@withContext emptyList<SongsModel>() to emptyMap<String, List<String>>()
                     val seedFeats = ZeekTempo.cachedFeatures(seedId).takeIf { useExternalTempo }
                     val seedGenres = found.firstOrNull()?.seedGenres.orEmpty()
+                    ZeekSetStore.rememberTrack(seedId, genres = seedGenres, artistIds = seedArtistIds)
                     val remaining = candidates.toMutableList()
                     val selected = mutableListOf<SongsModel>()
+                    val selectedGenres = LinkedHashMap<String, Set<String>>()
                     val tagsMap = linkedMapOf<String, List<String>>()
                     val selectedIds = mutableSetOf<String>()
                     val artistUse = mutableMapOf<String, Int>()
+                    val seedArtistKeys = seedArtistIds.toSet().ifEmpty {
+                        ZeekTempo.leadArtist(seedArtist).lowercase().trim().takeIf(String::isNotBlank)?.let { setOf("name:$it") }.orEmpty()
+                    }
+                    seedArtistKeys.forEach { artistUse[it] = (artistUse[it] ?: 0) + 1 }
                     val recentEnergies = mutableListOf<Double>()
+                    val rng = kotlin.random.Random(round.toLong() * 31L + System.currentTimeMillis())
+                    val spread = (0.08 + discoveryBias.coerceAtLeast(0.0) * 0.10 + if (round > 0) 0.04 else 0.0).coerceIn(0.06, 0.18)
                     var previous = app.myspoti.automix.DjTrackCandidate(
                         id = seedId,
                         title = seedTitle,
                         artist = seedArtist,
                         source = app.myspoti.automix.DjTrackSource.SPOTIFY_STREAM,
-                        artistIds = seedArtistIds.toSet(),
+                        artistIds = seedArtistKeys,
                         genres = seedGenres,
                         externalBpm = seedTempo?.bpm?.takeIf { useExternalTempo },
                         externalBpmSource = seedTempo?.source?.takeIf { useExternalTempo },
@@ -458,10 +654,10 @@ object ZeekSetActions {
                         val progress = (index + 1).toDouble() / ZeekSetStore.MAX_SET_SIZE
                         val ranked = app.myspoti.automix.DjSetPlanner.rankNext(
                             current = previous,
-                            candidates = djPool(remaining.map { it.second }, previous, artistUse),
+                            candidates = djPool(remaining.map { it.third }, previous, artistUse),
                             vibe = activeVibe,
                             alreadyPlayed = selectedIds,
-                            recentArtistIds = artistUse.filterValues { it >= 2 }.keys + previous.artistIds,
+                            recentArtistIds = artistUse.keys + previous.artistIds,
                             olderArtistIds = olderArtists,
                             recentEnergy = recentEnergies,
                             feedback = activeFeedback,
@@ -471,17 +667,23 @@ object ZeekSetActions {
                             customVibe = activeCustom,
                             discoveryBias = discoveryBias,
                         )
-                        val pick = ranked.firstOrNull() ?: return@repeat
-                        val pair = remaining.firstOrNull { it.second.id == pick.track.id } ?: return@repeat
-                        selected += pair.first
+                        val pick = pickWeightedCandidate(ranked, scoreOf = { it.score }, spread = spread, random = rng) ?: return@repeat
+                        val chosen = remaining.firstOrNull { it.third.id == pick.track.id } ?: return@repeat
+                        selected += chosen.second
+                        selectedGenres[pick.track.id] = chosen.first.genres
                         tagsMap[pick.track.id] = compactReasonTags(pick.reasons)
                         selectedIds += pick.track.id
-                        pick.track.artistIds.forEach { artistUse[it] = (artistUse[it] ?: 0) + 1 }
+                        artistKeysOf(pick.track).forEach { artistUse[it] = (artistUse[it] ?: 0) + 1 }
                         pick.track.effectiveEnergy?.let(recentEnergies::add)
                         previous = pick.track
-                        remaining.removeAll { it.second.id == pick.track.id }
+                        remaining.removeAll { it.third.id == pick.track.id }
                     }
-                    if (selected.isNotEmpty()) feedbackStore.recordSuggested(selected)
+                    if (selected.isNotEmpty()) {
+                        feedbackStore.recordSuggested(selected)
+                        selected.forEach { song ->
+                            ZeekSetStore.rememberTrack(song.spotifyTrackId, genres = selectedGenres[song.spotifyTrackId].orEmpty(), artistIds = song.artistIds)
+                        }
+                    }
                     selected to tagsMap
                 }
                 val (songs, tagsMap) = built
@@ -490,11 +692,34 @@ object ZeekSetActions {
                         Toast.makeText(appContext, R.string.zeek_set_build_failed, Toast.LENGTH_SHORT).show()
                         return@withContext
                     }
+                    val nowLocal = if (LocalPlayer.active.value) LocalPlayer.current()?.takeIf { !it.isRadio && !it.speech } else null
+                    val nowId = resolveCurrentSpotifyId(
+                        localActive = LocalPlayer.active.value && nowLocal != null,
+                        localSpotifyId = nowLocal?.let(LocalPlayer::spotifyIdOf),
+                        engineTrackId = SongPlayer.currentTrackId,
+                    )
+                    val sameTrack = if (local != null) {
+                        nowLocal?.id == local.id || nowId == seedId
+                    } else {
+                        nowId.isBlank() || nowId == seedId
+                    }
+                    if (!sameTrack) {
+                        if (!silentOnTrackChange) {
+                            Toast.makeText(appContext, R.string.zeek_track_changed_retry, Toast.LENGTH_SHORT).show()
+                        }
+                        return@withContext
+                    }
                     val savedFeedback = ZeekFeedbackStore(appContext).snapshot()
                     ZeekSetStore.beginSession(seedId, songs, savedFeedback)
                     ZeekSetStore.replaceReasonTags(tagsMap)
                     ZeekSetStore.replace(songs, forTrackId = seedId)
-                    replaceQueue(appContext)
+                    handedOffToQueue = true
+                    replaceQueue(
+                        context = appContext,
+                        expectedTrackId = seedId,
+                        skipSameCheck = forceRebuild,
+                        onFinished = onFinished,
+                    )
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -505,17 +730,27 @@ object ZeekSetActions {
             } finally {
                 building.value = false
                 buildInFlight.set(false)
+                if (!handedOffToQueue) onFinished?.invoke(false)
             }
         }
     }
 
-    fun replaceQueue(context: Context) {
+    fun replaceQueue(
+        context: Context,
+        expectedTrackId: String? = null,
+        skipSameCheck: Boolean = false,
+        onFinished: ((Boolean) -> Unit)? = null,
+    ) {
         val appContext = context.applicationContext
         val wasActive = ZeekSetStore.active.value
         val sessionGeneration = ZeekSetStore.generation()
-        val currentId = SongPlayer.currentTrackId.ifBlank {
-            LocalPlayer.current()?.let(LocalPlayer::spotifyIdOf).orEmpty()
-        }
+        val localActive = LocalPlayer.active.value
+        val currentLocal = if (localActive) LocalPlayer.current() else null
+        val currentId = expectedTrackId?.takeIf { it.matches(spotifyId) } ?: resolveCurrentSpotifyId(
+            localActive = localActive && currentLocal != null,
+            localSpotifyId = currentLocal?.let(LocalPlayer::spotifyIdOf),
+            engineTrackId = SongPlayer.currentTrackId,
+        )
         val set = ZeekSetStore.tracks.toList()
             .takeIf { ZeekSetStore.contextTrackId == currentId }
             .orEmpty()
@@ -524,14 +759,17 @@ object ZeekSetActions {
             .take(ZeekSetStore.MAX_SET_SIZE)
         if (set.isEmpty()) {
             Toast.makeText(appContext, R.string.zeek_set_not_ready, Toast.LENGTH_SHORT).show()
+            onFinished?.invoke(false)
             return
         }
         val expectedIds = set.mapTo(linkedSetOf()) { it.spotifyTrackId }
         // Skip redundant queue writes when the exact same DJ set is already live and ordered.
-        val liveUpcomingIds = (SongPlayer.engineQueue.value.queued + SongPlayer.engineQueue.value.nextUp)
+        val liveQueuedIds = SongPlayer.engineQueue.value.queued
             .map { it.song.spotifyTrackId }
             .filter { it.matches(spotifyId) }
-        if (wasActive && liveUpcomingIds.take(set.size) == set.map { it.spotifyTrackId }) {
+        if (!skipSameCheck && isSameSetAlreadyQueued(wasActive = wasActive, expectedIds = expectedIds.toList(), queuedIds = liveQueuedIds)) {
+            Toast.makeText(appContext, R.string.zeek_set_already_next, Toast.LENGTH_SHORT).show()
+            onFinished?.invoke(true)
             return
         }
         if (!queueInFlight.compareAndSet(false, true)) {
@@ -545,7 +783,7 @@ object ZeekSetActions {
         // and promote Obsidian as the primary audio source for DJ Mode before queuing tracks.
         com.music.spotui.extensions.ObsidianSource.activateForDjMode()
         ZeekSetStore.standaloneContext.value = true
-        SongPlayer.clearPlaybackContext()
+        SongPlayer.clearPlaybackContext(trimUpcoming = true)
 
         val localExpectedIds = if (LocalPlayer.active.value) {
             set.filter { com.music.spotui.extensions.ExtensionAudio.queueTrack(it) != null }
@@ -555,8 +793,9 @@ object ZeekSetActions {
         }
         SongPlayer.queueSongs(set, next = true, done = { inserted ->
             app.myspoti.host.android.MyspotiRuntime.scope.launch {
+                var confirmed = false
                 try {
-                    val confirmed = inserted == expectedIds.size && (
+                    confirmed = inserted == expectedIds.size && (
                         localExpectedIds.isEmpty() || withTimeoutOrNull(CONFIRM_TIMEOUT_MS) {
                             snapshotFlow { SongPlayer.engineQueue.value }.first { queue ->
                                 val visibleIds = (queue.queued + queue.nextUp).mapTo(HashSet()) { it.song.spotifyTrackId }
@@ -580,6 +819,7 @@ object ZeekSetActions {
                         Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
                     }
                 } finally {
+                    onFinished?.invoke(confirmed)
                     queuing.value = false
                     queueInFlight.set(false)
                     val pending = pendingReplaceContext.getAndSet(null)

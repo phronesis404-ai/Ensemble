@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -21,6 +22,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.math.min
@@ -32,6 +34,7 @@ import kotlin.math.min
 class VoiceAudioOutput(
     context: Context,
     private val duckCallback: (Float) -> Unit = {},
+    private val shouldRequestAudioFocus: () -> Boolean = { true },
 ) {
     private val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -39,9 +42,11 @@ class VoiceAudioOutput(
     @Volatile private var activeTrack: AudioTrack? = null
     private val activeMediaPlayer = AtomicReference<MediaPlayer?>(null)
     @Volatile private var stopRequested = false
+    private val focusHeld = AtomicBoolean(false)
 
+    // USAGE_MEDIA keeps device EQ active instead of dropping it like navigation guidance streams can.
     private val speechAttributes = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+        .setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
         .build()
 
@@ -54,13 +59,26 @@ class VoiceAudioOutput(
     /** Holds ducking and audio focus around a platform TTS call or custom playback lambda. */
     suspend fun withDucking(block: suspend () -> Unit) = playMutex.withLock {
         stopRequested = false
-        requestFocus()
-        rampGain(from = 1.0f, to = DUCK_LEVEL, durationMs = DUCK_DOWN_MS)
+        val requestedFocus = requestFocusIfNeeded()
+        var cancelled = false
         try {
+            rampGain(from = 1.0f, to = DUCK_LEVEL, durationMs = DUCK_DOWN_MS)
             block()
+        } catch (ce: CancellationException) {
+            cancelled = true
+            throw ce
         } finally {
-            rampGain(from = DUCK_LEVEL, to = 1.0f, durationMs = DUCK_UP_MS)
-            abandonFocus()
+            withContext(NonCancellable) {
+                try {
+                    if (cancelled || stopRequested) {
+                        runCatching { duckCallback(1.0f) }
+                    } else {
+                        rampGain(from = DUCK_LEVEL, to = 1.0f, durationMs = DUCK_UP_MS)
+                    }
+                } finally {
+                    if (requestedFocus) abandonFocus()
+                }
+            }
         }
     }
 
@@ -68,10 +86,11 @@ class VoiceAudioOutput(
     suspend fun playPcm(samples: FloatArray, sampleRate: Int) = playMutex.withLock {
         if (samples.isEmpty() || sampleRate <= 0) return@withLock
         stopRequested = false
-        requestFocus()
-        rampGain(from = 1.0f, to = DUCK_LEVEL, durationMs = DUCK_DOWN_MS)
+        val requestedFocus = requestFocusIfNeeded()
+        var cancelled = false
         var track: AudioTrack? = null
         try {
+            rampGain(from = 1.0f, to = DUCK_LEVEL, durationMs = DUCK_DOWN_MS)
             val minBuf = AudioTrack.getMinBufferSize(
                 sampleRate,
                 AudioFormat.CHANNEL_OUT_MONO,
@@ -103,6 +122,9 @@ class VoiceAudioOutput(
             if (!stopRequested) {
                 delay(120L)
             }
+        } catch (ce: CancellationException) {
+            cancelled = true
+            throw ce
         } finally {
             activeTrack = null
             runCatching {
@@ -110,8 +132,17 @@ class VoiceAudioOutput(
                 track?.flush()
                 track?.release()
             }
-            rampGain(from = DUCK_LEVEL, to = 1.0f, durationMs = DUCK_UP_MS)
-            abandonFocus()
+            withContext(NonCancellable) {
+                try {
+                    if (cancelled || stopRequested) {
+                        runCatching { duckCallback(1.0f) }
+                    } else {
+                        rampGain(from = DUCK_LEVEL, to = 1.0f, durationMs = DUCK_UP_MS)
+                    }
+                } finally {
+                    if (requestedFocus) abandonFocus()
+                }
+            }
         }
     }
 
@@ -124,21 +155,32 @@ class VoiceAudioOutput(
             return@withLock Result.failure(IllegalArgumentException("Audio file is missing or empty."))
         }
         stopRequested = false
-        requestFocus()
-        rampGain(from = 1.0f, to = DUCK_LEVEL, durationMs = DUCK_DOWN_MS)
+        val requestedFocus = requestFocusIfNeeded()
+        var cancelled = false
         try {
+            rampGain(from = 1.0f, to = DUCK_LEVEL, durationMs = DUCK_DOWN_MS)
             if (format.equals("pcm", ignoreCase = true)) {
                 playPcm16FileLocked(file, sampleRate = 24_000)
             } else {
                 playMediaFileLocked(file)
             }
         } catch (ce: CancellationException) {
+            cancelled = true
             throw ce
         } catch (t: Throwable) {
             Result.failure(t)
         } finally {
-            rampGain(from = DUCK_LEVEL, to = 1.0f, durationMs = DUCK_UP_MS)
-            abandonFocus()
+            withContext(NonCancellable) {
+                try {
+                    if (cancelled || stopRequested) {
+                        runCatching { duckCallback(1.0f) }
+                    } else {
+                        rampGain(from = DUCK_LEVEL, to = 1.0f, durationMs = DUCK_UP_MS)
+                    }
+                } finally {
+                    if (requestedFocus) abandonFocus()
+                }
+            }
         }
     }
 
@@ -222,12 +264,22 @@ class VoiceAudioOutput(
             track.play()
             FileInputStream(file).use { input ->
                 val buf = ByteArray(8192)
+                var carry = -1
                 while (!stopRequested) {
                     currentCoroutineContext().ensureActive()
-                    val read = input.read(buf)
+                    val offset = if (carry >= 0) {
+                        buf[0] = carry.toByte()
+                        carry = -1
+                        1
+                    } else 0
+                    val read = input.read(buf, offset, buf.size - offset)
                     if (read <= 0) break
-                    val evenBytes = read and 1.inv()
-                    if (evenBytes <= 0) break
+                    val total = offset + read
+                    val evenBytes = total and 1.inv()
+                    if (total != evenBytes) {
+                        carry = buf[total - 1].toInt() and 0xFF
+                    }
+                    if (evenBytes <= 0) continue
                     val written = track.write(buf, 0, evenBytes, AudioTrack.WRITE_BLOCKING)
                     if (written <= 0) break
                 }
@@ -263,6 +315,7 @@ class VoiceAudioOutput(
             }
         }
         runCatching { duckCallback(1.0f) }
+        abandonFocus()
     }
 
     private fun runOnMain(block: () -> Unit) {
@@ -283,11 +336,16 @@ class VoiceAudioOutput(
         }
     }
 
-    private fun requestFocus() {
-        runCatching { audioManager?.requestAudioFocus(focusRequest) }
+    private fun requestFocusIfNeeded(): Boolean {
+        if (!runCatching { shouldRequestAudioFocus() }.getOrDefault(true)) return false
+        val ok = runCatching { audioManager?.requestAudioFocus(focusRequest) != AudioManager.AUDIOFOCUS_REQUEST_FAILED }
+            .getOrDefault(false)
+        if (ok) focusHeld.set(true)
+        return ok
     }
 
     private fun abandonFocus() {
+        if (!focusHeld.compareAndSet(true, false)) return
         runCatching { audioManager?.abandonAudioFocusRequest(focusRequest) }
     }
 

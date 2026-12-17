@@ -759,6 +759,7 @@ internal fun CircleGlyph(
     contentDescription: String,
     onClick: () -> Unit,
     active: Boolean = false,
+    busy: Boolean = false,
 ) {
     val discAlpha by animateFloatAsState(
         targetValue = if (active) 0.40f else 0.24f,
@@ -770,6 +771,7 @@ internal fun CircleGlyph(
             .clip(CircleShape)
             .background(LocalPlayerTint.current.copy(alpha = discAlpha))
             .clickable(
+                enabled = !busy,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
             ) {
@@ -778,17 +780,25 @@ internal fun CircleGlyph(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Crossfade(
-            targetState = icon,
-            animationSpec = tween(durationMillis = 180),
-            label = "playerMenuGlyph",
-        ) { glyph ->
-            Icon(
-                imageVector = glyph,
-                contentDescription = contentDescription,
-                tint = LocalPlayerTint.current,
-                modifier = Modifier.size(19.dp),
+        if (busy) {
+            androidx.compose.material3.CircularProgressIndicator(
+                color = LocalPlayerTint.current,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(16.dp),
             )
+        } else {
+            Crossfade(
+                targetState = icon,
+                animationSpec = tween(durationMillis = 180),
+                label = "playerMenuGlyph",
+            ) { glyph ->
+                Icon(
+                    imageVector = glyph,
+                    contentDescription = contentDescription,
+                    tint = LocalPlayerTint.current,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
         }
     }
 }

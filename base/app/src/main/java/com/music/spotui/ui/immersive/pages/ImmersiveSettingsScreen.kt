@@ -18,11 +18,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
@@ -1219,30 +1221,204 @@ private fun rotationLabel(mode: String): Int = when (mode) {
 }
 
 /** The accent colour of one look, for everyone (the same palette the supporter sheet uses). */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun AccentRow(look: com.music.spotui.data.preferences.Look) {
     val ctx = LocalContext.current
+    val isImmersive = look == com.music.spotui.data.preferences.Look.IMMERSIVE
+    val current = com.music.spotui.data.api.SupportReminder.accentOf(look)
+    val customHex = if (isImmersive) com.music.spotui.data.api.SupportReminder.immersiveCustomHex else null
+    val detectedColors = if (isImmersive) Immersive.detectedCoverColors else emptyList()
+    val liveHex = if (isImmersive) Immersive.trackAccentHex else null
+    var showHexDialog by remember { mutableStateOf(false) }
+
     androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text(stringResource(R.string.supporter_accent), style = Immersive.Body)
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(top = 10.dp)) {
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(top = 10.dp),
+        ) {
             for (a in com.music.spotui.data.api.SupportReminder.Accent.entries) {
-                val selected = com.music.spotui.data.api.SupportReminder.accentOf(look) == a
+                val selected = customHex == null && current == a
                 val name = stringResource(when (a) {
                     com.music.spotui.data.api.SupportReminder.Accent.GREEN -> R.string.color_green
                     com.music.spotui.data.api.SupportReminder.Accent.BLUE -> R.string.color_blue
                     com.music.spotui.data.api.SupportReminder.Accent.PURPLE -> R.string.color_purple
                     com.music.spotui.data.api.SupportReminder.Accent.PINK -> R.string.color_pink
                     com.music.spotui.data.api.SupportReminder.Accent.ORANGE -> R.string.color_orange
+                    com.music.spotui.data.api.SupportReminder.Accent.RED -> R.string.color_red
+                    com.music.spotui.data.api.SupportReminder.Accent.CORAL -> R.string.color_coral
+                    com.music.spotui.data.api.SupportReminder.Accent.AMBER -> R.string.color_amber
+                    com.music.spotui.data.api.SupportReminder.Accent.GOLD -> R.string.color_gold
+                    com.music.spotui.data.api.SupportReminder.Accent.TEAL -> R.string.color_teal
+                    com.music.spotui.data.api.SupportReminder.Accent.CYAN -> R.string.color_cyan
+                    com.music.spotui.data.api.SupportReminder.Accent.INDIGO -> R.string.color_indigo
+                    com.music.spotui.data.api.SupportReminder.Accent.ADAPTIVE -> R.string.color_adaptive
                 })
                 Box(
-                    Modifier.size(38.dp)
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(36.dp)
                         .semantics { contentDescription = name; role = Role.RadioButton }
-                        .clip(CircleShape).background(a.color)
+                        .clip(CircleShape)
+                        .then(
+                            if (a.isAdaptive) Modifier.background(com.music.spotui.ui.theme.adaptiveAccentBrush())
+                            else Modifier.background(a.color),
+                        )
                         .then(if (selected) Modifier.border(3.dp, Immersive.Text, CircleShape) else Modifier)
                         .clickable { com.music.spotui.data.api.SupportReminder.setAccent(ctx, look, a) },
-                )
+                ) {
+                    if (a.isAdaptive) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(20.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.28f)),
+                        ) {
+                            androidx.compose.material3.Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
+        if (isImmersive) {
+            val statusColor = when {
+                customHex != null -> com.music.spotui.data.api.SupportReminder.parseHexColor(customHex)
+                current.isAdaptive -> Immersive.trackAccent
+                else -> null
+            }
+            val statusText = when {
+                customHex != null -> stringResource(R.string.color_custom_hex_active, customHex)
+                current.isAdaptive && liveHex != null -> stringResource(R.string.color_adaptive_detected, liveHex)
+                current.isAdaptive -> stringResource(R.string.color_adaptive_desc)
+                else -> null
+            }
+            if (statusText != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 10.dp),
+                ) {
+                    if (statusColor != null) {
+                        Box(
+                            Modifier.size(12.dp)
+                                .clip(CircleShape)
+                                .background(statusColor)
+                                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                        )
+                    }
+                    Text(statusText, style = Immersive.Caption)
+                }
+            }
+            Text(
+                stringResource(R.string.color_cover_palette),
+                style = Immersive.Caption,
+                modifier = Modifier.padding(top = 10.dp),
+            )
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 6.dp),
+            ) {
+                for (swatch in detectedColors.distinctBy { com.music.spotui.data.api.SupportReminder.formatHex(it) }) {
+                    val hex = com.music.spotui.data.api.SupportReminder.formatHex(swatch)
+                    val pinned = customHex.equals(hex, ignoreCase = true)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = if (pinned) 0.16f else 0.08f))
+                            .border(
+                                width = if (pinned) 1.5.dp else 1.dp,
+                                color = if (pinned) Immersive.Text else Color.White.copy(alpha = 0.14f),
+                                shape = CircleShape,
+                            )
+                            .clickable { com.music.spotui.data.api.SupportReminder.setImmersiveCustomHex(ctx, hex) }
+                            .padding(start = 6.dp, end = 10.dp, top = 5.dp, bottom = 5.dp),
+                    ) {
+                        Box(Modifier.size(14.dp).clip(CircleShape).background(swatch))
+                        Text(hex, style = Immersive.Caption, color = Immersive.Text)
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                        .clickable { showHexDialog = true }
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                ) {
+                    Text(stringResource(R.string.color_custom_hex_label), style = Immersive.Caption, color = Immersive.Text)
+                }
+            }
+        } else if (current.isAdaptive) {
+            Text(
+                stringResource(R.string.color_adaptive_desc),
+                style = Immersive.Caption,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+    }
+
+    if (showHexDialog) {
+        var input by remember { mutableStateOf(customHex ?: liveHex ?: "#2DD4BF") }
+        var error by remember { mutableStateOf(false) }
+        val preview = com.music.spotui.data.api.SupportReminder.parseHexColor(input)
+        ImmersiveAlertDialog(
+            onDismissRequest = { showHexDialog = false },
+            title = { Text(stringResource(R.string.color_custom_hex_title)) },
+            text = {
+                androidx.compose.foundation.layout.Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            Modifier.size(28.dp)
+                                .clip(CircleShape)
+                                .background(preview ?: Color.White.copy(alpha = 0.12f))
+                                .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape),
+                        )
+                        androidx.compose.material3.OutlinedTextField(
+                            value = input,
+                            onValueChange = { input = it; error = false },
+                            placeholder = { Text(stringResource(R.string.color_custom_hex_hint)) },
+                            singleLine = true,
+                            isError = error,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (error) {
+                        Text(
+                            stringResource(R.string.color_custom_hex_invalid),
+                            style = Immersive.Caption,
+                            color = Immersive.Destructive,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (com.music.spotui.data.api.SupportReminder.setImmersiveCustomHex(ctx, input)) {
+                        showHexDialog = false
+                    } else {
+                        error = true
+                    }
+                }) {
+                    Text(stringResource(android.R.string.ok))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showHexDialog = false }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            },
+        )
     }
 }
 

@@ -52,6 +52,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -1230,6 +1231,42 @@ fun PlayerInfo(
                         indication = null,
                     ) { onArtistClick() } else Modifier).titleMarquee(enabled = scrolls.value, iterations = 3),
                 )
+            }
+        }
+        // DJ button beside the + / like control so starting or refreshing a DJ set is one tap away.
+        if (!adPlaying) {
+            val djCtx = LocalContext.current
+            val djActive by com.music.spotui.zeek.ZeekSetStore.active
+            val djBusy = com.music.spotui.zeek.ZeekSetActions.building.value ||
+                com.music.spotui.zeek.ZeekSetActions.queuing.value
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(com.music.spotui.ui.components.MinTouch)
+                    .clip(CircleShape)
+                    .clickable(
+                        enabled = !djBusy,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        com.music.spotui.di.Haptics.click()
+                        com.music.spotui.zeek.ZeekSetActions.buildOrReplaceQueue(djCtx)
+                    },
+            ) {
+                if (djBusy) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        color = if (djActive) com.music.spotui.ui.theme.AppAccent else Color.White,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = stringResource(R.string.zeek_queue_action),
+                        tint = if (djActive) com.music.spotui.ui.theme.AppAccent else Color.White,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
             }
         }
         // No like for a file of the device (not in the Spotify library; an extension's stream or a

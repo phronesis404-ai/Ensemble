@@ -291,6 +291,33 @@ class DjSetPlannerTest {
         assertEquals("folk", ranked.first().track.id)
     }
 
+    @Test fun sameArtistDoesNotGetOverlapBonusAgainstVarietyPenalty() {
+        val current = local("now", energy = 0.6, bpm = 118.0, key = 0, artistIds = setOf("a1"))
+        val sameArtist = local("same", energy = 0.6, bpm = 118.0, key = 0, artistIds = setOf("a1"))
+        val freshArtist = local("fresh", energy = 0.6, bpm = 118.0, key = 0, artistIds = setOf("a2"))
+
+        val ranked = DjSetPlanner.rankNext(
+            current = current,
+            candidates = listOf(sameArtist, freshArtist),
+            vibe = DjVibe.GROOVE,
+            recentArtistIds = setOf("a1"),
+        )
+        assertEquals("fresh", ranked.first().track.id)
+        assertTrue(ranked.first().score > ranked.last().score)
+    }
+
+    @Test fun discoveryBiasSteersDeeperCutsWithoutCollapsingWeight() {
+        val popular = stream("popular").copy(artistAffinity = 0.90)
+        val deepCut = stream("deep").copy(artistAffinity = 0.20)
+        val ranked = DjSetPlanner.rankNext(
+            current = null,
+            candidates = listOf(popular, deepCut),
+            vibe = DjVibe.CHILL,
+            discoveryBias = 0.5,
+        )
+        assertEquals("deep", ranked.first().track.id)
+    }
+
     @Test fun compoundGenreHintsOverrideCoarseParentKeywords() {
         assertEquals(0.28, genreEnergyHint("deep house")!!, 0.001)
         assertEquals(0.28, genreEnergyHint("lo-fi hip hop")!!, 0.001)

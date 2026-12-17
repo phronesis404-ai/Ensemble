@@ -186,6 +186,7 @@ class EnsembleProviderAdapter : YouRadioProvider {
         coverUri = coverUri,
         durationMs = durationMs,
         artistIds = artistIds.map { it.substringAfterLast(':') }.filter(::isSpotifyId),
+        providerEnergy = com.music.spotui.zeek.ZeekTempo.cachedFeatures(spotifyTrackId)?.energy,
         source = source,
         playable = playable,
     )

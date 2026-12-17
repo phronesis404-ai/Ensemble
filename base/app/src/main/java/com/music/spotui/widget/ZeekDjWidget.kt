@@ -4,6 +4,7 @@ package com.music.spotui.widget
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
@@ -18,6 +19,22 @@ import com.music.spotui.zeek.ZeekTimeAware
  * Compact 2x1 home-screen widget showing Zeek DJ status and launching your active or suggested vibe.
  */
 class ZeekDjWidget : AppWidgetProvider() {
+    companion object {
+        /** Triggers an immediate widget refresh whenever Zeek DJ active state or vibe changes. */
+        fun refresh(context: Context) {
+            runCatching {
+                val app = context.applicationContext
+                val mgr = AppWidgetManager.getInstance(app) ?: return
+                val ids = mgr.getAppWidgetIds(ComponentName(app, ZeekDjWidget::class.java))
+                if (ids.isEmpty()) return
+                val intent = Intent(app, ZeekDjWidget::class.java).apply {
+                    action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+                }
+                app.sendBroadcast(intent)
+            }
+        }
+    }
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         val active = ZeekSetStore.active.value
         val subtitle = if (active) {
