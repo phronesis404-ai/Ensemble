@@ -65,7 +65,6 @@ internal fun ObsidianInAppSourceCard(
     val installState by ObsidianSource.installState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val available = remember(registry) { ObsidianSource.isAvailable() }
-    ObsidianPermissionDialog()
 
     val cardTint = androidx.compose.ui.graphics.lerp(tone(0xFF202024), Color(0xFF7C4DFF), 0.10f)
     if (!available) {
@@ -341,10 +340,30 @@ internal fun ObsidianPermissionDialog() {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    "This extension requests the following permissions from phronesis404-ai/ensemble-extensions:",
+                    "This third-party extension is downloaded from phronesis404-ai/ensemble-extensions.",
                     color = AppMuted,
                     fontSize = 13.sp,
                 )
+                if (pending.showThirdPartyNotice) {
+                    Text(
+                        "Third-party extensions run outside Ensemble's built-in Spotify client. Only install if you trust this source.",
+                        color = AppText,
+                        fontSize = 12.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(alpha = 0.06f))
+                            .padding(10.dp),
+                    )
+                }
+                if (pending.permissions.isNotEmpty()) {
+                    Text(
+                        "Requested permissions:",
+                        color = AppMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
                 pending.permissions.forEach { ask ->
                     Column(
                         modifier = Modifier

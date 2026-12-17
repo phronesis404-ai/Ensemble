@@ -53,13 +53,34 @@ object RadioFavoritesStore {
             .getOrElse { throw IllegalArgumentException("Invalid radio favorites backup.", it) }
         val sanitized = serializeFavorites(parsed.values)
         val f = synchronized(lock) { file ?: File(context.applicationContext.filesDir, "radio_favorites.json").also { file = it } }
-        applySnapshotOnMain(parsed, await = true)
-        val hasAndroidLooper = runCatching { Looper.getMainLooper() }.getOrNull() != null
-        if (!hasAndroidLooper) {
-            synchronized(lock) { writeAtomically(f, sanitized) }
-        } else {
-            ioScope.launch {
+        val main = runCatching { Looper.getMainLooper() }.getOrNull()
+        val handler = if (main != null) mainHandler else null
+        if (main == null || runCatching { Looper.myLooper() }.getOrNull() == main || handler == null) {
+            synchronized(lock) {
+                favorites.clear()
+                favorites.putAll(parsed)
+            }
+            if (main == null) {
                 synchronized(lock) { writeAtomically(f, sanitized) }
+            } else {
+                ioScope.launch { synchronized(lock) { writeAtomically(f, sanitized) } }
+            }
+        } else {
+            val latch = java.util.concurrent.CountDownLatch(1)
+            val posted = handler.post {
+                try {
+                    synchronized(lock) {
+                        favorites.clear()
+                        favorites.putAll(parsed)
+                    }
+                    // Queue write inside the Main block so no tap can sneak in between update and enqueue.
+                    ioScope.launch { synchronized(lock) { writeAtomically(f, sanitized) } }
+                } finally {
+                    latch.countDown()
+                }
+            }
+            if (posted) {
+                latch.await(2, java.util.concurrent.TimeUnit.SECONDS)
             }
         }
     }

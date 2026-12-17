@@ -154,8 +154,10 @@ object EnsembleBackup {
         }
 
         root.optJSONObject("radioFavorites")?.let { rf ->
-            com.music.spotui.radio.RadioFavoritesStore.importJson(app, rf.toString())
-            count++
+            val ok = runCatching {
+                com.music.spotui.radio.RadioFavoritesStore.importJson(app, rf.toString())
+            }.isSuccess
+            if (ok) count++
         }
 
         root.optJSONObject("appUiPrefs")?.let { ui ->

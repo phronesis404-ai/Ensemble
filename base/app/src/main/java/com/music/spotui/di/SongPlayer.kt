@@ -1906,8 +1906,11 @@ object SongPlayer {
 
     /** When the user last skipped, went back, paused, played or picked a song (elapsedRealtime). */
     @Volatile private var userActedAt = 0L
+    @Volatile private var pendingQueueHandoff: kotlinx.coroutines.Job? = null
     private fun userActed() {
         userActedAt = android.os.SystemClock.elapsedRealtime()
+        pendingQueueHandoff?.cancel()
+        pendingQueueHandoff = null
         if (MyspotiRuntime.isStarted) runCatching { MyspotiRuntime.spotify.player.noteUserAction() }
         invalidateHandoff()
     }
@@ -3875,7 +3878,7 @@ object SongPlayer {
             return
         }
         playSong(trackId, context = context, songs = listOf(first), alone = true)
-        queueAfterPlayHandOff(trackId, upcoming, replaceExisting = replaceExisting, forceSpotify = true)
+        queueAfterPlayHandOff(trackId, upcoming, replaceExisting = replaceExisting, forceSpotify = false)
     }
 
     private fun queueAfterPlayHandOff(
@@ -3885,16 +3888,21 @@ object SongPlayer {
         forceSpotify: Boolean,
     ) {
         if (upcoming.isEmpty()) return
-        scope.launch {
+        pendingQueueHandoff?.cancel()
+        val job = scope.launch {
             val deadline = SystemClock.elapsedRealtime() + 2_000L
             while (SystemClock.elapsedRealtime() < deadline) {
-                val localCleared = !forceSpotify || !LocalPlayer.active.value
-                val trackReady = currentTrackId == startedTrackId
-                if (localCleared && trackReady) break
+                if (coroutineContext[kotlinx.coroutines.Job]?.isActive == false) return@launch
+                val localActive = LocalPlayer.active.value
+                val localPlayingStarted = localActive && LocalPlayer.current()?.let(LocalPlayer::spotifyIdOf) == startedTrackId
+                val spotifyReady = !localActive && currentTrackId == startedTrackId
+                if (if (forceSpotify) spotifyReady else (localPlayingStarted || spotifyReady)) break
                 kotlinx.coroutines.delay(50)
             }
             queueSongs(upcoming, next = false, replaceExisting = replaceExisting, forceSpotify = forceSpotify) {}
         }
+        pendingQueueHandoff = job
+        job.invokeOnCompletion { if (pendingQueueHandoff === job) pendingQueueHandoff = null }
     }
 
     /** Removes an upcoming track matching [trackId] from whichever player queue is active. */

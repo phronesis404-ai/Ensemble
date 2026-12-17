@@ -1323,7 +1323,8 @@ private fun AccentRow(look: com.music.spotui.data.preferences.Look) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(top = 6.dp),
             ) {
-                for (swatch in detectedColors.distinctBy { com.music.spotui.data.api.SupportReminder.formatHex(it) }) {
+                for (rawSwatch in detectedColors.distinctBy { com.music.spotui.data.api.SupportReminder.formatHex(it) }) {
+                    val swatch = com.music.spotui.data.api.SupportReminder.clampAccentLightness(rawSwatch)
                     val hex = com.music.spotui.data.api.SupportReminder.formatHex(swatch)
                     val pinned = customHex.equals(hex, ignoreCase = true)
                     Row(

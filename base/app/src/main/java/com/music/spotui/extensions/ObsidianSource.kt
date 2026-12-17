@@ -31,6 +31,7 @@ object ObsidianSource {
     data class PendingInstall(
         val version: String,
         val permissions: List<app.myspoti.extensions.Ask>,
+        val showThirdPartyNotice: Boolean,
         val fetched: ExtensionUpdates.Fetched,
     )
 
@@ -181,7 +182,9 @@ object ObsidianSource {
             _installState.value = InstallState(installing = true, status = "Downloading Obsidian ${entry.version}…", error = null)
             val fetched = Extensions.fetch(ExtensionStore.OFFICIAL_REPO, entry)
             val asks = fetched.pkg.manifest.asks()
-            if (asks.isEmpty()) {
+            val needsNotice = fetched.pkg.manifest.welcome != null ||
+                !Extensions.registry.value.noticeAccepted.contains(ID)
+            if (asks.isEmpty() && !needsNotice) {
                 return finishInstall(fetched)
             }
             _installState.value = InstallState(
@@ -191,6 +194,7 @@ object ObsidianSource {
                 pending = PendingInstall(
                     version = fetched.pkg.manifest.version,
                     permissions = asks,
+                    showThirdPartyNotice = needsNotice,
                     fetched = fetched,
                 ),
             )

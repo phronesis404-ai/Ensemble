@@ -35,7 +35,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
@@ -88,7 +87,6 @@ import app.ensemble.zeekvoice.EistTtsSettings
 import app.ensemble.zeekvoice.EistTtsVoice
 import app.ensemble.zeekvoice.EistUsageInfo
 import app.ensemble.zeekvoice.TtsProvider
-import app.ensemble.zeekvoice.VoiceDescriptor
 import app.ensemble.zeekvoice.VoiceRepository
 import app.ensemble.zeekvoice.VoiceStyle
 import app.ensemble.zeekvoice.ZeekSpeechController
@@ -107,7 +105,7 @@ private val VsOk = Color(0xFF4ADE80)
 private val VsWarn = Color(0xFFFBBF24)
 
 /**
- * Zeek Voice Studio: configure Offline / System TTS, Microsoft Edge TTS (primary online),
+ * Zeek Voice Studio: configure Microsoft Edge TTS (primary online)
  * or Éist TTS (secondary online). Each provider keeps its own separated voice list and settings.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -126,7 +124,6 @@ fun ZeekVoiceStudioSheet(
     val enabled by controller.repository.enabled.collectAsState()
     val provider by controller.repository.provider.collectAsState()
     val autoFallbackOnline by controller.repository.autoFallbackOnline.collectAsState()
-    val selectedSystemVoiceName by controller.repository.selectedSystemVoiceName.collectAsState()
     val rate by controller.repository.rate.collectAsState()
     val pitch by controller.repository.pitch.collectAsState()
     val frequency by controller.repository.frequency.collectAsState()
@@ -134,7 +131,6 @@ fun ZeekVoiceStudioSheet(
     val edgeSettings by controller.repository.edgeSettings.collectAsState()
     val eistSettings by controller.repository.eistSettings.collectAsState()
 
-    val systemVoices by controller.systemVoices.collectAsState()
     val edgeVoices by controller.edgeVoices.collectAsState()
     val edgeLoading by controller.edgeVoicesLoading.collectAsState()
     val eistVoices by controller.eistVoices.collectAsState()
@@ -144,13 +140,9 @@ fun ZeekVoiceStudioSheet(
     val cacheBytes by controller.cacheBytes.collectAsState()
     val status by controller.status.collectAsState()
 
-    var systemLangFilter by remember { mutableStateOf("All") }
     var edgeLangFilter by remember { mutableStateOf("en") }
     var eistLangFilter by remember { mutableStateOf("en") }
 
-    LaunchedEffect(Unit) {
-        controller.refreshSystemVoices()
-    }
     LaunchedEffect(provider) {
         if (provider == TtsProvider.EDGE_TTS) controller.refreshEdgeVoices(force = false)
         if (provider == TtsProvider.EIST_TTS) controller.refreshEistVoices(force = false)
@@ -189,7 +181,7 @@ fun ZeekVoiceStudioSheet(
                 Column(Modifier.weight(1f)) {
                     Text("Zeek Voice Studio", color = VsText, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        "Remote neural & offline device voices",
+                        "Neural DJ voices (Edge TTS & Éist)",
                         color = VsMuted,
                         fontSize = 12.sp,
                         maxLines = 1,
@@ -298,49 +290,6 @@ fun ZeekVoiceStudioSheet(
                 }
 
                 when (provider) {
-                    TtsProvider.OFFLINE_SYSTEM -> {
-                        item(key = "system-header") {
-                            SystemSectionHeader(
-                                count = systemVoices.size,
-                                selectedFilter = systemLangFilter,
-                                languages = remember(systemVoices) {
-                                    listOf("All") + systemVoices
-                                        .map { it.languageTag.substringBefore('-').lowercase(Locale.ROOT) }
-                                        .filter(String::isNotBlank)
-                                        .distinct()
-                                        .sorted()
-                                },
-                                onFilter = { systemLangFilter = it },
-                                onInstallVoices = {
-                                    runCatching { context.startActivity(controller.installSystemVoiceDataIntent()) }
-                                        .onFailure {
-                                            Toast.makeText(context, "Open Android Settings > Text-to-speech", Toast.LENGTH_SHORT).show()
-                                        }
-                                },
-                                onRefresh = { controller.refreshSystemVoices() },
-                            )
-                        }
-                        val filteredSystem = systemVoices.filter { v ->
-                            systemLangFilter == "All" ||
-                                v.languageTag.substringBefore('-').equals(systemLangFilter, ignoreCase = true)
-                        }
-                        if (filteredSystem.isEmpty()) {
-                            item(key = "system-empty") {
-                                EmptyHintCard("No offline Android voices found for this filter. Tap Install OS voices or refresh.")
-                            }
-                        } else {
-                            items(filteredSystem, key = { "sys:${it.id}" }) { voice ->
-                                VoiceOptionRow(
-                                    title = voice.name,
-                                    subtitle = "${voice.languageLabel} · ${voice.description}",
-                                    selected = selectedSystemVoiceName == voice.systemVoiceName,
-                                    onPreview = { controller.previewSystemVoice(voice) },
-                                    onSelect = { controller.selectSystemVoice(voice) },
-                                )
-                            }
-                        }
-                    }
-
                     TtsProvider.EDGE_TTS -> {
                         item(key = "edge-settings") {
                             EdgeSettingsCard(
@@ -648,7 +597,7 @@ private fun ProviderSelectorCard(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Icon(
-                            if (option.isOnline) Icons.Rounded.CloudQueue else Icons.Rounded.OfflinePin,
+                            Icons.Rounded.CloudQueue,
                             null,
                             tint = if (active) Color.White else VsAccentLight,
                             modifier = Modifier.size(16.dp),
@@ -685,7 +634,7 @@ private fun ProviderSelectorCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "Switch between Edge TTS and Éist if one fails. Never silently drops to offline TTS.",
+                    "Switch between Edge TTS and Éist if one fails. Stays quiet when offline.",
                     color = VsMuted,
                     fontSize = 11.sp,
                 )
@@ -702,33 +651,6 @@ private fun ProviderSelectorCard(
                 ),
             )
         }
-    }
-}
-
-@Composable
-private fun SystemSectionHeader(
-    count: Int,
-    selectedFilter: String,
-    languages: List<String>,
-    onFilter: (String) -> Unit,
-    onInstallVoices: () -> Unit,
-    onRefresh: () -> Unit,
-) {
-    StudioCard {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Offline / System voices", color = VsText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("$count installed on this device", color = VsMuted, fontSize = 11.sp)
-            }
-            TextButton(onClick = onInstallVoices) {
-                Text("Install OS voices", color = VsAccentLight, fontSize = 12.sp)
-            }
-            IconButton(onClick = onRefresh) {
-                Icon(Icons.Rounded.Refresh, "Refresh", tint = VsMuted, modifier = Modifier.size(18.dp))
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        LanguageFilterRow(languages, selectedFilter, onFilter)
     }
 }
 

@@ -17,7 +17,6 @@ import org.json.JSONObject
 
 /**
  * Persists Zeek Voice Studio preferences with strict per-provider separation across:
- * - [TtsProvider.OFFLINE_SYSTEM]
  * - [TtsProvider.EDGE_TTS] (primary online, no API key)
  * - [TtsProvider.EIST_TTS] (secondary online, device-local personal API key)
  *
@@ -30,17 +29,14 @@ class VoiceRepository(context: Context) {
     private val _enabled = MutableStateFlow(false)
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
 
-    private val _provider = MutableStateFlow(TtsProvider.OFFLINE_SYSTEM)
+    private val _provider = MutableStateFlow(TtsProvider.EDGE_TTS)
     val provider: StateFlow<TtsProvider> = _provider.asStateFlow()
 
     private val _autoFallbackOnline = MutableStateFlow(false)
     val autoFallbackOnline: StateFlow<Boolean> = _autoFallbackOnline.asStateFlow()
 
-    private val _selectedVoiceId = MutableStateFlow(VoiceCatalog.SYSTEM_DEFAULT_ID)
+    private val _selectedVoiceId = MutableStateFlow("edge:${EdgeTtsSettings.DEFAULT_VOICE}")
     val selectedVoiceId: StateFlow<String> = _selectedVoiceId.asStateFlow()
-
-    private val _selectedSystemVoiceName = MutableStateFlow("")
-    val selectedSystemVoiceName: StateFlow<String> = _selectedSystemVoiceName.asStateFlow()
 
     private val _rate = MutableStateFlow(DEFAULT_RATE)
     val rate: StateFlow<Float> = _rate.asStateFlow()
@@ -66,7 +62,6 @@ class VoiceRepository(context: Context) {
 
         _enabled.value = prefs.getBoolean(KEY_ENABLED, false)
         _autoFallbackOnline.value = prefs.getBoolean(KEY_AUTO_FALLBACK_ONLINE, false)
-        _selectedSystemVoiceName.value = prefs.getString(KEY_SYSTEM_VOICE, "").orEmpty()
         _rate.value = prefs.getFloat(KEY_RATE, DEFAULT_RATE).coerceIn(MIN_RATE, MAX_RATE)
         _pitch.value = prefs.getFloat(KEY_PITCH, DEFAULT_PITCH).coerceIn(MIN_PITCH, MAX_PITCH)
         _frequency.value = prefs.getString(KEY_FREQUENCY, CommentaryFrequency.MEDIUM.name)
@@ -98,6 +93,7 @@ class VoiceRepository(context: Context) {
         val savedVoiceId = prefs.getString(KEY_VOICE_ID, "").orEmpty()
         val effectiveVoiceId = when {
             savedVoiceId.startsWith("online:") ||
+                savedVoiceId.startsWith("system:") ||
                 savedVoiceId.startsWith("kokoro") ||
                 savedVoiceId.startsWith("piper:") ||
                 savedVoiceId.startsWith("custom:") -> {
@@ -116,16 +112,12 @@ class VoiceRepository(context: Context) {
         if (prefs.getBoolean(KEY_MIGRATED, false)) return
         val legacy = appContext.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
         if (legacy.all.isNotEmpty()) {
-            val legacyVoice = legacy.getString("local_voice", "").orEmpty()
-            val editor = prefs.edit()
+            prefs.edit()
                 .putBoolean(KEY_ENABLED, legacy.getBoolean("enabled", false))
-                .putString(KEY_SYSTEM_VOICE, legacyVoice)
                 .putFloat(KEY_RATE, legacy.getFloat("speech_rate", DEFAULT_RATE).coerceIn(MIN_RATE, MAX_RATE))
                 .putFloat(KEY_PITCH, legacy.getFloat("speech_pitch", DEFAULT_PITCH).coerceIn(MIN_PITCH, MAX_PITCH))
-            if (legacyVoice.isNotBlank()) {
-                editor.putString(KEY_VOICE_ID, "system:$legacyVoice")
-            }
-            editor.putBoolean(KEY_MIGRATED, true).apply()
+                .putBoolean(KEY_MIGRATED, true)
+                .apply()
         } else {
             prefs.edit().putBoolean(KEY_MIGRATED, true).apply()
         }
@@ -148,10 +140,6 @@ class VoiceRepository(context: Context) {
     }
 
     fun activeVoiceIdFor(provider: TtsProvider): String = when (provider) {
-        TtsProvider.OFFLINE_SYSTEM -> _selectedSystemVoiceName.value
-            .takeIf(String::isNotBlank)
-            ?.let { "system:$it" }
-            ?: VoiceCatalog.SYSTEM_DEFAULT_ID
         TtsProvider.EDGE_TTS -> "edge:${_edgeSettings.value.voice}"
         TtsProvider.EIST_TTS -> "eist:${_eistSettings.value.voice}"
     }
@@ -174,19 +162,6 @@ class VoiceRepository(context: Context) {
     fun setAutoFallbackOnline(enabled: Boolean) {
         _autoFallbackOnline.value = enabled
         prefs.edit().putBoolean(KEY_AUTO_FALLBACK_ONLINE, enabled).apply()
-    }
-
-    fun selectSystemVoice(voiceId: String, systemVoiceName: String) {
-        val cleanName = systemVoiceName.trim()
-        val cleanId = if (voiceId.isNotBlank()) voiceId else VoiceCatalog.SYSTEM_DEFAULT_ID
-        _selectedSystemVoiceName.value = cleanName
-        _provider.value = TtsProvider.OFFLINE_SYSTEM
-        _selectedVoiceId.value = cleanId
-        prefs.edit()
-            .putString(KEY_PROVIDER, TtsProvider.OFFLINE_SYSTEM.id)
-            .putString(KEY_SYSTEM_VOICE, cleanName)
-            .putString(KEY_VOICE_ID, cleanId)
-            .apply()
     }
 
     fun updateEdgeSettings(settings: EdgeTtsSettings, activateProvider: Boolean = false) {
@@ -252,7 +227,6 @@ class VoiceRepository(context: Context) {
         put("enabled", _enabled.value)
         put("provider", _provider.value.id)
         put("autoFallbackOnline", _autoFallbackOnline.value)
-        put("systemVoice", _selectedSystemVoiceName.value)
         put("rate", _rate.value.toDouble())
         put("pitch", _pitch.value.toDouble())
         put("frequency", _frequency.value.name)
@@ -269,11 +243,6 @@ class VoiceRepository(context: Context) {
         if (json.has("enabled")) setEnabled(json.optBoolean("enabled", _enabled.value))
         if (json.has("autoFallbackOnline")) {
             setAutoFallbackOnline(json.optBoolean("autoFallbackOnline", false))
-        }
-        if (json.has("systemVoice")) {
-            val importedSys = json.optString("systemVoice", "").trim()
-            _selectedSystemVoiceName.value = importedSys
-            prefs.edit().putString(KEY_SYSTEM_VOICE, importedSys).apply()
         }
         if (json.has("rate")) setRate(json.optDouble("rate", DEFAULT_RATE.toDouble()).toFloat())
         if (json.has("pitch")) setPitch(json.optDouble("pitch", DEFAULT_PITCH.toDouble()).toFloat())
@@ -387,7 +356,6 @@ class VoiceRepository(context: Context) {
         private const val KEY_PROVIDER = "tts_provider"
         private const val KEY_AUTO_FALLBACK_ONLINE = "auto_fallback_online"
         private const val KEY_VOICE_ID = "selected_voice_id"
-        private const val KEY_SYSTEM_VOICE = "selected_system_voice"
         private const val KEY_RATE = "speech_rate"
         private const val KEY_PITCH = "speech_pitch"
         private const val KEY_FREQUENCY = "commentary_frequency"

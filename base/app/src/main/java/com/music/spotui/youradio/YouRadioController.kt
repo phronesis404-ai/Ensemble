@@ -351,13 +351,14 @@ object YouRadioController {
         init(context)
         if (!session.active) {
             val station = stationManager.stationOf(stationType)
-            val updated = session.copy(
-                activeStationId = station.id,
-                activeStationType = station.type,
-                config = station.config,
-                lastUpdatedMs = System.currentTimeMillis(),
-            )
-            session = updated
+            val updated = synchronized(persistLock) {
+                session.copy(
+                    activeStationId = station.id,
+                    activeStationType = station.type,
+                    config = station.config,
+                    lastUpdatedMs = System.currentTimeMillis(),
+                ).also { session = it }
+            }
             scope.launch { synchronized(persistLock) { store?.saveSession(updated) } }
             publishUiState()
             previewStationQueue(context, stationType)

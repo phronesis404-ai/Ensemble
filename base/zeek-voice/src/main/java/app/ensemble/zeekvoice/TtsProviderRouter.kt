@@ -28,7 +28,6 @@ object TtsProviderRouter {
         val otherOnline = when (selected) {
             TtsProvider.EDGE_TTS -> TtsProvider.EIST_TTS
             TtsProvider.EIST_TTS -> TtsProvider.EDGE_TTS
-            TtsProvider.OFFLINE_SYSTEM -> return emptyList()
         }
         return if (isSecondaryConfigured(otherOnline)) {
             listOf(selected, otherOnline)

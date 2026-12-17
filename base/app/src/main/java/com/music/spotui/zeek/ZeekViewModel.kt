@@ -736,13 +736,6 @@ class ZeekViewModel : ViewModel() {
         voiceReady.value = true
     }
 
-    fun selectVoice(name: String) {
-        speechController.systemVoices.value.firstOrNull { it.systemVoiceName == name }?.let {
-            speechController.selectVoice(it)
-            selectedVoice.value = it.id
-        }
-    }
-
     fun setVoiceRate(rate: Float) {
         speechController.setRate(rate)
         voiceRate.value = speechController.repository.rate.value

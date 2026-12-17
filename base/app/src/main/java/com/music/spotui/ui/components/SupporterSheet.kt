@@ -271,7 +271,10 @@ fun SupporterSheet(onDismiss: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     for (a in Accent.entries) {
-                        val selected = SupportReminder.accentOf(LookPref.look) == a
+                        val customHex = if (LookPref.look == com.music.spotui.data.preferences.Look.IMMERSIVE) {
+                            SupportReminder.immersiveCustomHex
+                        } else null
+                        val selected = customHex == null && SupportReminder.accentOf(LookPref.look) == a
                         val name = stringResource(accentName(a))
                         Box(
                             contentAlignment = Alignment.Center,

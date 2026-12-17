@@ -35,10 +35,12 @@ object Immersive {
     val TextSecondary = Color.White.copy(alpha = 0.60f)
     val TextTertiary = Color.White.copy(alpha = 0.38f)
     var trackAccent by mutableStateOf<Color?>(null)
+    /** Unanimated target accent for the playing cover (used for hex readouts and dialog pre-fills). */
+    var targetTrackAccent by mutableStateOf<Color?>(null)
     /** Real swatches extracted straight from the playing cover art (empty until a cover decodes). */
     var detectedCoverColors by mutableStateOf<List<Color>>(emptyList())
     /** Uppercase `#RRGGBB` representation of the live cover accent, when one is detected. */
-    val trackAccentHex: String? get() = trackAccent?.let(com.music.spotui.data.api.SupportReminder::formatHex)
+    val trackAccentHex: String? get() = (targetTrackAccent ?: trackAccent)?.let(com.music.spotui.data.api.SupportReminder::formatHex)
 
     /**
      * Picks the live accent colour from the playing cover's extracted swatches while preserving

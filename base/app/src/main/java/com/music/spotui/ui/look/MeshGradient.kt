@@ -250,21 +250,34 @@ fun rememberArtworkColors(imageUrl: String?): MeshPalette {
     DisposableEffect(imageUrl) {
         if (imageUrl == null) palette = MeshPalette(FallbackColors, isFromCover = false)
         var job: kotlinx.coroutines.Job? = null
-        val target = if (imageUrl == null) null else loadArtwork(context, imageUrl) { bitmap ->
-            // The quantising off the main thread (it held it ~160 ms at each song change), on a
-            // small copy of its own: Glide may recycle its bitmap once the target is cleared.
-            val small = Bitmap.createScaledBitmap(bitmap, PALETTE_PX, PALETTE_PX, true)
-            job = scope.launch(kotlinx.coroutines.Dispatchers.Default) {
-                val extracted = extractArtworkPalette(small)
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { palette = extracted }
-            }
-        }
+        val target = if (imageUrl == null) null else loadArtwork(
+            context = context,
+            imageUrl = imageUrl,
+            onLoaded = { bitmap ->
+                // The quantising off the main thread (it held it ~160 ms at each song change), on a
+                // small copy of its own: Glide may recycle its bitmap once the target is cleared.
+                val small = Bitmap.createScaledBitmap(bitmap, PALETTE_PX, PALETTE_PX, true)
+                job = scope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                    val extracted = extractArtworkPalette(small)
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { palette = extracted }
+                }
+            },
+            onFailed = {
+                job?.cancel()
+                palette = MeshPalette(FallbackColors, isFromCover = false)
+            },
+        )
         onDispose { job?.cancel(); target?.let { Glide.with(context.applicationContext).clear(it) } }
     }
     return palette
 }
 
-private fun loadArtwork(context: Context, imageUrl: String, onLoaded: (Bitmap) -> Unit): CustomTarget<Bitmap> =
+private fun loadArtwork(
+    context: Context,
+    imageUrl: String,
+    onLoaded: (Bitmap) -> Unit,
+    onFailed: () -> Unit,
+): CustomTarget<Bitmap> =
     Glide.with(context.applicationContext)
         .asBitmap()
         .load(imageUrl)
@@ -272,6 +285,7 @@ private fun loadArtwork(context: Context, imageUrl: String, onLoaded: (Bitmap) -
         .disallowHardwareConfig() // Palette needs pixel access
         .into(object : CustomTarget<Bitmap>() {
             override fun onResourceReady(resource: Bitmap, transition: Transition<in Bitmap>?) = onLoaded(resource)
+            override fun onLoadFailed(errorDrawable: Drawable?) = onFailed()
             override fun onLoadCleared(placeholder: Drawable?) = Unit
         })
 

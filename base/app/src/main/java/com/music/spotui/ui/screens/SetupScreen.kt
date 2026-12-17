@@ -455,7 +455,6 @@ private fun ObsidianStep(onNext: () -> Unit) {
     val registry by com.music.spotui.extensions.Extensions.registry.collectAsStateWithLifecycle()
     val installState by com.music.spotui.extensions.ObsidianSource.installState.collectAsStateWithLifecycle()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    ObsidianPermissionDialog()
     val installed = remember(registry) { com.music.spotui.extensions.ObsidianSource.isAvailable() }
     val immersive = isImmersive()
     val accent = if (immersive) Immersive.Accent else AppAccent

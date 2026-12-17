@@ -9,6 +9,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.ColorUtils
 import com.music.spotui.data.preferences.Look
 import com.music.spotui.data.preferences.LookPref
 
@@ -182,15 +184,28 @@ object SupportReminder {
                 .remove(KEY_ACCENT_IMMERSIVE_HEX)
                 .apply()
         } else {
+            if (value.isAdaptive && com.music.spotui.data.preferences.DynamicColorPref.on) {
+                com.music.spotui.data.preferences.DynamicColorPref.set(context, false)
+            }
             classicAccent = value
             prefs(context).edit().putString(KEY_ACCENT_CLASSIC, value.key).apply()
         }
     }
 
+    /** Clamps extreme lightness so cover swatches and custom hex accents stay visible on OLED black. */
+    internal fun clampAccentLightness(color: Color): Color {
+        val hsl = FloatArray(3)
+        ColorUtils.colorToHSL(color.toArgb(), hsl)
+        val clamped = hsl[2].coerceIn(0.35f, 0.85f)
+        if (clamped == hsl[2]) return color
+        hsl[2] = clamped
+        return Color(ColorUtils.HSLToColor(hsl))
+    }
+
     /** Pins a custom `#RRGGBB` hex colour (e.g. detected from cover art) for Immersive mode. */
     fun setImmersiveCustomHex(context: Context, rawHex: String): Boolean {
         val parsed = parseHexColor(rawHex) ?: return false
-        val normalized = formatHex(parsed)
+        val normalized = formatHex(clampAccentLightness(parsed))
         immersiveCustomHex = normalized
         immersiveAccentChosen = true
         prefs(context).edit().putString(KEY_ACCENT_IMMERSIVE_HEX, normalized).apply()
@@ -206,7 +221,7 @@ object SupportReminder {
     }
 
     fun setIcon(context: Context, value: Accent) {
-        if ((!PERKS_ENABLED && !serverPerks) || value.isAdaptive || value == icon) return
+        if ((!PERKS_ENABLED && !serverPerks) || !value.hasIcon || value == icon) return
         applyIconAliases(context, value)
     }
 

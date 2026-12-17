@@ -1,14 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 package app.ensemble.zeekvoice
 
-/** Supported speech synthesis runtimes. Online providers are separated from offline device TTS. */
+/** Supported online speech synthesis runtimes. */
 enum class VoiceEngineType(val displayLabel: String) {
-    KOKORO("Kokoro AI"),
-    PIPER("Piper Lite"),
-    POCKET_TTS("Pocket Clone"),
     EDGE_TTS("Microsoft Edge TTS"),
     EIST_TTS("Éist TTS"),
-    SYSTEM_FALLBACK("Offline / System TTS"),
 }
 
 /** Delivery tone & energy preset applied to both spoken phrasing and prosody tuning. */
@@ -98,88 +94,12 @@ enum class CommentaryTrigger {
     TEST_PREVIEW,
 }
 
-enum class ModelInstallStatus {
-    NOT_INSTALLED,
-    DOWNLOADING,
-    VERIFYING,
-    EXTRACTING,
-    INSTALLED,
-    ERROR,
-}
-
-data class ModelProgress(
-    val modelId: String,
-    val status: ModelInstallStatus,
-    val bytesDownloaded: Long = 0L,
-    val totalBytes: Long = 0L,
-    val error: String? = null,
-) {
-    val fraction: Float
-        get() = if (totalBytes > 0L) (bytesDownloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
-}
-
-/**
- * Downloadable offline neural voice model bundle stored under app-private filesDir/zeek-voice/models.
- * Models are never bundled inside the APK.
- */
-data class VoiceModelSpec(
-    val id: String,
-    val displayName: String,
-    val engine: VoiceEngineType,
-    val archiveUrl: String,
-    val archiveBytes: Long,
-    val sha256: String? = null,
-    val requiredFiles: List<String>,
-    val license: String,
-    val minRamMb: Int,
-    val supportedAbis: List<String> = listOf("arm64-v8a"),
-    val requiresEspeakData: Boolean = false,
-    val fileFormat: String = "tar.bz2",
-    val quantizationNote: String = "",
-    val modelFileName: String = "model.onnx",
-    val voicesFileName: String = "voices.bin",
-    val tokensFileName: String = "tokens.txt",
-    val lexiconFileName: String = "",
-    val qualityWarning: String? = null,
-    val recommendedPhoneRam: String = "",
-)
-
-/** User-facing voice entry decoupled from underlying model filenames. */
-data class VoiceDescriptor(
-    val id: String,
-    val name: String,
-    val description: String,
-    val languageTag: String,
-    val languageLabel: String,
-    val engine: VoiceEngineType,
-    val speakerId: Int,
-    val modelId: String?,
-    val license: String,
-    val accentTag: String = "",
-    val recommended: Boolean = false,
-    val qualityWarning: String? = null,
-    val experimental: Boolean = false,
-    val systemVoiceName: String? = null,
-)
-
-/** Local custom voice profile created from an imported or recorded WAV sample. */
-data class VoiceProfile(
-    val id: String,
-    val displayName: String,
-    val wavPath: String,
-    val durationMs: Long,
-    val createdAtMs: Long,
-    val engine: VoiceEngineType = VoiceEngineType.POCKET_TTS,
-    val sampleRate: Int = 24_000,
-)
-
 /** Live status exposed to Voice Studio and Zeek screens. */
 data class SpeechStatus(
     val runtimeReady: Boolean = true,
-    val sherpaRuntimeBundled: Boolean = false,
     val activeVoiceName: String = "",
-    val activeEngine: VoiceEngineType = VoiceEngineType.SYSTEM_FALLBACK,
-    val activeProvider: TtsProvider = TtsProvider.OFFLINE_SYSTEM,
+    val activeEngine: VoiceEngineType = VoiceEngineType.EDGE_TTS,
+    val activeProvider: TtsProvider = TtsProvider.EDGE_TTS,
     val speaking: Boolean = false,
     val synthesizing: Boolean = false,
     val fromCache: Boolean = false,
