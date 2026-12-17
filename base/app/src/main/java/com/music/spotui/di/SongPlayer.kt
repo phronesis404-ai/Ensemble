@@ -3819,10 +3819,67 @@ object SongPlayer {
     }
 
     /**
-     * Clears any active playlist/album playback context so standalone DJ Mode does not keep
-     * showing or falling back to a previous playlist/album.
+     * Atomically starts [first] and sets [upcoming] as the following queue without racing
+     * `LocalPlayer` routing against a separate `queueSongs(...)` call.
      */
-    fun clearPlaybackContext() {
+    fun playAndQueue(
+        first: SongsModel,
+        upcoming: List<SongsModel>,
+        context: Context? = null,
+        replaceExisting: Boolean = true,
+    ) {
+        val trackId = first.spotifyTrackId.ifBlank { return }
+        if (upcoming.isEmpty()) {
+            playSong(trackId, context = context, songs = listOf(first), alone = true)
+            return
+        }
+        val batch = listOf(first) + upcoming
+        val canRouteViaExtensions = _activeDevice.value == null &&
+            com.music.spotui.extensions.AudioRoute.asks(trackId, com.music.spotui.extensions.Extensions.hasAudioSource())
+        if (canRouteViaExtensions) {
+            userActed()
+            MixedPlaylistQueue.clear()
+            if (com.music.spotui.data.DataSaver.active) {
+                main.post {
+                    android.widget.Toast.makeText(Graph.app, app.myspoti.engine.R.string.data_saver_blocked, android.widget.Toast.LENGTH_SHORT).show()
+                }
+                return
+            }
+            // Route the entire ordered batch together so ExtensionAudio hands LocalPlayer one atomic list.
+            playThroughExtensions(
+                trackId = trackId,
+                song = first,
+                contextName = "",
+                fallback = {
+                    playSong(trackId, context = context, askExtensions = false, alone = true)
+                    queueSongs(upcoming, next = false, replaceExisting = replaceExisting) {}
+                },
+                songs = batch,
+                contextUri = "",
+            ) { isLatest, shown ->
+                com.music.spotui.extensions.ExtensionAudio.route(trackId, batch, "", false, "", isLatest, shown, 0L)
+            }
+            return
+        }
+        playSong(trackId, context = context, songs = listOf(first), alone = true)
+        queueSongs(upcoming, next = false, replaceExisting = replaceExisting) {}
+    }
+
+    /** Removes an upcoming track matching [trackId] from whichever player queue is active. */
+    fun removeTrackFromQueue(trackId: String) {
+        if (trackId.isBlank()) return
+        main.post {
+            val q = _queue.value
+            val matches = (q.queued + q.nextUp).filter { it.song.spotifyTrackId == trackId }
+            matches.forEach(::removeFromQueue)
+        }
+    }
+
+    /**
+     * Clears any active playlist/album playback context so standalone DJ / YouRadio mode does not
+     * keep showing or falling back to a previous playlist/album.
+     */
+    fun clearPlaybackContext(trimUpcoming: Boolean = false) {
         MixedPlaylistQueue.clear()
         currentContextUri = ""
         playedOrder = null
@@ -3832,7 +3889,7 @@ object SongPlayer {
         routingContextUri = ""
         _nowPlaying.value = _nowPlaying.value.copy(contextUri = "", contextName = "", provider = "queue", next = null)
         _queue.value = _queue.value.copy(nextUp = emptyList())
-        LocalPlayer.clearContext()
+        LocalPlayer.clearContext(trimUpcoming = trimUpcoming)
         lastTrackPrefs().edit()
             .remove("contextUri")
             .remove("contextName")

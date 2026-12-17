@@ -1,6 +1,8 @@
 package com.music.spotui.radio
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import kotlinx.coroutines.CoroutineScope
@@ -22,6 +24,8 @@ object RadioFavoritesStore {
     private const val VERSION = 1
     private var file: File? = null
     private val lock = Any()
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var started = false
 
     /** stationUuid → the station, as it was when favorited (the directory's own copy may change). */
@@ -30,17 +34,25 @@ object RadioFavoritesStore {
     fun init(context: Context) {
         if (started) return
         started = true
-        val f = File(context.filesDir, "radio_favorites.json")
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { load(f) }
+        val f = File(context.applicationContext.filesDir, "radio_favorites.json")
+        ioScope.launch { load(f) }
     }
 
     /** The favorites become [f]'s, and every change is saved to it from then on; [init] does it off the main thread. */
     internal fun load(f: File) {
-        synchronized(lock) {
-            favorites.clear()
-            if (f.exists()) runCatching { read(f.readText()) }
+        val parsed = synchronized(lock) {
             file = f
+            if (f.exists()) runCatching { parseFavorites(f.readText()) }.getOrNull().orEmpty() else emptyMap()
         }
+        applySnapshotOnMain(parsed)
+    }
+
+    /** Atomically writes backup JSON and updates the in-memory Compose map so restores appear immediately. */
+    fun importJson(context: Context, text: String) {
+        val f = synchronized(lock) { file ?: File(context.applicationContext.filesDir, "radio_favorites.json").also { file = it } }
+        val parsed = runCatching { parseFavorites(text) }.getOrNull().orEmpty()
+        synchronized(lock) { writeAtomically(f, text) }
+        applySnapshotOnMain(parsed)
     }
 
     fun isFavorite(stationUuid: String): Boolean = favorites.containsKey(stationUuid)
@@ -60,12 +72,33 @@ object RadioFavoritesStore {
     /** Newest-added first (a SnapshotStateMap keeps no insertion order, so by when each was saved). */
     fun list(): List<RadioStation> = favorites.values.sortedByDescending { it.addedAt }.map { it.station }
 
+    private fun applySnapshotOnMain(parsed: Map<String, RadioFavorite>) {
+        val apply = Runnable {
+            favorites.clear()
+            favorites.putAll(parsed)
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) apply.run() else mainHandler.post(apply)
+    }
+
+    private fun writeAtomically(f: File, text: String) {
+        val tmp = File(f.parentFile, f.name + ".tmp")
+        runCatching {
+            tmp.writeText(text)
+            java.nio.file.Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
     private fun update(change: () -> Unit) {
+        val snapshotJson: String
+        val targetFile: File?
         synchronized(lock) {
             change()
-            val f = file ?: return
-            val tmp = File(f.parentFile, f.name + ".tmp")
-            runCatching { tmp.writeText(write()); java.nio.file.Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
+            targetFile = file
+            snapshotJson = write()
+        }
+        val f = targetFile ?: return
+        ioScope.launch {
+            synchronized(lock) { writeAtomically(f, snapshotJson) }
         }
     }
 
@@ -99,15 +132,21 @@ object RadioFavoritesStore {
         return JSONObject().put("version", VERSION).put("favorites", arr).toString()
     }
 
-    /** Adds the favorites of [text]; one that is unreadable or no longer playable is left out. */
-    internal fun read(text: String) {
+    private fun parseFavorites(text: String): Map<String, RadioFavorite> {
         val o = JSONObject(text)
-        if (o.optInt("version") != VERSION) return
+        if (o.optInt("version") != VERSION) return emptyMap()
         val arr = o.optJSONArray("favorites") ?: JSONArray()
+        val out = LinkedHashMap<String, RadioFavorite>()
         for (i in 0 until arr.length()) {
             runCatching { favoriteOf(arr.getJSONObject(i)) }.getOrNull()
                 ?.takeIf { RadioBrowserApi.playable(it.station.streamUrl) }
-                ?.let { favorites[it.station.stationUuid] = it }
+                ?.let { out[it.station.stationUuid] = it }
         }
+        return out
+    }
+
+    /** Adds the favorites of [text]; one that is unreadable or no longer playable is left out. */
+    internal fun read(text: String) {
+        favorites.putAll(parseFavorites(text))
     }
 }

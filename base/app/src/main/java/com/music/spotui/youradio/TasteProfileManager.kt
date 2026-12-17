@@ -124,6 +124,82 @@ object TasteProfileManager {
         )
     }
 
+    /**
+     * Reverts a previous explicit [priorType] (`LIKE` or `DISLIKE`) affinity adjustment without
+     * decaying or ratcheting scores when the listener clears feedback back to `NEUTRAL`.
+     */
+    fun revertFeedback(
+        profile: UserTasteProfile,
+        trackId: String,
+        artistIds: List<String>,
+        albumId: String,
+        genres: Set<String>,
+        priorType: ListeningEventType,
+        timestampMs: Long,
+    ): UserTasteProfile {
+        val deltas = deltasFor(
+            ListeningEvent(
+                trackId = trackId,
+                artistIds = artistIds,
+                albumId = albumId,
+                genres = genres,
+                eventType = priorType,
+                timestampMs = timestampMs,
+            ),
+        )
+        val tracks = profile.trackAffinity.toMutableMap()
+        val artists = profile.artistAffinity.toMutableMap()
+        val genreMap = profile.genreAffinity.toMutableMap()
+        val albums = profile.albumAffinity.toMutableMap()
+        addDelta(tracks, trackId, -deltas.track)
+        artistIds.forEach { addDelta(artists, it, -deltas.artist) }
+        genres.forEach { addDelta(genreMap, it.lowercase().trim(), -deltas.genre) }
+        if (albumId.isNotBlank()) addDelta(albums, albumId, -deltas.album)
+        return profile.copy(
+            artistAffinity = pruneMap(artists, MAX_ARTISTS),
+            genreAffinity = pruneMap(genreMap, MAX_GENRES),
+            trackAffinity = pruneMap(tracks, MAX_TRACKS),
+            albumAffinity = pruneMap(albums, MAX_ALBUMS),
+            likedTrackIds = profile.likedTrackIds - trackId,
+            dislikedTrackIds = profile.dislikedTrackIds - trackId,
+            lastUpdatedMs = maxOf(profile.lastUpdatedMs, timestampMs),
+        )
+    }
+
+    /** Reverts a previous explicit station-scoped `LIKE` or `DISLIKE` adjustment. */
+    fun revertStationFeedback(
+        overlay: StationTasteOverlay,
+        trackId: String,
+        artistIds: List<String>,
+        genres: Set<String>,
+        priorType: ListeningEventType,
+        timestampMs: Long,
+    ): StationTasteOverlay {
+        val deltas = deltasFor(
+            ListeningEvent(
+                trackId = trackId,
+                artistIds = artistIds,
+                genres = genres,
+                eventType = priorType,
+                timestampMs = timestampMs,
+            ),
+        )
+        val tracks = overlay.trackAffinity.toMutableMap()
+        val artists = overlay.artistAffinity.toMutableMap()
+        val genreMap = overlay.genreAffinity.toMutableMap()
+        addDelta(tracks, trackId, -deltas.track * 1.15)
+        artistIds.forEach { addDelta(artists, it, -deltas.artist * 1.15) }
+        genres.forEach { addDelta(genreMap, it.lowercase().trim(), -deltas.genre * 1.15) }
+        return overlay.copy(
+            artistAffinity = pruneMap(artists, MAX_ARTISTS / 2),
+            genreAffinity = pruneMap(genreMap, MAX_GENRES / 2),
+            trackAffinity = pruneMap(tracks, MAX_TRACKS / 2),
+            likedTrackIds = overlay.likedTrackIds - trackId,
+            dislikedTrackIds = overlay.dislikedTrackIds - trackId,
+            lastUpdatedMs = maxOf(overlay.lastUpdatedMs, timestampMs),
+        )
+    }
+
     /** Decays an affinity score over elapsed time without erasing long-term taste. */
     fun decayFactor(previousMs: Long, nowMs: Long): Double {
         if (previousMs <= 0L || nowMs <= previousMs) return 1.0

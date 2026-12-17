@@ -1,7 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 package com.music.spotui.zeek
 
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.graphics.drawable.Icon
 import androidx.navigation.NavController
+import app.myspoti.MainActivity
+import app.myspoti.engine.R
 import com.music.spotui.ui.navigation.Routes
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -22,6 +29,41 @@ object AppLaunchBridge {
     fun request(dest: String?, startDj: Boolean = false) {
         if (startDj) pendingStartDj.value = true
         if (!dest.isNullOrBlank()) pendingDestination.value = dest
+    }
+
+    /** Registers dynamic launcher shortcuts using the active package ID (works for dev and Mix Lab). */
+    fun registerShortcuts(context: Context) {
+        runCatching {
+            val app = context.applicationContext
+            val manager = app.getSystemService(ShortcutManager::class.java) ?: return
+            fun buildIntent(dest: String, startDj: Boolean = false) =
+                Intent(app, MainActivity::class.java).apply {
+                    action = Intent.ACTION_VIEW
+                    putExtra(EXTRA_DEST, dest)
+                    if (startDj) putExtra(EXTRA_START_DJ, true)
+                }
+            val list = listOf(
+                ShortcutInfo.Builder(app, "start_zeek_dj")
+                    .setShortLabel(app.getString(R.string.shortcut_zeek_short))
+                    .setLongLabel(app.getString(R.string.shortcut_zeek_long))
+                    .setIcon(Icon.createWithResource(app, R.drawable.zeek_dj_logo))
+                    .setIntent(buildIntent(DEST_ZEEK, startDj = true))
+                    .build(),
+                ShortcutInfo.Builder(app, "open_liked")
+                    .setShortLabel(app.getString(R.string.shortcut_liked_short))
+                    .setLongLabel(app.getString(R.string.shortcut_liked_long))
+                    .setIcon(Icon.createWithResource(app, R.drawable.ic_home_filled))
+                    .setIntent(buildIntent(DEST_LIKED))
+                    .build(),
+                ShortcutInfo.Builder(app, "open_search")
+                    .setShortLabel(app.getString(R.string.shortcut_search_short))
+                    .setLongLabel(app.getString(R.string.shortcut_search_long))
+                    .setIcon(Icon.createWithResource(app, R.drawable.ic_search_big))
+                    .setIntent(buildIntent(DEST_SEARCH))
+                    .build(),
+            )
+            manager.dynamicShortcuts = list
+        }
     }
 
     /** Pops back to the previous page, or safely lands on Home when no prior entry exists. */

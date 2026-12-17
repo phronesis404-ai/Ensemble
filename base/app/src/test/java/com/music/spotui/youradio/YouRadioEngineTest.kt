@@ -321,4 +321,78 @@ class YouRadioEngineTest {
         assertFalse(YouRadioController.shouldResumeCurrentTrack(playImmediately = true, hasLoadedTrack = false, isPlaying = false))
         assertFalse(YouRadioController.shouldResumeCurrentTrack(playImmediately = false, hasLoadedTrack = true, isPlaying = false))
     }
+
+    @Test
+    fun neutralFeedbackRevertsPriorLikeAndDislikeWithoutRatcheting() {
+        val now = 1_700_000_000_000L
+        var profile = UserTasteProfile(lastUpdatedMs = now)
+        var overlays = emptyMap<String, StationTasteOverlay>()
+        val stId = StationType.RABBIT_HOLE.stationId
+
+        // Toggle LIKE -> NEUTRAL five times globally: affinity must return near 0, not ratchet toward 3.0.
+        repeat(5) { i ->
+            val liked = FeedbackProcessor.process(
+                profile = profile,
+                overlays = overlays,
+                stationId = stId,
+                trackId = "t-global",
+                artistIds = listOf("a1"),
+                albumId = "alb1",
+                genres = setOf("indie"),
+                feedbackType = FeedbackType.LIKE,
+                scope = FeedbackScope.GLOBAL,
+                timestampMs = now + i * 2L,
+            )
+            profile = liked.globalProfile
+            val cleared = FeedbackProcessor.process(
+                profile = profile,
+                overlays = overlays,
+                stationId = stId,
+                trackId = "t-global",
+                artistIds = listOf("a1"),
+                albumId = "alb1",
+                genres = setOf("indie"),
+                feedbackType = FeedbackType.NEUTRAL,
+                scope = FeedbackScope.GLOBAL,
+                timestampMs = now + i * 2L + 1L,
+            )
+            profile = cleared.globalProfile
+        }
+        assertEquals(0.0, profile.trackAffinity["t-global"] ?: 0.0, 1e-6)
+        assertEquals(0.0, profile.artistAffinity["a1"] ?: 0.0, 1e-6)
+        assertFalse("t-global" in profile.likedTrackIds)
+
+        // Same invariant for station-scoped DISLIKE -> NEUTRAL.
+        repeat(3) { i ->
+            val disliked = FeedbackProcessor.process(
+                profile = profile,
+                overlays = overlays,
+                stationId = stId,
+                trackId = "t-station",
+                artistIds = listOf("a2"),
+                albumId = "",
+                genres = setOf("jazz"),
+                feedbackType = FeedbackType.DISLIKE,
+                scope = FeedbackScope.STATION,
+                timestampMs = now + 100L + i * 2L,
+            )
+            overlays = mapOf(stId to disliked.stationOverlay!!)
+            val cleared = FeedbackProcessor.process(
+                profile = profile,
+                overlays = overlays,
+                stationId = stId,
+                trackId = "t-station",
+                artistIds = listOf("a2"),
+                albumId = "",
+                genres = setOf("jazz"),
+                feedbackType = FeedbackType.NEUTRAL,
+                scope = FeedbackScope.STATION,
+                timestampMs = now + 100L + i * 2L + 1L,
+            )
+            overlays = mapOf(stId to cleared.stationOverlay!!)
+        }
+        val overlay = overlays[stId]!!
+        assertEquals(0.0, overlay.trackAffinity["t-station"] ?: 0.0, 1e-6)
+        assertFalse("t-station" in overlay.dislikedTrackIds)
+    }
 }

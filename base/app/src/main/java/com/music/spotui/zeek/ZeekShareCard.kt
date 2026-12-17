@@ -38,9 +38,13 @@ object ZeekShareCard {
         val file = withContext(Dispatchers.IO) {
             runCatching {
                 val bmp = render(vibeName, bpmPoints, tracks, totalCount)
-                val dir = File(context.cacheDir, "shared").apply { mkdirs() }
-                File(dir, "zeek_session_card.png").also { out ->
-                    out.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                try {
+                    val dir = File(context.cacheDir, "shared").apply { mkdirs() }
+                    File(dir, "zeek_session_card.png").also { out ->
+                        out.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    }
+                } finally {
+                    bmp.recycle()
                 }
             }.getOrNull()
         } ?: return

@@ -12,6 +12,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.Executors
@@ -32,6 +33,7 @@ import java.util.concurrent.atomic.AtomicLong
 class ZeekSpeechController private constructor(
     context: Context,
     private val duckCallback: (Float) -> Unit,
+    shouldRequestAudioFocus: () -> Boolean,
 ) {
     private val appContext = context.applicationContext
     val repository = VoiceRepository(appContext)
@@ -45,15 +47,20 @@ class ZeekSpeechController private constructor(
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val audioCache = TtsAudioCache(File(appContext.cacheDir, "zeek-tts-cache"))
-    private val audioOutput = VoiceAudioOutput(appContext) { gain ->
-        duckHandler(gain)
-    }
+    @Volatile
+    private var focusPredicate: () -> Boolean = shouldRequestAudioFocus
+    private val audioOutput = VoiceAudioOutput(
+        context = appContext,
+        duckCallback = { gain -> duckHandler(gain) },
+        shouldRequestAudioFocus = { focusPredicate() },
+    )
 
     @Volatile
     private var duckHandler: (Float) -> Unit = duckCallback
 
     private val systemEngine = SystemFallbackVoiceEngine(appContext) {
-        repository.selectedSystemVoiceName.value
+        // Reload available offline voices once Android TextToSpeech finishes binding.
+        refreshSystemVoices()
     }
     private val edgeProvider = EdgeTtsProvider(settingsProvider = { repository.edgeSettings.value })
     private val eistProvider = EistTtsProvider(settingsProvider = { repository.eistSettings.value })
@@ -123,6 +130,11 @@ class ZeekSpeechController private constructor(
         duckHandler = callback
     }
 
+    /** Controls whether transient OS audio focus is requested (skip when in-app ducking covers playback). */
+    fun setShouldRequestAudioFocus(predicate: () -> Boolean) {
+        focusPredicate = predicate
+    }
+
     /** Returns the user-friendly name of the currently active voice inside the active provider. */
     fun resolveActiveVoiceLabel(): String = when (repository.provider.value) {
         TtsProvider.OFFLINE_SYSTEM -> {
@@ -145,13 +157,16 @@ class ZeekSpeechController private constructor(
 
     private fun refreshStatusHeader() {
         val provider = repository.provider.value
-        _status.value = _status.value.copy(
-            runtimeReady = true,
-            sherpaRuntimeBundled = false,
-            activeVoiceName = resolveActiveVoiceLabel(),
-            activeEngine = engineTypeFor(provider),
-            activeProvider = provider,
-        )
+        val activeLabel = resolveActiveVoiceLabel()
+        _status.update {
+            it.copy(
+                runtimeReady = true,
+                sherpaRuntimeBundled = false,
+                activeVoiceName = activeLabel,
+                activeEngine = engineTypeFor(provider),
+                activeProvider = provider,
+            )
+        }
     }
 
     private fun engineTypeFor(provider: TtsProvider): VoiceEngineType = when (provider) {
@@ -168,13 +183,16 @@ class ZeekSpeechController private constructor(
     fun setProvider(provider: TtsProvider) {
         stop()
         repository.setProvider(provider)
-        _status.value = _status.value.copy(
-            activeProvider = provider,
-            activeEngine = engineTypeFor(provider),
-            activeVoiceName = resolveActiveVoiceLabel(),
-            fallbackFrom = null,
-            lastError = null,
-        )
+        val activeLabel = resolveActiveVoiceLabel()
+        _status.update {
+            it.copy(
+                activeProvider = provider,
+                activeEngine = engineTypeFor(provider),
+                activeVoiceName = activeLabel,
+                fallbackFrom = null,
+                lastError = null,
+            )
+        }
         if (provider == TtsProvider.EDGE_TTS && _edgeVoices.value === EdgeTtsProvider.FALLBACK_VOICES) {
             refreshEdgeVoices(force = false)
         } else if (provider == TtsProvider.EIST_TTS && _eistVoices.value === EistTtsProvider.FALLBACK_VOICES) {
@@ -243,7 +261,7 @@ class ZeekSpeechController private constructor(
                         refreshStatusHeader()
                     },
                     onFailure = { err ->
-                        _status.value = _status.value.copy(lastError = err.message)
+                        _status.update { it.copy(lastError = err.message) }
                     },
                 )
             } finally {
@@ -263,7 +281,7 @@ class ZeekSpeechController private constructor(
                         refreshStatusHeader()
                     },
                     onFailure = { err ->
-                        _status.value = _status.value.copy(lastError = err.message)
+                        _status.update { it.copy(lastError = err.message) }
                     },
                 )
             } finally {
@@ -280,7 +298,7 @@ class ZeekSpeechController private constructor(
                 eistProvider.fetchUsage().fold(
                     onSuccess = { info -> _eistUsage.value = info },
                     onFailure = { err ->
-                        _status.value = _status.value.copy(lastError = err.message)
+                        _status.update { it.copy(lastError = err.message) }
                     },
                 )
             } finally {
@@ -345,43 +363,33 @@ class ZeekSpeechController private constructor(
         )
     }
 
-    /** Previews a Microsoft Edge neural voice using current Edge settings. */
+    /** Previews a Microsoft Edge neural voice temporarily without persisting or activating Edge. */
     fun previewEdgeVoice(voice: EdgeTtsVoice, customLine: String? = null) {
         val style = repository.style.value
         val line = customLine ?: "Hey, this is ${voice.displayName} speaking through Microsoft Edge."
-        val previous = repository.edgeSettings.value
-        if (previous.voice != voice.shortName) {
-            repository.updateEdgeSettings(
-                previous.copy(voice = voice.shortName, language = voice.locale),
-                activateProvider = true,
-            )
-        }
+        val ephemeral = repository.edgeSettings.value.copy(voice = voice.shortName, language = voice.locale)
         enqueueSpeech(
             text = line,
             provider = TtsProvider.EDGE_TTS,
             style = style,
             allowFallback = false,
             systemVoiceOverride = null,
+            edgeSettingsOverride = ephemeral,
         )
     }
 
-    /** Previews an Éist voice using the user's configured Éist API key and format. */
+    /** Previews an Éist voice temporarily without persisting or activating Éist. */
     fun previewEistVoice(voice: EistTtsVoice, customLine: String? = null) {
         val style = repository.style.value
         val line = customLine ?: "Hey, this is ${voice.name} speaking through Éist."
-        val previous = repository.eistSettings.value
-        if (previous.voice != voice.id) {
-            repository.updateEistSettings(
-                previous.copy(voice = voice.id),
-                activateProvider = true,
-            )
-        }
+        val ephemeral = repository.eistSettings.value.copy(voice = voice.id)
         enqueueSpeech(
             text = line,
             provider = TtsProvider.EIST_TTS,
             style = style,
             allowFallback = false,
             systemVoiceOverride = null,
+            eistSettingsOverride = ephemeral,
         )
     }
 
@@ -391,6 +399,8 @@ class ZeekSpeechController private constructor(
         style: VoiceStyle,
         allowFallback: Boolean,
         systemVoiceOverride: String?,
+        edgeSettingsOverride: EdgeTtsSettings? = null,
+        eistSettingsOverride: EistTtsSettings? = null,
     ) {
         val cleanText = text.trim()
         if (cleanText.isEmpty()) return
@@ -405,18 +415,21 @@ class ZeekSpeechController private constructor(
 
         currentJob = scope.launch {
             val startedMs = SystemClock.elapsedRealtime()
-            _status.value = _status.value.copy(
-                runtimeReady = true,
-                activeProvider = provider,
-                activeEngine = engineTypeFor(provider),
-                activeVoiceName = resolveActiveVoiceLabel(),
-                synthesizing = provider.isOnline,
-                speaking = !provider.isOnline,
-                fromCache = false,
-                fallbackFrom = null,
-                lastError = null,
-                lastLine = cleanText,
-            )
+            val activeLabel = resolveActiveVoiceLabel()
+            _status.update {
+                it.copy(
+                    runtimeReady = true,
+                    activeProvider = provider,
+                    activeEngine = engineTypeFor(provider),
+                    activeVoiceName = activeLabel,
+                    synthesizing = provider.isOnline,
+                    speaking = !provider.isOnline,
+                    fromCache = false,
+                    fallbackFrom = null,
+                    lastError = null,
+                    lastLine = cleanText,
+                )
+            }
 
             try {
                 if (!provider.isOnline) {
@@ -431,15 +444,17 @@ class ZeekSpeechController private constructor(
                             pitch = pitch,
                         )
                         if (res is SynthesisResult.Error && seq == requestSeq.get()) {
-                            _status.value = _status.value.copy(lastError = res.message)
+                            _status.update { it.copy(lastError = res.message) }
                         }
                     }
                     if (seq == requestSeq.get()) {
-                        _status.value = _status.value.copy(
-                            synthesizing = false,
-                            speaking = false,
-                            lastLatencyMs = SystemClock.elapsedRealtime() - startedMs,
-                        )
+                        _status.update {
+                            it.copy(
+                                synthesizing = false,
+                                speaking = false,
+                                lastLatencyMs = SystemClock.elapsedRealtime() - startedMs,
+                            )
+                        }
                     }
                     return@launch
                 }
@@ -453,6 +468,8 @@ class ZeekSpeechController private constructor(
                         text = cleanText,
                         rateMultiplier = rate,
                         pitchMultiplier = pitch,
+                        edgeSettingsOverride = edgeSettingsOverride,
+                        eistSettingsOverride = eistSettingsOverride,
                     ),
                     cache = audioCache,
                 )
@@ -461,46 +478,54 @@ class ZeekSpeechController private constructor(
                 val artifact = outcome.artifact
                 val usedProvider = outcome.usedProvider
                 if (artifact == null || usedProvider == null) {
-                    _status.value = _status.value.copy(
-                        synthesizing = false,
-                        speaking = false,
-                        fallbackFrom = null,
-                        lastError = outcome.error?.message ?: "${provider.displayName} failed to generate speech.",
-                    )
+                    _status.update {
+                        it.copy(
+                            synthesizing = false,
+                            speaking = false,
+                            fallbackFrom = null,
+                            lastError = outcome.error?.message ?: "${provider.displayName} failed to generate speech.",
+                        )
+                    }
                     return@launch
                 }
 
                 _cacheBytes.value = audioCache.sizeBytes()
-                _status.value = _status.value.copy(
-                    synthesizing = false,
-                    speaking = true,
-                    activeProvider = usedProvider,
-                    activeEngine = engineTypeFor(usedProvider),
-                    fromCache = artifact.fromCache,
-                    fallbackFrom = outcome.fallbackFrom,
-                    lastLatencyMs = SystemClock.elapsedRealtime() - startedMs,
-                    lastError = null,
-                )
+                _status.update {
+                    it.copy(
+                        synthesizing = false,
+                        speaking = true,
+                        activeProvider = usedProvider,
+                        activeEngine = engineTypeFor(usedProvider),
+                        fromCache = artifact.fromCache,
+                        fallbackFrom = outcome.fallbackFrom,
+                        lastLatencyMs = SystemClock.elapsedRealtime() - startedMs,
+                        lastError = null,
+                    )
+                }
 
                 val playback = audioOutput.playAudioFile(artifact.file, artifact.format)
                 if (seq == requestSeq.get()) {
-                    _status.value = _status.value.copy(
-                        synthesizing = false,
-                        speaking = false,
-                        lastError = playback.exceptionOrNull()?.message,
-                    )
+                    _status.update {
+                        it.copy(
+                            synthesizing = false,
+                            speaking = false,
+                            lastError = playback.exceptionOrNull()?.message,
+                        )
+                    }
                 }
             } catch (_: CancellationException) {
                 if (seq == requestSeq.get()) {
-                    _status.value = _status.value.copy(synthesizing = false, speaking = false)
+                    _status.update { it.copy(synthesizing = false, speaking = false) }
                 }
             } catch (t: Throwable) {
                 if (seq == requestSeq.get()) {
-                    _status.value = _status.value.copy(
-                        synthesizing = false,
-                        speaking = false,
-                        lastError = t.message?.take(160) ?: "Speech playback error.",
-                    )
+                    _status.update {
+                        it.copy(
+                            synthesizing = false,
+                            speaking = false,
+                            lastError = t.message?.take(160) ?: "Speech playback error.",
+                        )
+                    }
                 }
             }
         }
@@ -532,7 +557,7 @@ class ZeekSpeechController private constructor(
     fun stop() {
         requestSeq.incrementAndGet()
         cancelCurrentWork()
-        _status.value = _status.value.copy(synthesizing = false, speaking = false)
+        _status.update { it.copy(synthesizing = false, speaking = false) }
     }
 
     /** Trims disk cache on memory pressure; no audio buffers are retained in RAM. */
@@ -549,13 +574,22 @@ class ZeekSpeechController private constructor(
     companion object {
         @Volatile private var instance: ZeekSpeechController? = null
 
-        fun get(context: Context, duckCallback: (Float) -> Unit = NO_OP_DUCK): ZeekSpeechController =
+        fun get(
+            context: Context,
+            duckCallback: (Float) -> Unit = NO_OP_DUCK,
+            shouldRequestAudioFocus: (() -> Boolean)? = null,
+        ): ZeekSpeechController =
             instance ?: synchronized(this) {
-                instance ?: ZeekSpeechController(context.applicationContext, duckCallback).also {
+                instance ?: ZeekSpeechController(
+                    context.applicationContext,
+                    duckCallback,
+                    shouldRequestAudioFocus ?: { true },
+                ).also {
                     instance = it
                 }
             }.also { existing ->
                 if (duckCallback !== NO_OP_DUCK) existing.setDuckCallback(duckCallback)
+                if (shouldRequestAudioFocus != null) existing.setShouldRequestAudioFocus(shouldRequestAudioFocus)
             }
 
         fun peek(): ZeekSpeechController? = instance

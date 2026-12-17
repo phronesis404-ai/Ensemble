@@ -163,18 +163,21 @@ object TrackIdentityResolver {
     fun resolveAsync(context: Context, track: LocalTrack, onResolved: (ResolvedTrackIdentity?) -> Unit) {
         val app = context.applicationContext
         if (track.isRadio || track.speech || track.title.isBlank() || !hasUsableArtist(track.artist)) return
-        ensureLoaded(app)
         val uri = track.uri.toString()
         val key = cacheKey(track)
-        val existing = byUri[key]
-        if (existing != null && (existing.identity != null || System.currentTimeMillis() - existing.atMs < NOT_FOUND_TTL_MS)) {
-            if (existing.identity != null) {
-                LocalLibraryBridge.registerResolvedTrackId(uri, existing.identity.spotifyTrackId)
-            }
-            return
-        }
         if (inFlight.containsKey(key)) return
         scope.launch {
+            // Load cache off Main so cold starts never block UI, and still deliver cached hits to onResolved.
+            ensureLoaded(app)
+            val existing = byUri[key]
+            if (existing != null && (existing.identity != null || System.currentTimeMillis() - existing.atMs < NOT_FOUND_TTL_MS)) {
+                val hit = existing.identity
+                if (hit != null) {
+                    LocalLibraryBridge.registerResolvedTrackId(uri, hit.spotifyTrackId)
+                    withContext(Dispatchers.Main) { onResolved(hit) }
+                }
+                return@launch
+            }
             val found = resolve(app, track)
             if (found != null) {
                 withContext(Dispatchers.Main) { onResolved(found) }

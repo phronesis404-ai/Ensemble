@@ -420,6 +420,7 @@ object OfflineDownloader {
                     extensionQuality = com.music.spotui.extensions.Extensions.qualityLine(file.extensionId, app.myspoti.extensions.SettingSection.DOWNLOADS),
                     public = public,
                     treeUri = writtenTreeUri,
+                    artistIds = meta.artistIds,
                 )
             }
         } finally {
@@ -628,6 +629,7 @@ object OfflineDownloader {
     private data class Meta(
         val title: String, val artist: String, val album: String, val albumId: String,
         val durationMs: Long, val coverUrl: String, val isrc: String?,
+        val artistIds: List<String> = emptyList(),
     )
 
     /** The request, completed by Spotify's track (ISRC, and anything the list lacked). */
@@ -637,6 +639,7 @@ object OfflineDownloader {
         val t = runCatching { api.catalog.track(uri) }.onFailure { Log.w(TAG, "${r.title}: Spotify track: $it") }.getOrNull()
         val isrc = runCatching { api.catalog.isrc(uri) }.onFailure { Log.w(TAG, "${r.title}: ISRC: $it") }.getOrNull()
         val cover = r.coverUrl.ifBlank { t?.album?.images?.maxByOrNull { it.width ?: 0 }?.url.orEmpty() }
+        val spotifyId = Regex("[A-Za-z0-9]{22}")
         return Meta(
             title = r.title.ifBlank { t?.name.orEmpty() },
             artist = r.artist.ifBlank { t?.artists?.joinToString(", ") { it.name }.orEmpty() },
@@ -645,6 +648,7 @@ object OfflineDownloader {
             durationMs = r.durationMs.takeIf { it > 0 } ?: t?.durationMs ?: 0L,
             coverUrl = cover,
             isrc = isrc?.let(::normalizeIsrc),
+            artistIds = t?.artists?.mapNotNull { it.uri.substringAfterLast(':').takeIf(spotifyId::matches) }.orEmpty(),
         ).also { if (it.title.isBlank() || it.artist.isBlank()) throw Unavailable("no track metadata") }
     }
 

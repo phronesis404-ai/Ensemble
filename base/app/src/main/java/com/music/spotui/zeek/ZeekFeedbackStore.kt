@@ -104,6 +104,38 @@ class ZeekFeedbackStore(context: Context) {
     @Synchronized
     fun suggestedArtistIds(): Set<String> = readOrderedList(KEY_SUGGESTED_ARTISTS_V2, KEY_SUGGESTED_ARTISTS).toSet()
 
+    /** Single-write bulk import preserving artists and genres even when track lists are empty. */
+    @Synchronized
+    fun importBulk(
+        likedTracks: List<String>,
+        dislikedTracks: List<String>,
+        likedArtists: List<String>,
+        dislikedArtists: List<String>,
+        likedGenres: List<String>,
+        dislikedGenres: List<String>,
+    ) {
+        val posTracks = (readOrderedList(KEY_LIKED_TRACKS_V2, KEY_LIKED_TRACKS) + likedTracks.filter(String::isNotBlank))
+            .distinct().toMutableList()
+        val negTracks = (read(KEY_DISLIKED_TRACKS) + dislikedTracks.filter(String::isNotBlank)).toMutableSet()
+        posTracks.removeAll(negTracks)
+        val posArtists = (read(KEY_LIKED_ARTISTS) + likedArtists.filter(String::isNotBlank)).toMutableSet()
+        val negArtists = (read(KEY_DISLIKED_ARTISTS) + dislikedArtists.filter(String::isNotBlank)).toMutableSet()
+        posArtists.removeAll(negArtists)
+        val posGenres = (read(KEY_LIKED_GENRES) + likedGenres.map { it.trim().lowercase() }.filter(String::isNotBlank)).toMutableSet()
+        val negGenres = (read(KEY_DISLIKED_GENRES) + dislikedGenres.map { it.trim().lowercase() }.filter(String::isNotBlank)).toMutableSet()
+        posGenres.removeAll(negGenres)
+        val boundedLikes = posTracks.takeLast(MAX_SIGNALS)
+        prefs.edit()
+            .putString(KEY_LIKED_TRACKS_V2, encodeList(boundedLikes))
+            .putStringSet(KEY_LIKED_TRACKS, boundedLikes.toSet())
+            .putStringSet(KEY_DISLIKED_TRACKS, bounded(negTracks))
+            .putStringSet(KEY_LIKED_ARTISTS, bounded(posArtists))
+            .putStringSet(KEY_DISLIKED_ARTISTS, bounded(negArtists))
+            .putStringSet(KEY_LIKED_GENRES, bounded(posGenres))
+            .putStringSet(KEY_DISLIKED_GENRES, bounded(negGenres))
+            .apply()
+    }
+
     @Synchronized
     fun removeTrack(trackId: String, liked: Boolean) {
         if (trackId.isBlank()) return

@@ -80,6 +80,7 @@ object ZeekSetStore {
         active.value = enabled
         prefs?.edit()?.putBoolean(KEY_ACTIVE, enabled)?.apply()
         if (!enabled) SongPlayer.refreshQueueDisplay()
+        runCatching { com.music.spotui.widget.ZeekDjWidget.refresh(com.music.spotui.di.Graph.app) }
     }
 
     @Synchronized
@@ -90,6 +91,7 @@ object ZeekSetStore {
         vibe.value = selected
         clearArcLocked(startTrackId = if (selected.settledVibe != null) startTrackId else "")
         prefs?.edit()?.putString(KEY_VIBE, selected.name)?.apply()
+        runCatching { com.music.spotui.widget.ZeekDjWidget.refresh(com.music.spotui.di.Graph.app) }
     }
 
     @Synchronized
@@ -781,7 +783,7 @@ object ZeekSetActions {
         // and promote Obsidian as the primary audio source for DJ Mode before queuing tracks.
         com.music.spotui.extensions.ObsidianSource.activateForDjMode()
         ZeekSetStore.standaloneContext.value = true
-        SongPlayer.clearPlaybackContext()
+        SongPlayer.clearPlaybackContext(trimUpcoming = true)
 
         val localExpectedIds = if (LocalPlayer.active.value) {
             set.filter { com.music.spotui.extensions.ExtensionAudio.queueTrack(it) != null }

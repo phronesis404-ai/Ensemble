@@ -364,7 +364,7 @@ class ZeekViewModel : ViewModel() {
             latestCandidates.isNotEmpty() &&
             ZeekSetStore.contextTrackId == playing.id &&
             ZeekSetStore.tracks.isNotEmpty()
-        if (hasReadySet) SongPlayer.clearPlaybackContext()
+        if (hasReadySet) SongPlayer.clearPlaybackContext(trimUpcoming = true)
         val savedFeedback = feedbackStore.snapshot()
         feedback.value = savedFeedback
         ZeekSetStore.beginSession(
