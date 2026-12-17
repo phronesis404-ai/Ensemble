@@ -1895,9 +1895,9 @@ object LocalPlayer {
      * added song by song re-published the queue for each). Copies, so a song twice in [list] is two
      * queue rows ([queued] holds items by identity).
      */
-    fun enqueueAll(list: List<LocalTrack>, next: Boolean) {
-        val p = exo ?: return
-        if (list.isEmpty()) return
+    fun enqueueAll(list: List<LocalTrack>, next: Boolean): Int {
+        val p = exo ?: return 0
+        if (list.isEmpty()) return 0
         val songs = list.map { it.copy() }
         val at = LocalQueueOrder.insertIndex(tracks, p.currentMediaItemIndex, next, isQueued)
         queued += songs
@@ -1905,6 +1905,7 @@ object LocalPlayer {
         tracks.addAll(at, songs)
         prefetchNext(p)
         publish()
+        return songs.size
     }
 
     /** "Clear queue": the songs the user queued go; the list's own stay. */

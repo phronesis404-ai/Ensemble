@@ -3754,27 +3754,33 @@ object SongPlayer {
                 val own = if (local && !s.url.startsWith("episode:") && !s.url.startsWith("chapter:")) com.music.spotui.extensions.ExtensionAudio.queueTrack(s) else null
                 if (own != null) toLocal += own else toSpotify += uri
             }
-            if (toSpotify.isNotEmpty()) {
+            val spotifyAdded = if (toSpotify.isNotEmpty()) {
                 val batches = toSpotify.chunked(QUEUE_BATCH)
                 // Keep replacement clear + insert under the same queue lock, and wait for this
                 // operation before reporting completion. DJ Mode relies on the old queue being
                 // gone before its selected set is considered queued.
-                runCatching {
-                    queueLock.withLock {
-                        if (replaceExisting) api.player.clearQueue()
-                        if (!next) batches.forEach { api.player.addToQueue(it) }
-                        // Each batch goes in front of the one sent before it, so the last is sent first;
-                        // Spotify's queue is shown again between two (playNext reads its first row).
-                        else batches.asReversed().forEachIndexed { i, batch ->
-                            val before = api.player.queue.value
+                queueLock.withLock {
+                    var before: app.myspoti.api.Queue? = null
+                    SpotifyQueueReplace.apply(
+                        batches = batches,
+                        next = next,
+                        replaceExisting = replaceExisting,
+                        clearQueue = { api.player.clearQueue() },
+                        addToQueue = { batch -> api.player.addToQueue(batch) },
+                        playNext = { batch ->
+                            before = api.player.queue.value
                             api.player.playNext(batch)
-                            if (i < batches.lastIndex) awaitQueue { it !== before }
-                        }
-                    }
-                }.onFailure { Log.w(TAG, "queue edit failed: ${it.message}") }
+                        },
+                        awaitQueueChange = { awaitQueue { it !== before } },
+                        onClearFailed = { Log.w(TAG, "queue clear failed: ${it.message}") },
+                        onEditFailed = { Log.w(TAG, "queue edit failed: ${it.message}") },
+                    )
+                }
+            } else {
+                0
             }
-            if (toLocal.isNotEmpty()) withContext(Dispatchers.Main) { LocalPlayer.enqueueAll(toLocal, next) }
-            val count = toLocal.size + toSpotify.size
+            val localAdded = if (toLocal.isNotEmpty()) withContext(Dispatchers.Main) { LocalPlayer.enqueueAll(toLocal, next) } else 0
+            val count = localAdded + spotifyAdded
             withContext(Dispatchers.Main) { done(count) }
         }
     }
@@ -3808,6 +3814,7 @@ object SongPlayer {
      * showing or falling back to a previous playlist/album.
      */
     fun clearPlaybackContext() {
+        MixedPlaylistQueue.clear()
         currentContextUri = ""
         playedOrder = null
         plainOrder = null
