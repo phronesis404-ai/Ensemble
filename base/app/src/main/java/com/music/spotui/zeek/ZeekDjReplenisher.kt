@@ -21,6 +21,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** App-lifetime queue watcher: it continues while the Zeek page is off screen. */
 object ZeekDjReplenisher {
+    private data class ReplenishTick(
+        val queue: SongPlayer.EngineQueue,
+        val active: Boolean,
+        val localActive: Boolean,
+        val busy: Boolean,
+    )
+
     private val refillLock = Mutex()
     @Volatile private var started = false
     @Volatile private var lastAnnouncedTrackId = ""
@@ -29,6 +36,8 @@ object ZeekDjReplenisher {
     @Volatile private var lastUnresolvedUri = ""
     @Volatile private var lastRefillFailTrack = ""
     @Volatile private var lastRefillFailAtMs = 0L
+    @Volatile private var lastRebuildFailTrack = ""
+    @Volatile private var lastRebuildFailAtMs = 0L
 
     fun start(context: Context) {
         ZeekSetStore.init(context)
@@ -37,8 +46,14 @@ object ZeekDjReplenisher {
             if (started) return
             started = true
             app.myspoti.host.android.MyspotiRuntime.scope.launch {
-                snapshotFlow { Triple(SongPlayer.engineQueue.value, ZeekSetStore.active.value, LocalPlayer.active.value) }
-                    .collect { (queue, active, localActive) ->
+                snapshotFlow {
+                    ReplenishTick(
+                        queue = SongPlayer.engineQueue.value,
+                        active = ZeekSetStore.active.value,
+                        localActive = LocalPlayer.active.value,
+                        busy = ZeekSetActions.building.value || ZeekSetActions.queuing.value,
+                    )
+                }.collect { (queue, active, localActive, busy) ->
                         if (!active) {
                             lastAnnouncedTrackId = ""
                             lastAnnouncedUri = ""
@@ -46,6 +61,8 @@ object ZeekDjReplenisher {
                             lastUnresolvedUri = ""
                             lastRefillFailTrack = ""
                             lastRefillFailAtMs = 0L
+                            lastRebuildFailTrack = ""
+                            lastRebuildFailAtMs = 0L
                             return@collect
                         }
                         val local = if (localActive) LocalPlayer.current() else null
@@ -85,6 +102,28 @@ object ZeekDjReplenisher {
                                     ),
                                 )
                             }
+                        }
+                        // User picked a song outside the current DJ queue: automatically fetch and queue a fresh 8-track set.
+                        if (currentId.isNotBlank() && ZeekSetStore.shouldAutoRebuildForTrack(currentId)) {
+                            val rebuildCoolingDown = currentId == lastRebuildFailTrack &&
+                                System.currentTimeMillis() - lastRebuildFailAtMs < REFILL_FAIL_COOLDOWN_MS
+                            if (!rebuildCoolingDown && !busy) {
+                                ZeekSetActions.rebuildForTrack(
+                                    context = context.applicationContext,
+                                    expectedTrackId = currentId,
+                                ) { ok ->
+                                    if (ok) {
+                                        lastRebuildFailTrack = ""
+                                        lastRebuildFailAtMs = 0L
+                                        lastRefillFailTrack = ""
+                                        lastRefillFailAtMs = 0L
+                                    } else {
+                                        lastRebuildFailTrack = currentId
+                                        lastRebuildFailAtMs = System.currentTimeMillis()
+                                    }
+                                }
+                            }
+                            return@collect
                         }
                         val upcoming = ZeekSetActions.upcomingDjCount(
                             standalone = ZeekSetStore.standaloneContext.value,

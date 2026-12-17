@@ -112,4 +112,43 @@ class ZeekDjStateTest {
         assertFalse(ZeekSetActions.isSameSetAlreadyQueued(wasActive = true, expectedIds = expected, queuedIds = expected.reversed()))
         assertFalse(ZeekSetActions.isSameSetAlreadyQueued(wasActive = true, expectedIds = emptyList(), queuedIds = expected))
     }
+
+    @Test fun autoRebuildTriggersWhenSelectingTrackOutsideDjQueue() {
+        assertTrue(ZeekSetStore.shouldAutoRebuildForTrack(djActive = true, currentId = "outside", externalId = "outside", inDjQueue = false, hasSession = false))
+        assertTrue(ZeekSetStore.shouldAutoRebuildForTrack(djActive = true, currentId = "outside", externalId = "", inDjQueue = false, hasSession = true))
+        assertFalse(ZeekSetStore.shouldAutoRebuildForTrack(djActive = true, currentId = "queued1", externalId = "outside", inDjQueue = true, hasSession = true))
+        assertFalse(ZeekSetStore.shouldAutoRebuildForTrack(djActive = false, currentId = "outside", externalId = "outside", inDjQueue = false, hasSession = true))
+        assertFalse(ZeekSetStore.shouldAutoRebuildForTrack(djActive = true, currentId = "outside", externalId = "", inDjQueue = false, hasSession = false))
+        assertFalse(ZeekSetStore.shouldAutoRebuildForTrack(djActive = true, currentId = "", externalId = "", inDjQueue = false, hasSession = true))
+    }
+
+    @Test fun chooseMixPoolAvoidsPreviousMixCardsBeforeBackfilling() {
+        val base = listOf("a", "b", "c", "d", "e", "f")
+        val freshOnly = chooseMixPool(base, idOf = { it }, softExclude = setOf("a", "b"), previousMixIds = setOf("c"), targetSize = 3)
+        assertEquals(listOf("d", "e", "f"), freshOnly)
+
+        val relaxSoftKeepFresh = chooseMixPool(base, idOf = { it }, softExclude = setOf("a", "b"), previousMixIds = setOf("c", "d"), targetSize = 4)
+        assertEquals(listOf("e", "f", "a", "b"), relaxSoftKeepFresh)
+
+        val backfillTinyPool = chooseMixPool(listOf("a", "b", "c"), idOf = { it }, softExclude = setOf("a"), previousMixIds = setOf("a", "b"), targetSize = 3)
+        assertEquals(listOf("c", "a", "b"), backfillTinyPool)
+    }
+
+    @Test fun pickMixRankIndexRotatesOpeningPickAcrossRounds() {
+        assertEquals(0, pickMixRankIndex(size = 5, position = 0, mixRound = 0))
+        assertEquals(1, pickMixRankIndex(size = 5, position = 0, mixRound = 1))
+        assertEquals(2, pickMixRankIndex(size = 5, position = 0, mixRound = 2))
+        assertEquals(0, pickMixRankIndex(size = 5, position = 0, mixRound = 3))
+        assertEquals(0, pickMixRankIndex(size = 5, position = 1, mixRound = 2))
+        assertEquals(0, pickMixRankIndex(size = 1, position = 0, mixRound = 2))
+    }
+
+    @Test fun rotateRelatedArtistsStartHandlesSmallRelatedLists() {
+        assertEquals(0, rotateRelatedArtistsStart(relatedSize = 0, mixRound = 2, perMix = 3))
+        assertEquals(0, rotateRelatedArtistsStart(relatedSize = 3, mixRound = 0, perMix = 3))
+        assertEquals(1, rotateRelatedArtistsStart(relatedSize = 3, mixRound = 1, perMix = 3))
+        assertEquals(2, rotateRelatedArtistsStart(relatedSize = 3, mixRound = 2, perMix = 3))
+        assertEquals(3, rotateRelatedArtistsStart(relatedSize = 10, mixRound = 1, perMix = 3))
+        assertEquals(6, rotateRelatedArtistsStart(relatedSize = 10, mixRound = 2, perMix = 3))
+    }
 }

@@ -16,6 +16,7 @@ import app.myspoti.automix.DjTrackSource
 import app.myspoti.automix.DjVibe
 import app.myspoti.automix.DjVibeSpec
 import app.myspoti.automix.ZeekFeedback
+import app.myspoti.engine.R
 import com.music.spotui.data.api.SpotifySync
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -103,6 +104,8 @@ class ZeekViewModel : ViewModel() {
     private val queueLock = Any()
     private val queueInFlight = mutableSetOf<String>()
     private var mixRound = 0
+    private var lastMixTrackId = ""
+    private val previousMixIds = linkedSetOf<String>()
     private var lastTrackId = ""
     private var latestCandidates: List<Pooled> = emptyList()
     private var currentGenres: Set<String> = emptySet()
@@ -165,15 +168,23 @@ class ZeekViewModel : ViewModel() {
 
     fun loadIfNeeded(context: Context? = null) {
         val playing = syncCurrent()
-        // Never refetch or regenerate the DJ queue just because the active track changed while
-        // DJ Mode is on (including when the user picks a track outside the DJ queue).
-        if (!ZeekSetStore.shouldRefreshOnTrackChange(ZeekSetStore.active.value)) {
+        if (ZeekSetStore.active.value) {
             lastTrackId = playing.id
+            if (isSpotifyId(playing.id) &&
+                ZeekSetStore.shouldAutoRebuildForTrack(playing.id) &&
+                context != null &&
+                !ZeekSetActions.building.value &&
+                !ZeekSetActions.queuing.value
+            ) {
+                ZeekSetActions.rebuildForTrack(context, playing.id)
+            }
             return
         }
         if (playing.id == lastTrackId && (suggestions.isNotEmpty() || loading.value)) return
         lastTrackId = playing.id
         mixRound = 0
+        lastMixTrackId = playing.id
+        previousMixIds.clear()
         // Reopening the interface refreshes its cards only; the app-wide queue replenisher owns
         // the live set, so navigation never replaces or interrupts the queue already in progress.
         refresh(mixItUp = false, statusText = "Finding tracks…")
@@ -376,6 +387,7 @@ class ZeekViewModel : ViewModel() {
         refresh(
             mixItUp = true,
             requeueInContext = context.takeIf { keepDjRunning },
+            preserveExisting = suggestions.isNotEmpty(),
             fast = true,
             statusText = "Refreshing mix…",
         )
@@ -450,8 +462,25 @@ class ZeekViewModel : ViewModel() {
             statusLabel.value = ""
             return
         }
+        if (playing.id != lastMixTrackId) {
+            lastMixTrackId = playing.id
+            previousMixIds.clear()
+        }
+        if (mixItUp) {
+            suggestions.forEach { s ->
+                val id = s.song.spotifyTrackId
+                if (isSpotifyId(id)) {
+                    previousMixIds.remove(id)
+                    previousMixIds.add(id)
+                }
+            }
+            while (previousMixIds.size > MAX_PREVIOUS_MIX_IDS) previousMixIds.remove(previousMixIds.first())
+        } else if (!vibeShift) {
+            previousMixIds.clear()
+        }
         if (mixItUp || vibeShift) mixRound++
         val round = mixRound
+        val avoidedMixIds = if (mixItUp || vibeShift) previousMixIds.toSet() else emptySet()
         if (!preserveExisting) {
             suggestions.clear()
             latestCandidates = emptyList()
@@ -473,7 +502,8 @@ class ZeekViewModel : ViewModel() {
                 val currentSource = if (playing.bpm != null || playing.key != null) DjTrackSource.LOCAL_AUDIO else DjTrackSource.SPOTIFY_STREAM
                 val queuedIds = queuedTrackIds()
                 val extraSeeds = if (mixItUp || vibeShift) {
-                    activeFeedback.likedTracks.lastOrNull { it != playing.id && isSpotifyId(it) }?.let(::listOf).orEmpty()
+                    val liked = activeFeedback.likedTracks.filter { it != playing.id && isSpotifyId(it) }
+                    if (liked.isEmpty()) emptyList() else listOf(liked[Math.floorMod(round, liked.size)])
                 } else emptyList()
 
                 // Fetch now-playing tempo and candidate discovery in parallel to cut mood-switch latency.
@@ -520,9 +550,13 @@ class ZeekViewModel : ViewModel() {
                         .filter { it.song.playable && isSpotifyId(it.song.spotifyTrackId) && it.song.spotifyTrackId !in hardExclude }
                         .distinctBy { it.song.spotifyTrackId }
                         .toList()
-                    val freshPool = basePool.filter { it.song.spotifyTrackId !in softExclude }
-                    // Relax cooldown history only when strict filtering would starve the queue.
-                    val chosenPool = if (freshPool.size >= ZeekSetStore.MAX_SET_SIZE) freshPool else basePool
+                    val chosenPool = chooseMixPool(
+                        basePool = basePool,
+                        idOf = { it.song.spotifyTrackId },
+                        softExclude = softExclude,
+                        previousMixIds = avoidedMixIds,
+                        targetSize = ZeekSetStore.MAX_SET_SIZE,
+                    )
                     val pooled = chosenPool
                         .take(MAX_CANDIDATES)
                         .map { Pooled(it.song, it.artistAffinity, it.genres, it.tempo, it.features) }
@@ -537,6 +571,7 @@ class ZeekViewModel : ViewModel() {
                         recentIds = recentIds,
                         olderArtists = olderArtists,
                         mixItUp = round > 0,
+                        mixRound = round,
                         discoveryBias = discoveryBias,
                     )
                     pooled to result
@@ -544,17 +579,28 @@ class ZeekViewModel : ViewModel() {
                 if (gen != rankGeneration) return@launch
                 latestCandidates = unique
                 val ranked = rankedResult.suggestions.take(ZeekSetStore.MAX_SET_SIZE)
+                if (ranked.isEmpty() && mixItUp) {
+                    Toast.makeText(requeueInContext ?: Graph.app, R.string.zeek_mix_failed, Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
                 ZeekSetStore.replaceReasonTags(rankedResult.reasonTags)
                 suggestions.clear(); suggestions.addAll(ranked)
                 ZeekSetStore.replace(ranked.map { it.song }, forTrackId = playing.id)
                 feedbackStore.recordSuggested(ranked.map { it.song })
-                if (requeueInContext != null && ranked.isNotEmpty()) ZeekSetActions.replaceQueue(requeueInContext)
+                if (requeueInContext != null && ranked.isNotEmpty()) {
+                    ZeekSetActions.replaceQueue(requeueInContext, expectedTrackId = playing.id)
+                }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
-                if (myDiscoveryGen == discoveryGeneration && !preserveExisting) {
-                    suggestions.clear()
-                    ZeekSetStore.replace(emptyList(), forTrackId = playing.id)
+                if (myDiscoveryGen == discoveryGeneration) {
+                    if (mixItUp) {
+                        Toast.makeText(requeueInContext ?: Graph.app, R.string.zeek_mix_failed, Toast.LENGTH_SHORT).show()
+                    }
+                    if (!preserveExisting) {
+                        suggestions.clear()
+                        ZeekSetStore.replace(emptyList(), forTrackId = playing.id)
+                    }
                 }
             } finally {
                 if (myDiscoveryGen == discoveryGeneration) {
@@ -677,6 +723,7 @@ class ZeekViewModel : ViewModel() {
         recentIds: Set<String>,
         olderArtists: Set<String>,
         mixItUp: Boolean,
+        mixRound: Int = 0,
         discoveryBias: Double,
     ): RankResult {
         val useExternalTempo = ZeekTempoPrefs.enabled
@@ -740,7 +787,7 @@ class ZeekViewModel : ViewModel() {
                 customVibe = activeCustom,
                 discoveryBias = discoveryBias,
             )
-            val next = ranked.firstOrNull() ?: return@repeat
+            val next = ranked.getOrNull(pickMixRankIndex(ranked.size, position, if (mixItUp) mixRound else 0)) ?: return@repeat
             val pair = remaining.firstOrNull { it.second.id == next.track.id } ?: return@repeat
             rankedSet += Suggestion(pair.first, next.track, next.reasons, next.score)
             tagsMap[next.track.id] = compactReasonTags(next.reasons)
@@ -844,6 +891,7 @@ class ZeekViewModel : ViewModel() {
 
     private companion object {
         const val MAX_CANDIDATES = 60
+        const val MAX_PREVIOUS_MIX_IDS = 24
         const val QUEUE_CONFIRM_MS = 10_000L
         const val VIBE_SHIFT_DEBOUNCE_MS = 450L
         const val STEER_DEBOUNCE_MS = 350L

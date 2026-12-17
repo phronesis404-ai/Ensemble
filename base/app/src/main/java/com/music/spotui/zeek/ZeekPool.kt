@@ -50,3 +50,42 @@ internal fun djPool(
         tempo == null || range.accepts(from, tempo, halfDouble)
     }
 }
+
+/**
+ * Pure helper for consistent Mix It Up freshness:
+ *  1. prefer tracks neither suggested before nor shown in the immediately preceding mix(es);
+ *  2. if fewer than [targetSize] remain, relax older suggestion history while still avoiding [previousMixIds];
+ *  3. only backfill from [previousMixIds] when the pool would otherwise fall short of [targetSize].
+ */
+internal fun <T> chooseMixPool(
+    basePool: List<T>,
+    idOf: (T) -> String,
+    softExclude: Set<String>,
+    previousMixIds: Set<String>,
+    targetSize: Int,
+): List<T> {
+    val wanted = targetSize.coerceAtLeast(1)
+    val tier1 = basePool.filter { val id = idOf(it); id !in softExclude && id !in previousMixIds }
+    if (tier1.size >= wanted) return tier1
+    val result = tier1.toMutableList()
+    val seen = result.mapTo(HashSet(), idOf)
+    for (item in basePool) {
+        val id = idOf(item)
+        if (id !in previousMixIds && seen.add(id)) result += item
+    }
+    if (result.size >= wanted) return result
+    for (item in basePool) {
+        val id = idOf(item)
+        if (seen.add(id)) result += item
+    }
+    return result
+}
+
+/**
+ * Pure helper: on Mix It Up taps ([mixRound] > 0), rotate the opening pick among the top 3
+ * highest-scoring matches so consecutive mixes feel fresh even when the radio pool is small.
+ */
+internal fun pickMixRankIndex(size: Int, position: Int, mixRound: Int): Int {
+    if (mixRound <= 0 || size <= 1 || position > 0) return 0
+    return Math.floorMod(mixRound, minOf(3, size))
+}

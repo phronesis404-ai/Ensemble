@@ -86,7 +86,7 @@ object ZeekDiscovery {
             seedDeferred.await() to extraDeferred?.await()?.radio.orEmpty()
         }
         val related = seed.relatedArtists
-        val start = if (related.isEmpty()) 0 else Math.floorMod(mixRound.coerceAtLeast(0) * ARTISTS_PER_MIX, related.size)
+        val start = rotateRelatedArtistsStart(related.size, mixRound, ARTISTS_PER_MIX)
         val selected = (0 until minOf(ARTISTS_PER_MIX, related.size)).map { related[(start + it) % related.size] }
         val byArtist = coroutineScope {
             selected.map { artist -> async {
@@ -196,4 +196,12 @@ object ZeekDiscovery {
         val related = relatedDeferred?.await().orEmpty()
         SeedCache(System.currentTimeMillis(), radio.filter { it.playable && it.spotifyTrackId.isNotBlank() }, related)
     }
+}
+
+/** Pure helper: rotate related-artist selection even when [relatedSize] <= [perMix]. */
+internal fun rotateRelatedArtistsStart(relatedSize: Int, mixRound: Int, perMix: Int = 3): Int {
+    if (relatedSize <= 0) return 0
+    val round = mixRound.coerceAtLeast(0)
+    return if (relatedSize <= perMix) Math.floorMod(round, relatedSize)
+    else Math.floorMod(round * perMix, relatedSize)
 }
