@@ -33,13 +33,17 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
+      - name: Fetch static-linked sherpa-onnx runtime
+        working-directory: .
+        run: bash tools/fetch_sherpa_onnx.sh
+
       # Unit tests of every module that has them: the Android modules (app, host-android) run
       # testDebugUnitTest, the JVM modules (extensions, api-spotify, host-cdp) run test.
       # The live tests in host-cdp skip themselves without a browser to drive.
       - name: Unit tests
         run: |
           set +e
-          ./gradlew :app:testDebugUnitTest :host-android:testDebugUnitTest :extensions:test :api-spotify:test :host-cdp:test > "$RUNNER_TEMP/zeek-tests.log" 2>&1
+          ./gradlew :app:testDebugUnitTest :zeek-voice:testDebugUnitTest :host-android:testDebugUnitTest :extensions:test :api-spotify:test :host-cdp:test > "$RUNNER_TEMP/zeek-tests.log" 2>&1
           status=$?
           set -e
           if [ "$status" -ne 0 ]; then
@@ -101,6 +105,23 @@ jobs:
               echo "Unexpected package ID in $apk; expected app.ensemble.dev" >&2
               exit 1
             }
+            python3 -c 'import sys,zipfile; apk=sys.argv[1]; names=set(zipfile.ZipFile(apk).namelist()); abis=["arm64-v8a"] if "arm64-v8a" in apk else (["armeabi-v7a"] if "armeabi-v7a" in apk else ["arm64-v8a","armeabi-v7a"]); req=[f"lib/{a}/{lib}" for a in abis for lib in ("libonnxruntime.so","libsherpa-onnx-jni.so")]; miss=[r for r in req if r not in names]; (print("::error title=verify_apk::Missing "+",".join(miss)+" in "+apk) or sys.exit(1)) if miss else None; (print("::error title=verify_apk::Unexpected lib/x86/libonnxruntime.so in "+apk) or sys.exit(1)) if "lib/x86/libonnxruntime.so" in names else None; print("::notice title=verify_apk_libs::Verified "+",".join(abis)+" libonnxruntime.so + libsherpa-onnx-jni.so in "+apk)' "$apk"
+            if [[ "$apk" == *arm64-v8a* || "$apk" == *universal* ]]; then
+              tmp_so="$(mktemp)"
+              unzip -p "$apk" 'lib/arm64-v8a/libsherpa-onnx-jni.so' > "$tmp_so"
+              if command -v readelf >/dev/null 2>&1; then
+                needed="$(readelf -d "$tmp_so" | awk '/NEEDED/ {print $5}' | tr '\n' ' ' || true)"
+                ort_exports="$(readelf --dyn-syms -W "$tmp_so" | awk '$4 == "FUNC" && $7 != "UND" && ($8 == "OrtGetApiBase" || $8 ~ /^OrtSession/) {print $8}' | head -n 10 || true)"
+                echo "::notice title=sherpa_elf_needed::NEEDED=$needed"
+                if [[ -n "$ort_exports" ]]; then
+                  echo "::warning title=sherpa-onnx exported ORT symbols::$ort_exports"
+                  echo "WARNING: libsherpa-onnx-jni.so exports ORT symbols: $ort_exports"
+                else
+                  echo "::notice title=sherpa_elf_ort_clean::Verified: zero conflicting OrtGetApiBase/OrtSession* exports"
+                fi
+              fi
+              rm -f "$tmp_so"
+            fi
             sha256sum "$apk"
           done
 

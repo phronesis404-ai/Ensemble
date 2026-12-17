@@ -63,4 +63,19 @@ class ZeekDjStateTest {
         assertEquals(DjVibe.CHILL, ZeekSetStore.settledVibeIfComplete(DjVibe.DESCEND, playedInArc = 8, maxSetSize = 8))
         assertNull(ZeekSetStore.settledVibeIfComplete(DjVibe.PARTY, playedInArc = 12, maxSetSize = 8))
     }
+
+    @Test fun startingDjModeResumesPausedLoadedTrack() {
+        assertTrue(ZeekSetStore.shouldResumeOnStart(isPlaying = false, hasLoadedTrack = true))
+        assertFalse(ZeekSetStore.shouldResumeOnStart(isPlaying = true, hasLoadedTrack = true))
+        assertFalse(ZeekSetStore.shouldResumeOnStart(isPlaying = false, hasLoadedTrack = false))
+    }
+
+    @Test fun steadyModesAlwaysRefetchFreshQueueWhileRampModesDoNot() {
+        assertTrue(ZeekSetStore.shouldRefetchForVibe(DjVibe.CHILL))
+        assertTrue(ZeekSetStore.shouldRefetchForVibe(DjVibe.WORKOUT))
+        assertTrue(ZeekSetStore.shouldRefetchForVibe(DjVibe.NIGHT_DRIVE))
+        assertTrue(ZeekSetStore.shouldRefetchForVibe(DjVibe.PARTY))
+        assertFalse(ZeekSetStore.shouldRefetchForVibe(DjVibe.ASCEND))
+        assertFalse(ZeekSetStore.shouldRefetchForVibe(DjVibe.DESCEND))
+    }
 }

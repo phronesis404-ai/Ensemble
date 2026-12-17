@@ -225,10 +225,10 @@ fun ImmersiveLocalPlaylistScreen(navController: NavController, id: String) {
                     when {
                         playingHere && SongPlayer.isPlaying() -> SongPlayer.pause()
                         playingHere -> SongPlayer.play()
-                        else -> LocalPlayer.play(tracks, 0, context = playlist.name)
+                        else -> LocalPlayer.play(tracks, 0, context = playlist.name, continues = true)
                     }
                 },
-                onShuffle = { LocalPlayer.play(tracks, tracks.indices.random(), shuffle = true, context = playlist.name) },
+                onShuffle = { LocalPlayer.play(tracks, tracks.indices.random(), shuffle = true, context = playlist.name, continues = true) },
                 modifier = Modifier.padding(bottom = 8.dp),
             )
         }
@@ -242,7 +242,7 @@ fun ImmersiveLocalPlaylistScreen(navController: NavController, id: String) {
                         imageUrl = item.artUri,
                         round = false,
                         playing = current && SongPlayer.isPlaying(),
-                        onClick = { LocalPlayer.play(tracks, index, context = playlist.name) },
+                        onClick = { LocalPlayer.play(tracks, index, context = playlist.name, continues = true) },
                     )
                 }
             }

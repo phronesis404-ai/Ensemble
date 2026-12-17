@@ -157,6 +157,8 @@ def build_notes(
         )
 
     section = extract_changelog_section(changelog_text, version)
+    if not section and "-" in version:
+        section = extract_changelog_section(changelog_text, version.split("-", 1)[0])
     if section:
         changes_block = section
     elif commits:

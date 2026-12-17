@@ -78,6 +78,14 @@ class ZeekFeedbackStore(context: Context) {
     fun suggestedArtistIds(): Set<String> = read(KEY_SUGGESTED_ARTISTS)
 
     @Synchronized
+    fun removeTrack(trackId: String, liked: Boolean) {
+        if (trackId.isBlank()) return
+        val key = if (liked) KEY_LIKED_TRACKS else KEY_DISLIKED_TRACKS
+        val updated = read(key).toMutableSet().apply { remove(trackId) }
+        prefs.edit().putStringSet(key, bounded(updated)).apply()
+    }
+
+    @Synchronized
     fun clear() { prefs.edit().clear().apply() }
 
     private fun read(key: String): Set<String> = prefs.getStringSet(key, emptySet()).orEmpty().toSet()

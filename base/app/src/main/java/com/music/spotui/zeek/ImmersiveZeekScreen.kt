@@ -2,6 +2,7 @@
 package com.music.spotui.zeek
 
 import android.content.ActivityNotFoundException
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,11 +27,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.runtime.collectAsState
+import app.myspoti.automix.DjVibeSpec
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
@@ -113,14 +119,34 @@ fun ImmersiveZeekScreen(navController: NavController) {
 
     val npTitle by Graph.currentSongState.title
     val npArtist by Graph.currentSongState.singer
+    val pendingStartDj by AppLaunchBridge.pendingStartDj.collectAsState()
     LaunchedEffect(SongPlayer.currentTrackId, npTitle, npArtist) { vm.loadIfNeeded(context) }
+    LaunchedEffect(pendingStartDj, current.id, loading) {
+        if (pendingStartDj && current.id.isNotBlank() && !loading) {
+            AppLaunchBridge.pendingStartDj.value = false
+            if (!djActive) vm.startDjMode(context)
+        }
+    }
+
+    BackHandler { AppLaunchBridge.exitZeekSafely(navController) }
 
     val hasTrack = current.id.isNotBlank()
     val likedCurrent = hasTrack && current.id in feedback.likedTracks
     val dislikedCurrent = hasTrack && current.id in feedback.dislikedTracks
     var showKeyDialog by remember { mutableStateOf(false) }
+    var showGetSongBpmDialog by remember { mutableStateOf(false) }
+    var showMoreSettings by remember { mutableStateOf(false) }
     var showVoiceDialog by remember { mutableStateOf(false) }
-    val selectedVoice by vm.selectedVoice
+    var showCustomVibeBuilder by remember { mutableStateOf(false) }
+    var editingCustomVibe by remember { mutableStateOf<DjVibeSpec?>(null) }
+    var showTasteManager by remember { mutableStateOf(false) }
+    var showObsidianDialog by remember { mutableStateOf(false) }
+    var showAutomixPrompt by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (ZeekAutomixPrompt.checkAndConsume(context)) showAutomixPrompt = true
+    }
+    val customVibes by CustomVibeStore.vibes.collectAsState()
+    val activeCustomId by CustomVibeStore.activeCustomId.collectAsState()
     val voiceRate by vm.voiceRate
 
     ImmersivePageFrame {
@@ -150,24 +176,73 @@ fun ImmersiveZeekScreen(navController: NavController) {
             }
 
             item(key = "dj-toggle", contentType = "dj-toggle") {
-                val enabled = !loading && (djActive || (hasTrack && vm.suggestions.isNotEmpty()))
-                ImmersiveButton(
-                    text = if (djActive) "Turn off DJ Mode" else "Start DJ Mode",
-                    onClick = { Haptics.click(); if (djActive) vm.stopDjMode() else vm.startDjMode(context) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = Immersive.Gutter)
-                        .padding(top = 4.dp, bottom = 8.dp)
-                        .alpha(if (enabled) 1f else 0.45f),
-                    icon = if (djActive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                    filled = !djActive,
-                    shape = CircleShape,
-                    enabled = enabled,
-                )
+                val building = ZeekSetActions.building.value
+                val queuing = ZeekSetActions.queuing.value
+                val busy = loading || building || queuing
+                val enabled = !busy && (djActive || hasTrack)
+                val label = when {
+                    queuing -> "Updating queue…"
+                    building -> "Building DJ set…"
+                    loading -> vm.statusLabel.value.ifBlank { "Finding tracks…" }
+                    djActive -> "Turn off DJ Mode"
+                    else -> "Start DJ Mode"
+                }
+                Column(Modifier.fillMaxWidth().padding(horizontal = Immersive.Gutter).padding(top = 4.dp, bottom = 8.dp)) {
+                    ImmersiveButton(
+                        text = label,
+                        onClick = { Haptics.click(); if (djActive) vm.stopDjMode() else vm.startDjMode(context) },
+                        modifier = Modifier.fillMaxWidth().alpha(if (enabled || busy) 1f else 0.45f),
+                        icon = if (djActive && !busy) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                        filled = !djActive,
+                        shape = CircleShape,
+                        enabled = enabled,
+                    )
+                    if (busy) {
+                        Spacer(Modifier.height(6.dp))
+                        androidx.compose.material3.LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().clip(CircleShape),
+                            color = Immersive.Accent,
+                            trackColor = Immersive.Raised,
+                        )
+                    }
+                }
             }
 
             item(key = "vibes", contentType = "vibes") {
-                VibeChips(selected = vibe, onSelect = { vm.chooseVibe(it, context) })
+                VibeChips(
+                    selected = vibe,
+                    customVibes = customVibes,
+                    activeCustomId = activeCustomId,
+                    onSelect = { vm.chooseVibe(it, context) },
+                    onSelectCustom = { vm.chooseCustomVibe(it, context) },
+                    onCreateCustom = { editingCustomVibe = null; showCustomVibeBuilder = true },
+                )
+            }
+
+            item(key = "steering-bar", contentType = "steering") {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Immersive.Gutter, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        "More familiar" to { vm.steerDiscovery(-0.25, context) },
+                        "More obscure" to { vm.steerDiscovery(0.25, context) },
+                        "Reset curve" to { vm.resetCurve(context) },
+                        context.getString(R.string.zeek_save_playlist) to { vm.saveSetAsPlaylist(context) },
+                        context.getString(R.string.zeek_share_session) to { vm.shareSessionCard(context) },
+                        "Taste" to { showTasteManager = true },
+                    ).forEach { (label, action) ->
+                        Text(
+                            label,
+                            style = Immersive.Caption.copy(color = Immersive.Text, fontWeight = FontWeight.Medium),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Immersive.Raised)
+                                .immersiveClickable(onClick = action)
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        )
+                    }
+                }
             }
 
             item(key = "status", contentType = "status") {
@@ -218,90 +293,149 @@ fun ImmersiveZeekScreen(navController: NavController) {
                 }
             }
 
-            immersiveGroup(
-                key = "tempo",
-                header = "Tempo matching",
-                footer = "Zeek looks up each song's BPM on Deezer (and SonoVault when you add a key) and prefers " +
-                    "songs that blend with the one playing. A song with no known tempo is never guessed at; " +
-                    "it is ranked on genre, artist and your likes instead.",
-            ) {
+            immersiveGroup(key = "more-toggle") {
                 row {
-                    ImmersiveSwitchRow(
-                        title = "Match tempo",
-                        checked = ZeekTempoPrefs.enabled,
-                        onChecked = {
-                            ZeekTempoPrefs.setEnabled(it)
-                            vm.onTempoSettingsChanged(context)
+                    ImmersiveGroupRow(
+                        title = "More",
+                        detail = if (showMoreSettings) {
+                            "Hide tempo & voice settings"
+                        } else {
+                            "Tempo matching, voice studio & preferences"
                         },
-                        detail = "Sends song titles and artists to Deezer to read their BPM.",
-                    )
-                }
-                if (ZeekTempoPrefs.enabled) {
-                    row {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("BPM range", style = Immersive.Body, modifier = Modifier.weight(1f))
-                                Text("±${(ZeekTempoPrefs.tempoRange.tolerance * 100).toInt()}%", style = Immersive.Subhead)
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            ImmersiveSegmentedControl(
-                                options = listOf("Tight", "Normal", "Wide"),
-                                selectedIndex = ZeekTempoPrefs.range,
-                                onSelect = {
-                                    ZeekTempoPrefs.setRange(TempoRange.entries[it])
-                                    vm.onTempoSettingsChanged(context)
-                                },
-                                trackColor = Color.Black.copy(alpha = 0.28f),
+                        onClick = { showMoreSettings = !showMoreSettings },
+                        trailing = {
+                            Icon(
+                                if (showMoreSettings) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (showMoreSettings) "Collapse settings" else "Expand settings",
+                                tint = Immersive.TextSecondary,
                             )
-                        }
-                    }
-                    row {
-                        ImmersiveSwitchRow(
-                            title = "Half and double time",
-                            checked = ZeekTempoPrefs.halfDouble,
-                            onChecked = {
-                                ZeekTempoPrefs.setHalfDouble(it)
-                                vm.onTempoSettingsChanged(context)
-                            },
-                            detail = "Count 70 BPM as a match for 140 BPM.",
-                        )
-                    }
-                    row {
-                        ImmersiveGroupRow(
-                            title = "SonoVault key",
-                            detail = "Optional second source when Deezer has no BPM.",
-                            value = if (ZeekTempoPrefs.sonoVaultKey.isBlank()) "Not set" else "Set",
-                            chevron = true,
-                            onClick = { showKeyDialog = true },
-                        )
-                    }
+                        },
+                    )
                 }
             }
 
-            immersiveGroup(key = "voice", header = "Commentary") {
-                row {
-                    ImmersiveSwitchRow(
-                        title = stringResource(R.string.zeek_voice),
-                        checked = vm.voiceEnabled.value,
-                        onChecked = vm::setVoice,
-                        detail = stringResource(R.string.zeek_voice_desc),
-                    )
+            if (showMoreSettings) {
+                immersiveGroup(
+                    key = "tempo",
+                    header = "Tempo matching",
+                    footer = "Zeek looks up each song's BPM on Deezer (and SonoVault when you add a key) and prefers " +
+                        "songs that blend with the one playing. A song with no known tempo is never guessed at; " +
+                        "it is ranked on genre, artist and your likes instead.",
+                ) {
+                    row {
+                        ImmersiveSwitchRow(
+                            title = "Match tempo",
+                            checked = ZeekTempoPrefs.enabled,
+                            onChecked = {
+                                ZeekTempoPrefs.setEnabled(it)
+                                vm.onTempoSettingsChanged(context)
+                            },
+                            detail = "Sends song titles and artists to Deezer to read their BPM.",
+                        )
+                    }
+                    if (ZeekTempoPrefs.enabled) {
+                        row {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("BPM range", style = Immersive.Body, modifier = Modifier.weight(1f))
+                                    Text("±${(ZeekTempoPrefs.tempoRange.tolerance * 100).toInt()}%", style = Immersive.Subhead)
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                ImmersiveSegmentedControl(
+                                    options = listOf("Tight", "Normal", "Wide"),
+                                    selectedIndex = ZeekTempoPrefs.range,
+                                    onSelect = {
+                                        ZeekTempoPrefs.setRange(TempoRange.entries[it])
+                                        vm.onTempoSettingsChanged(context)
+                                    },
+                                    trackColor = Color.Black.copy(alpha = 0.28f),
+                                )
+                            }
+                        }
+                        row {
+                            ImmersiveSwitchRow(
+                                title = "Half and double time",
+                                checked = ZeekTempoPrefs.halfDouble,
+                                onChecked = {
+                                    ZeekTempoPrefs.setHalfDouble(it)
+                                    vm.onTempoSettingsChanged(context)
+                                },
+                                detail = "Count 70 BPM as a match for 140 BPM.",
+                            )
+                        }
+                        row {
+                            ImmersiveSwitchRow(
+                                title = "ReccoBeats fallback",
+                                checked = ZeekTempoPrefs.reccoBeatsEnabled,
+                                onChecked = {
+                                    ZeekTempoPrefs.setReccoBeatsEnabled(it)
+                                    vm.onTempoSettingsChanged(context)
+                                },
+                                detail = "Free & keyless. Batches Spotify IDs for BPM, key, energy & mood.",
+                            )
+                        }
+                        row {
+                            ImmersiveGroupRow(
+                                title = "GetSongBPM key",
+                                detail = "Optional fallback (BPM, key, danceability). Credit: GetSongBPM.com",
+                                value = if (ZeekTempoPrefs.getSongBpmKey.isBlank()) "Not set" else "Set",
+                                chevron = true,
+                                onClick = { showGetSongBpmDialog = true },
+                            )
+                        }
+                        row {
+                            ImmersiveGroupRow(
+                                title = "SonoVault key",
+                                detail = "Optional fallback when Deezer, ReccoBeats & GetSongBPM miss.",
+                                value = if (ZeekTempoPrefs.sonoVaultKey.isBlank()) "Not set" else "Set",
+                                chevron = true,
+                                onClick = { showKeyDialog = true },
+                            )
+                        }
+                    }
                 }
-                if (vm.voiceEnabled.value) {
+
+                immersiveGroup(key = "voice", header = "Source, Voice Studio & Preferences") {
                     row {
                         ImmersiveGroupRow(
-                            title = "Voice & pace",
-                            detail = "${"%.2f".format(voiceRate)}x speed",
+                            title = "Obsidian audio source",
+                            detail = com.music.spotui.extensions.ObsidianSource.summaryLine(),
+                            chevron = true,
+                            onClick = { showObsidianDialog = true },
+                        )
+                    }
+                    row {
+                        ImmersiveSwitchRow(
+                            title = stringResource(R.string.zeek_voice),
+                            checked = vm.voiceEnabled.value,
+                            onChecked = vm::setVoice,
+                            detail = stringResource(R.string.zeek_voice_desc),
+                        )
+                    }
+                    row {
+                        ImmersiveGroupRow(
+                            title = stringResource(R.string.zeek_voice_studio),
+                            detail = "Browse offline & online AI voices, models, custom profiles · ${"%.2f".format(voiceRate)}x",
                             chevron = true,
                             onClick = { showVoiceDialog = true },
                         )
                     }
                     row {
-                        ImmersiveGroupRow(
-                            title = stringResource(R.string.zeek_voice_say),
-                            chevron = true,
-                            onClick = vm::testVoice,
+                        ImmersiveSwitchRow(
+                            title = "Time-of-day Home hint",
+                            checked = ZeekTimeAware.enabled.value,
+                            onChecked = ZeekTimeAware::setEnabled,
+                            detail = "Show ${ZeekTimeAware.shortLabel()} on your Home shortcut.",
                         )
+                    }
+                    if (vm.voiceEnabled.value) {
+                        row {
+                            ImmersiveGroupRow(
+                                title = stringResource(R.string.zeek_voice_say),
+                                chevron = true,
+                                onClick = vm::testVoice,
+                            )
+                        }
                     }
                 }
             }
@@ -310,9 +444,93 @@ fun ImmersiveZeekScreen(navController: NavController) {
         ImmersiveTopBar(
             title = stringResource(R.string.zeek_title),
             listState = listState,
-            onBack = { navController.popBackStack() },
+            onBack = { AppLaunchBridge.exitZeekSafely(navController) },
         )
 
+    }
+
+    if (showAutomixPrompt) {
+        ZeekAutomixRecommendationDialog(
+            immersive = true,
+            onDismiss = { showAutomixPrompt = false },
+            onEnable = {
+                ZeekAutomixPrompt.enableAutomix()
+                showAutomixPrompt = false
+            },
+        )
+    }
+
+    if (showObsidianDialog) {
+        com.music.spotui.ui.screens.ObsidianSettingsDialog(
+            onDismiss = { showObsidianDialog = false },
+        )
+    }
+
+    if (showGetSongBpmDialog) {
+        val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+        var text by remember { mutableStateOf(ZeekTempoPrefs.getSongBpmKey) }
+        val hadKey = ZeekTempoPrefs.getSongBpmKey.isNotBlank()
+        ImmersiveAlertDialog(
+            onDismissRequest = { showGetSongBpmDialog = false },
+            title = { Text("GetSongBPM API key") },
+            text = {
+                Column {
+                    Text(
+                        "Optional fallback when Deezer and ReccoBeats miss. Stored on this device.",
+                        style = Immersive.Subhead,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Tempo data by GetSongBPM.com",
+                        style = Immersive.Caption.copy(color = Immersive.Accent),
+                        modifier = Modifier.immersiveClickable(onClick = {
+                            runCatching { uriHandler.openUri("https://getsongbpm.com") }
+                        }),
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        placeholder = { Text("api_key", color = Immersive.TextTertiary) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Immersive.Text,
+                            unfocusedTextColor = Immersive.Text,
+                            focusedBorderColor = Immersive.Accent,
+                            unfocusedBorderColor = Immersive.Separator,
+                            cursorColor = Immersive.Accent,
+                        ),
+                    )
+                    if (hadKey) {
+                        TextButton(
+                            onClick = {
+                                ZeekTempoPrefs.setGetSongBpmKey("")
+                                showGetSongBpmDialog = false
+                            },
+                            modifier = Modifier.padding(top = 4.dp),
+                        ) {
+                            Text("Clear saved key", color = Immersive.Destructive)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val before = ZeekTempoPrefs.getSongBpmKey
+                    ZeekTempoPrefs.setGetSongBpmKey(text)
+                    if (text.trim() != before && text.trim().isNotEmpty()) {
+                        vm.onTempoSettingsChanged(context)
+                    }
+                    showGetSongBpmDialog = false
+                }) {
+                    Text("Save", color = Immersive.Accent, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGetSongBpmDialog = false }) { Text("Cancel", color = Immersive.TextSecondary) }
+            },
+        )
     }
 
     if (showKeyDialog) {
@@ -371,59 +589,27 @@ fun ImmersiveZeekScreen(navController: NavController) {
     }
 
     if (showVoiceDialog) {
-        ImmersiveAlertDialog(
-            onDismissRequest = { showVoiceDialog = false },
-            title = { Text("Zeek’s voice") },
-            text = {
-                Column {
-                    Text(stringResource(R.string.zeek_voice_data_desc), style = Immersive.Subhead)
-                    Spacer(Modifier.height(12.dp))
-                    vm.voiceNames.take(5).forEach { voice ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { vm.selectVoice(voice.name) }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(
-                                selected = selectedVoice == voice.name,
-                                onClick = { vm.selectVoice(voice.name) },
-                                colors = RadioButtonDefaults.colors(
-                                    selectedColor = Immersive.Accent,
-                                    unselectedColor = Immersive.TextTertiary,
-                                ),
-                            )
-                            Column {
-                                Text(voice.localeLabel, style = Immersive.BodyStrong)
-                                Text("Installed · offline · quality ${voice.quality}", style = Immersive.Caption)
-                            }
-                        }
-                    }
-                    Text("Speech pace (${"%.2f".format(voiceRate)}x)", style = Immersive.Caption, modifier = Modifier.padding(top = 10.dp))
-                    Slider(
-                        value = voiceRate,
-                        onValueChange = vm::setVoiceRate,
-                        valueRange = 0.75f..1.25f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = Immersive.Accent,
-                            activeTrackColor = Immersive.Accent,
-                            inactiveTrackColor = Immersive.Separator,
-                        ),
-                    )
-                    TextButton(onClick = {
-                        try { context.startActivity(vm.speaker.installVoiceDataIntent()) }
-                        catch (_: ActivityNotFoundException) { /* Device has no system voice-data installer. */ }
-                    }) { Text(stringResource(R.string.zeek_voice_data), color = Immersive.Accent) }
-                    TextButton(onClick = vm::testVoice) { Text(stringResource(R.string.zeek_voice_say), color = Immersive.Accent) }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showVoiceDialog = false }) {
-                    Text("Done", color = Immersive.Accent, fontWeight = FontWeight.SemiBold)
-                }
-            },
+        ZeekVoiceStudioSheet(
+            currentTrackTitle = current.title,
+            onDismiss = { showVoiceDialog = false },
+        )
+    }
+
+    if (showCustomVibeBuilder) {
+        CustomVibeBuilderDialog(
+            initial = editingCustomVibe,
+            onDismiss = { showCustomVibeBuilder = false; editingCustomVibe = null },
+            onSave = { saved -> vm.chooseCustomVibe(saved, context) },
+            onDelete = { id -> vm.deleteCustomVibe(id) },
+        )
+    }
+
+    if (showTasteManager) {
+        ZeekTasteManagerDialog(
+            feedback = feedback,
+            onRemove = vm::removeFeedbackTrack,
+            onClearAll = vm::resetFeedback,
+            onDismiss = { showTasteManager = false },
         )
     }
 }
@@ -525,9 +711,16 @@ private fun tempoLabel(current: ZeekViewModel.PlayingTrack): String? {
     return "${bpm.toInt()} BPM" + (source?.let { " · $it" } ?: "")
 }
 
-/** The six modes as Apple Music-style pills; choosing one re-ranks the set straight away. */
+/** The six built-in modes plus custom vibes and a + Custom builder chip. */
 @Composable
-private fun VibeChips(selected: DjVibe, onSelect: (DjVibe) -> Unit) {
+private fun VibeChips(
+    selected: DjVibe,
+    customVibes: List<DjVibeSpec>,
+    activeCustomId: String?,
+    onSelect: (DjVibe) -> Unit,
+    onSelectCustom: (DjVibeSpec) -> Unit,
+    onCreateCustom: () -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -536,7 +729,7 @@ private fun VibeChips(selected: DjVibe, onSelect: (DjVibe) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         DjVibe.zeekModes.forEach { option ->
-            val chosen = option == selected
+            val chosen = activeCustomId == null && option == selected
             Text(
                 option.displayName,
                 style = Immersive.Subhead.copy(
@@ -549,6 +742,32 @@ private fun VibeChips(selected: DjVibe, onSelect: (DjVibe) -> Unit) {
                     .immersiveClickable(onClick = { onSelect(option) }, role = Role.Tab)
                     .padding(horizontal = 16.dp, vertical = 9.dp),
             )
+        }
+        customVibes.forEach { spec ->
+            val chosen = activeCustomId == spec.id
+            Text(
+                spec.displayName,
+                style = Immersive.Subhead.copy(
+                    color = if (chosen) Color.White else Immersive.TextSecondary,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (chosen) Immersive.Accent else Immersive.Raised)
+                    .immersiveClickable(onClick = { onSelectCustom(spec) }, role = Role.Tab)
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(Immersive.Raised)
+                .immersiveClickable(onClick = onCreateCustom)
+                .padding(horizontal = 13.dp, vertical = 9.dp),
+        ) {
+            Icon(Icons.Rounded.Add, contentDescription = null, tint = Immersive.Accent, modifier = Modifier.size(16.dp))
+            Text(" Custom", style = Immersive.Subhead.copy(color = Immersive.Accent, fontWeight = FontWeight.SemiBold))
         }
     }
 }
@@ -601,6 +820,15 @@ private fun UpNextRow(
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(item.song.title, style = Immersive.BodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(subtitle, style = Immersive.Subhead, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val tags = ZeekSetStore.reasonTagsFor(item.song.spotifyTrackId)
+            if (tags.isNotEmpty()) {
+                Text(
+                    tags.joinToString(" · "),
+                    style = Immersive.Caption.copy(color = Immersive.Accent),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         Box(handleModifier.size(width = 44.dp, height = 44.dp), contentAlignment = Alignment.Center) {
             Icon(

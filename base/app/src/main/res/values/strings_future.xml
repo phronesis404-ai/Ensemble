@@ -12,8 +12,8 @@
     <string name="settings_automix_duration_auto">Automatic</string>
     <string name="settings_automix_duration_none">No limit</string>
     <string name="settings_automix_seconds">%1$d s</string>
-    <string name="settings_local_files_shown">Show Local Files</string>
-    <string name="settings_local_files_shown_detail">The Local Files row in your Library. Off: hidden; no file is touched.</string>
+    <string name="settings_local_files_shown">Show Offline</string>
+    <string name="settings_local_files_shown_detail">The Offline row in your Library. Off: hidden; no file is touched.</string>
     <string name="pass_section">Other devices</string>
     <string name="pass_send">Send to another device</string>
     <string name="pass_send_detail">Scan the code shown by your TV, computer or other phone: it gets your settings, extensions and sign-in.</string>

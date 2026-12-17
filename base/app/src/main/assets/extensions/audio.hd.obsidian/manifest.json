@@ -1,0 +1,341 @@
+{
+  "id": "audio.hd.obsidian",
+  "name": "Obsidian",
+  "version": "1.1.2",
+  "versionCode": 4,
+  "apiVersion": 1,
+  "author": "Obsidian",
+  "description": "Audio streaming and offline downloads for Myspoti: instant 96kHz FLAC Hi-Res and 44.1kHz FLAC CD playback with no required keys (NetEase + Monochrome v2.10), JioSaavn 44.1kHz AAC, QQ Music, YouTube Music InnerTube, optional Tidal OAuth2 PKCE login, Qobuz Direct, Deezer, Amazon Music, and optional Cloud Pool.",
+  "main": "main.js",
+  "icon": "icon.png",
+  "category": "tools",
+  "tags": [
+    "obsidian",
+    "flac"
+  ],
+  "minAppVersion": "1.0.0",
+  "changelog": "1.1.0 \u2014 Fixed mismatched live tracks and similar titles from the same artist: separated main title from edition tags (Live, Unplugged, Acoustic, Remix), added keyword overlap checks, live album checks, and removed blind fallbacks.",
+  "welcome": {
+    "message": "Obsidian streams and downloads tracks in 96kHz FLAC Hi-Res, 44.1kHz FLAC CD, 44.1kHz AAC, and MP3 with no required keys.",
+    "steps": [
+      "IMPORTANT: Go to Settings -> Audio Sources and place Obsidian at #1 ABOVE Spotify (use the up arrow).",
+      "Tap Play or Download on any track: 96kHz FLAC Hi-Res, 44.1kHz FLAC CD, 44.1kHz AAC, QQ Music, and YouTube Music work right away.",
+      "Optional: Open the extension page to sign in with Tidal OAuth2 PKCE, test a track, or inspect diagnostics."
+    ]
+  },
+  "actions": [
+    {
+      "name": "audio.source",
+      "why": "96kHz FLAC Hi-Res, 44.1kHz FLAC CD, and 44.1kHz AAC streaming source for tracks"
+    },
+    {
+      "name": "download.source",
+      "why": "Offline downloads in 96kHz FLAC Hi-Res, 44.1kHz FLAC CD, DASH-FLAC, M4A, and MP3"
+    },
+    {
+      "name": "trackinfo.provide",
+      "why": "Show the active Obsidian source, quality label, and ISRC in track details"
+    },
+    {
+      "name": "webview.page",
+      "why": "Control panel for Tidal login, stream testing, and diagnostic logs"
+    },
+    {
+      "name": "webview.auth",
+      "why": "Direct OAuth2 PKCE sign-in to your Tidal account without copying tokens"
+    },
+    {
+      "name": "settings.page",
+      "why": "Configure source priority, audio quality, credentials, and proxy instances"
+    },
+    {
+      "name": "storage",
+      "why": "Store Tidal OAuth session, instance cache, cooldowns, and diagnostics"
+    },
+    {
+      "name": "notify",
+      "why": "Show notifications for Tidal login, Pool sync, and cache resets"
+    },
+    {
+      "name": "network",
+      "hosts": [
+        "music.163.com",
+        "*.music.163.com",
+        "*.music.126.net",
+        "music-api.gdstudio.xyz",
+        "tracks.monochrome.st",
+        "*.monochrome.st",
+        "*.monochrome.tf",
+        "tidal.com",
+        "*.tidal.com",
+        "qobuz.com",
+        "*.qobuz.com",
+        "mls.kouzu.in",
+        "*.kouzu.in",
+        "api.deezer.com",
+        "www.deezer.com",
+        "*.deezer.com",
+        "www.jiosaavn.com",
+        "*.jiosaavn.com",
+        "*.saavncdn.com",
+        "u.y.qq.com",
+        "c.y.qq.com",
+        "*.qq.com",
+        "music.youtube.com",
+        "www.youtube.com",
+        "*.googlevideo.com",
+        "api.song.link",
+        "*"
+      ],
+      "why": "Connect to audio catalogs and user-configured instances"
+    }
+  ],
+  "settings": [
+    {
+      "key": "enable_audio_stream",
+      "type": "toggle",
+      "label": "Replace live streaming too (audio-source)",
+      "description": "When enabled, Myspoti plays tracks directly via Obsidian in addition to offline downloads.",
+      "default": true
+    },
+    {
+      "key": "preferred_quality",
+      "type": "choice",
+      "label": "Preferred audio quality",
+      "description": "HI_RES_LOSSLESS (96kHz FLAC Hi-Res), LOSSLESS (44.1kHz FLAC CD), or HIGH (44.1kHz AAC / MP3).",
+      "default": "HI_RES_LOSSLESS",
+      "options": [
+        "HI_RES_LOSSLESS",
+        "LOSSLESS",
+        "HIGH"
+      ]
+    },
+    {
+      "key": "audio_priority",
+      "type": "text",
+      "label": "Audio & download source priority order",
+      "description": "Comma-separated codes: netease, tidal, qobuz, deezer, qobuz_backup, jiosaavn, qqmusic, amazon, youtube",
+      "default": "netease,tidal,qobuz,deezer,qobuz_backup,jiosaavn,qqmusic,amazon,youtube"
+    },
+    {
+      "key": "strict_match",
+      "type": "toggle",
+      "label": "Strict metadata matching",
+      "description": "Checks ISRC, Jaro-Winkler title/artist similarity, live/remix/sped-up tags, and duration.",
+      "default": true
+    },
+    {
+      "key": "show_trackinfo",
+      "type": "toggle",
+      "label": "Show source badge in track details",
+      "description": "Adds an info card showing the resolved source, quality label, and ISRC.",
+      "default": true
+    },
+    {
+      "key": "netease_enabled",
+      "type": "toggle",
+      "label": "Source: NetEase 96kHz FLAC Hi-Res / 44.1kHz FLAC CD (Zero-Config)",
+      "description": "Instant streaming and downloads in FLAC Hi-Res, 44.1kHz FLAC CD, and MP3 with no account (enabled by default).",
+      "default": true
+    },
+    {
+      "key": "tidal_enabled",
+      "type": "toggle",
+      "label": "Source: Tidal (OAuth PKCE + Monochrome + HiFi Instances)",
+      "description": "Uses your Tidal account (PKCE), configured HiFi instances, or Monochrome v2.10 when active.",
+      "default": true
+    },
+    {
+      "key": "monochrome_enabled",
+      "type": "toggle",
+      "label": "Monochrome v2.10 fallback (tracks.monochrome.st)",
+      "description": "Also tries the Monochrome v2.10 streamer (with automatic short cooldown if the server is offline).",
+      "default": true
+    },
+    {
+      "key": "monochrome_url",
+      "type": "text",
+      "label": "Monochrome / HiFi Streamer v2.10 URL",
+      "description": "Secondary audio endpoint (default: https://tracks.monochrome.st).",
+      "default": "https://tracks.monochrome.st"
+    },
+    {
+      "key": "tidal_instances",
+      "type": "text",
+      "label": "Tidal HiFi / QQDL instances (comma-separated)",
+      "description": "Base URLs of hifi-api compatible instances (/trackManifests/ or /track/), e.g. https://my-hifi.example.com",
+      "default": ""
+    },
+    {
+      "key": "tidal_token",
+      "type": "secret",
+      "label": "Manual Tidal Bearer Token (optional)",
+      "description": "Alternatively use the Tidal OAuth PKCE Login button on the extension page.",
+      "default": ""
+    },
+    {
+      "key": "tidal_country",
+      "type": "text",
+      "label": "Tidal catalog country",
+      "description": "2-letter ISO country code (e.g. US, GB, NG).",
+      "default": "US"
+    },
+    {
+      "key": "qobuz_enabled",
+      "type": "toggle",
+      "label": "Source: Qobuz (Direct Account + Proxy Instances)",
+      "description": "Supports 96kHz FLAC Hi-Res (format 27/7), 44.1kHz FLAC CD (format 6), and MP3 (format 5).",
+      "default": true
+    },
+    {
+      "key": "qobuz_instances",
+      "type": "text",
+      "label": "Qobuz proxy instances (comma-separated)",
+      "description": "Compatible base URLs (/api/get-music and /api/download-music).",
+      "default": ""
+    },
+    {
+      "key": "qobuz_app_id",
+      "type": "text",
+      "label": "Qobuz App ID (optional)",
+      "description": "Qobuz App ID for direct calls to www.qobuz.com/api.json/0.2.",
+      "default": ""
+    },
+    {
+      "key": "qobuz_app_secret",
+      "type": "secret",
+      "label": "Qobuz App Secret (optional)",
+      "description": "MD5 secret used to sign track/getFileUrl requests on Qobuz.",
+      "default": ""
+    },
+    {
+      "key": "qobuz_user_token",
+      "type": "secret",
+      "label": "Qobuz User Auth Token (optional)",
+      "description": "X-User-Auth-Token header from your Qobuz account.",
+      "default": ""
+    },
+    {
+      "key": "qobuz_backup_enabled",
+      "type": "toggle",
+      "label": "Source: Qobuz Backup (muzo / kouzu.in mirror)",
+      "description": "Secondary mirror compatible with muzo (/api/search and /api/stream).",
+      "default": false
+    },
+    {
+      "key": "qobuz_backup_url",
+      "type": "text",
+      "label": "Qobuz Backup URL",
+      "description": "Muzo-compatible endpoint (/api/search and /api/stream).",
+      "default": "https://mls.kouzu.in"
+    },
+    {
+      "key": "deezer_enabled",
+      "type": "toggle",
+      "label": "Source: Deezer (ISRC Catalog + Decrypted Instances)",
+      "description": "Resolves ISRC via api.deezer.com and streams/downloads from compatible instances.",
+      "default": true
+    },
+    {
+      "key": "deezer_instances",
+      "type": "text",
+      "label": "Deezer instances (comma-separated)",
+      "description": "Base URLs exposing /stream/?isrc=... or /stream/{deezerId}.",
+      "default": ""
+    },
+    {
+      "key": "jiosaavn_enabled",
+      "type": "toggle",
+      "label": "Source: JioSaavn (44.1kHz AAC direct)",
+      "description": "Decrypts encrypted_media_url (DES-ECB) to aac.saavncdn.com CDN without an account.",
+      "default": true
+    },
+    {
+      "key": "qqmusic_enabled",
+      "type": "toggle",
+      "label": "Source: QQ Music (musicu.fcg)",
+      "description": "Supports FLAC F000, MP3 M800, AAC C400, and MP3 M500 (more tracks with UIN/musickey).",
+      "default": true
+    },
+    {
+      "key": "qqmusic_uin",
+      "type": "text",
+      "label": "QQ Music UIN (optional)",
+      "description": "QQ Music account number to unlock FLAC F000 and MP3 M800.",
+      "default": ""
+    },
+    {
+      "key": "qqmusic_key",
+      "type": "secret",
+      "label": "QQ Music authst / qm_keyst (optional)",
+      "description": "QQ Music session token passed in the musicu.fcg JSON body.",
+      "default": ""
+    },
+    {
+      "key": "amazon_enabled",
+      "type": "toggle",
+      "label": "Source: Amazon Music (proxy instances)",
+      "description": "Uses Amazon Music proxy instances when they return unencrypted direct streams.",
+      "default": true
+    },
+    {
+      "key": "amazon_instances",
+      "type": "text",
+      "label": "Amazon Music instances (comma-separated)",
+      "description": "Base URLs of compatible /api/v2/track/ or /api/track/ instances.",
+      "default": ""
+    },
+    {
+      "key": "youtube_enabled",
+      "type": "toggle",
+      "label": "Source: YouTube Music (InnerTube + Piped)",
+      "description": "Universal fallback (InnerTube ANDROID_VR / VISIONOS / IOS clients + optional Piped instances).",
+      "default": true
+    },
+    {
+      "key": "piped_instances",
+      "type": "text",
+      "label": "Piped / Invidious instances (comma-separated)",
+      "description": "e.g. https://pipedapi.example.org (exposes /streams/{videoId}).",
+      "default": ""
+    },
+    {
+      "key": "pool_enabled",
+      "type": "toggle",
+      "label": "Use remote Cloud Pool (optional)",
+      "description": "Queries a personal Cloud Pool server for shared instances and accounts when configured.",
+      "default": false
+    },
+    {
+      "key": "pool_url",
+      "type": "text",
+      "label": "Cloud Pool URL (optional)",
+      "description": "HTTPS base URL of your compatible Cloud Pool server (/api/accounts and /api/discovery/*).",
+      "default": ""
+    },
+    {
+      "key": "pool_read_key",
+      "type": "secret",
+      "label": "Cloud Pool Key (v2 Bearer / AES-GCM)",
+      "description": "Optional key for Bearer auth and AES-256-GCM account decryption.",
+      "default": ""
+    },
+    {
+      "key": "songlink_key",
+      "type": "secret",
+      "label": "Songlink / Odesli API Key (optional)",
+      "description": "Enables extra cross-catalog resolution via api.song.link.",
+      "default": ""
+    },
+    {
+      "key": "btn_sync_pool",
+      "type": "button",
+      "label": "Sync Cloud Pool and instances now"
+    },
+    {
+      "key": "btn_clear_cache",
+      "type": "button",
+      "label": "Clear cache and reset source cooldowns"
+    }
+  ]
+}

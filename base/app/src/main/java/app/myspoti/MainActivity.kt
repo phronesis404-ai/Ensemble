@@ -701,6 +701,14 @@ class MainActivity : AppCompatActivity() {
      */
     private fun handle(intent: Intent?) {
         intent ?: return
+        val shortcutDest = intent.getStringExtra(com.music.spotui.zeek.AppLaunchBridge.EXTRA_DEST)
+        if (!shortcutDest.isNullOrBlank()) {
+            val startDj = intent.getBooleanExtra(com.music.spotui.zeek.AppLaunchBridge.EXTRA_START_DJ, false)
+            com.music.spotui.zeek.AppLaunchBridge.request(shortcutDest, startDj = startDj)
+            intent.removeExtra(com.music.spotui.zeek.AppLaunchBridge.EXTRA_DEST)
+            intent.removeExtra(com.music.spotui.zeek.AppLaunchBridge.EXTRA_START_DJ)
+            return
+        }
         when (intent.action) {
             Intent.ACTION_VIEW -> {
                 val link = intent.data?.toString() ?: return

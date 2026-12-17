@@ -16,6 +16,7 @@ sealed class Routes(
     object Album : Routes(0, "Album", "album")
     object Player : Routes(0, "Player", "player")
     object Zeek : Routes(0, "Zeek", "zeek")
+    object YouRadio : Routes(0, "YouRadio", "youradio")
     object Artist : Routes(0, "Artist", "artist")
     object ArtistReleases : Routes(0, "ArtistReleases", "artistreleases")
     object Playlist : Routes(0, "Playlist", "playlist")

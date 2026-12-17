@@ -20,8 +20,10 @@ object ZeekDiscovery {
         val artistAffinity: Double,
         val genres: Set<String> = emptySet(),
         val seedGenres: Set<String> = emptySet(),
-        /** Catalogue tempo (Deezer/SonoVault) when it was found in time; null is unknown, never a guess. */
+        /** Catalogue tempo (Deezer/ReccoBeats/GetSongBPM/SonoVault) when found in time; null is unknown. */
         val tempo: ZeekTempo.Tempo? = null,
+        /** Catalogue audio features (ReccoBeats/GetSongBPM) when available; never fabricated. */
+        val features: ZeekTempo.AudioFeatures? = null,
     )
 
     private data class SeedCache(
@@ -46,30 +48,43 @@ object ZeekDiscovery {
         artistIds: List<String>,
         mixRound: Int,
         extraSeedTrackIds: List<String> = emptyList(),
+        fast: Boolean = false,
     ): List<Candidate> {
         if (!trackId.matches(Regex("[A-Za-z0-9]{22}"))) return emptyList()
         val artistId = artistIds.firstOrNull { it.matches(Regex("[A-Za-z0-9]{22}")) }.orEmpty()
         val key = "$trackId|$artistId"
-        val seed = lock.withLock {
-            val now = System.currentTimeMillis()
-            cache[key]?.takeIf { now - it.cachedAtMs < CACHE_TTL_MS } ?: loadSeed(trackId, artistId).also {
-                cache[key] = it
-                while (cache.size > MAX_SEEDS) cache.remove(cache.keys.first())
-            }
-        }
         val extraSeedId = extraSeedTrackIds.firstOrNull {
             it != trackId && it.matches(Regex("[A-Za-z0-9]{22}"))
         }
-        val extraRadio = if (extraSeedId != null) {
-            val extraKey = "$extraSeedId|"
-            lock.withLock {
-                val now = System.currentTimeMillis()
-                cache[extraKey]?.takeIf { now - it.cachedAtMs < CACHE_TTL_MS } ?: loadSeed(extraSeedId, "").also {
-                    cache[extraKey] = it
-                    while (cache.size > MAX_SEEDS) cache.remove(cache.keys.first())
+        // Fetch primary seed and optional extra seed concurrently to cut DJ start latency.
+        val (seed, extraRadio) = coroutineScope {
+            val seedDeferred = async {
+                lock.withLock {
+                    val now = System.currentTimeMillis()
+                    cache[key]?.takeIf { now - it.cachedAtMs < CACHE_TTL_MS }
+                } ?: loadSeed(trackId, artistId).also { loaded ->
+                    lock.withLock {
+                        cache[key] = loaded
+                        while (cache.size > MAX_SEEDS) cache.remove(cache.keys.first())
+                    }
                 }
-            }.radio
-        } else emptyList()
+            }
+            val extraDeferred = if (extraSeedId != null) {
+                async {
+                    val extraKey = "$extraSeedId|"
+                    lock.withLock {
+                        val now = System.currentTimeMillis()
+                        cache[extraKey]?.takeIf { now - it.cachedAtMs < CACHE_TTL_MS }
+                    } ?: loadSeed(extraSeedId, "").also { loaded ->
+                        lock.withLock {
+                            cache[extraKey] = loaded
+                            while (cache.size > MAX_SEEDS) cache.remove(cache.keys.first())
+                        }
+                    }
+                }
+            } else null
+            seedDeferred.await() to extraDeferred?.await()?.radio.orEmpty()
+        }
         val related = seed.relatedArtists
         val start = if (related.isEmpty()) 0 else Math.floorMod(mixRound.coerceAtLeast(0) * ARTISTS_PER_MIX, related.size)
         val selected = (0 until minOf(ARTISTS_PER_MIX, related.size)).map { related[(start + it) % related.size] }
@@ -93,14 +108,28 @@ object ZeekDiscovery {
             )
             .filter { it.song.playable && it.song.spotifyTrackId.isNotBlank() }
             .distinctBy { it.song.spotifyTrackId }
-        val allArtistGenres = loadGenres((artistIds + combined.flatMap { it.song.artistIds }).distinct().take(50))
+        val tempoBudgetMs = if (fast) FAST_TEMPO_BUDGET_MS else DEFAULT_TEMPO_BUDGET_MS
+        // Fetch artist genres and bounded tempo/feature metadata in parallel so Start DJ and
+        // mode switches never stall behind two sequential network phases.
+        val (allArtistGenres, tempos) = coroutineScope {
+            val genresDeferred = async {
+                loadGenres((artistIds + combined.flatMap { it.song.artistIds }).distinct().take(50))
+            }
+            val temposDeferred = async {
+                ZeekTempo.lookupAll(combined.map { it.song }, budgetMs = tempoBudgetMs)
+            }
+            genresDeferred.await() to temposDeferred.await()
+        }
         val seedGenres = artistIds.flatMap { allArtistGenres[it].orEmpty() }.toSet()
-        // Tempo is looked up for the top candidates in one bounded batch; whatever is late stays
-        // unknown for this round and is fetched on the next refill.
-        val tempos = ZeekTempo.lookupAll(combined.map { it.song })
         return combined.map { candidate ->
             val genres = candidate.song.artistIds.flatMap { allArtistGenres[it].orEmpty() }.toSet()
-            candidate.copy(genres = genres, seedGenres = seedGenres, tempo = tempos[candidate.song.spotifyTrackId])
+            val id = candidate.song.spotifyTrackId
+            candidate.copy(
+                genres = genres,
+                seedGenres = seedGenres,
+                tempo = tempos[id],
+                features = ZeekTempo.cachedFeatures(id),
+            )
         }
     }
 
@@ -108,6 +137,8 @@ object ZeekDiscovery {
     private val genreCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Set<String>>>()
     private const val GENRE_TTL_MS = 6 * 60 * 60_000L
     private const val MAX_GENRE_CACHE = 500
+    private const val FAST_TEMPO_BUDGET_MS = 1_800L
+    private const val DEFAULT_TEMPO_BUDGET_MS = 2_800L
     private const val SPOTIFY_API = "https://api.spotify.com/v1"
 
     private suspend fun loadGenres(artistIds: List<String>): Map<String, Set<String>> {
@@ -142,21 +173,27 @@ object ZeekDiscovery {
         return ids.mapNotNull { id -> genreCache[id]?.takeIf { now - it.first < GENRE_TTL_MS }?.let { id to it.second } }.toMap()
     }
 
-    private suspend fun loadSeed(trackId: String, artistId: String): SeedCache {
-        val radio = try {
-            Graph.api.getRecommendations(listOf(trackId))
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Throwable) {
-            emptyList()
+    private suspend fun loadSeed(trackId: String, artistId: String): SeedCache = coroutineScope {
+        val radioDeferred = async {
+            try {
+                Graph.api.getRecommendations(listOf(trackId))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                emptyList()
+            }
         }
-        val related = if (artistId.isBlank()) emptyList() else try {
-            MyspotiRuntime.api.catalog.relatedArtists("spotify:artist:$artistId")
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Throwable) {
-            emptyList()
+        val relatedDeferred = if (artistId.isBlank()) null else async {
+            try {
+                MyspotiRuntime.api.catalog.relatedArtists("spotify:artist:$artistId")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                emptyList()
+            }
         }
-        return SeedCache(System.currentTimeMillis(), radio.filter { it.playable && it.spotifyTrackId.isNotBlank() }, related)
+        val radio = radioDeferred.await()
+        val related = relatedDeferred?.await().orEmpty()
+        SeedCache(System.currentTimeMillis(), radio.filter { it.playable && it.spotifyTrackId.isNotBlank() }, related)
     }
 }

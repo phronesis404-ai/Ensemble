@@ -246,6 +246,62 @@ class DjSetPlannerTest {
         DjTrackCandidate("s", "S", "A", DjTrackSource.SPOTIFY_STREAM, externalBpm = 120.0)
     }
 
+    @Test fun bayesianSmoothingPreventsSingleTagBlindTrackFromBeatingEvidencedMatch() {
+        val now = DjTrackCandidate(
+            "now", "Now", "A", DjTrackSource.SPOTIFY_STREAM,
+            externalBpm = 126.0, externalBpmSource = "ReccoBeats",
+            externalEnergy = 0.80, externalKey = 0, externalFeaturesSource = "ReccoBeats",
+        )
+        val evidenced = DjTrackCandidate(
+            "evidenced", "Evidenced", "B", DjTrackSource.SPOTIFY_STREAM,
+            externalBpm = 126.0, externalBpmSource = "ReccoBeats",
+            externalEnergy = 0.82, externalKey = 7, externalDanceability = 0.80,
+            externalValence = 0.75, externalAcousticness = 0.10, externalFeaturesSource = "ReccoBeats",
+            genres = setOf("electronic"), artistAffinity = 0.72,
+        )
+        val blindTag = DjTrackCandidate(
+            "blind", "Blind", "C", DjTrackSource.SPOTIFY_STREAM,
+            genres = setOf("party"),
+        )
+        val ranked = DjSetPlanner.rankNext(now, listOf(blindTag, evidenced), DjVibe.PARTY)
+        assertEquals("evidenced", ranked.first().track.id)
+        assertTrue(ranked.first().reasons.any { it.contains("harmonically compatible") })
+        assertTrue(ranked.first().reasons.any { it.contains("ReccoBeats") })
+    }
+
+    @Test fun steadyModeStepsDownGraduallyFromHighBpmInChill() {
+        val now = stream("now", externalBpm = 128.0)
+        val abruptDrop = stream("drop88", externalBpm = 88.0)
+        val smoothStep = stream("step114", externalBpm = 114.0)
+
+        val ranked = DjSetPlanner.rankNext(now, listOf(abruptDrop, smoothStep), DjVibe.CHILL)
+        assertEquals("step114", ranked.first().track.id)
+    }
+
+    @Test fun customVibeIsolatesScoringFromPreviousBuiltInVibe() {
+        val custom = DjVibeSpec(
+            id = "quiet-night", displayName = "Quiet Night",
+            startEnergy = 0.20, targetEnergy = 0.20,
+            startBpm = 85.0, targetBpm = 85.0,
+        )
+        val edmTrack = DjTrackCandidate("edm", "EDM", "A", DjTrackSource.SPOTIFY_STREAM, genres = setOf("workout", "edm"))
+        val folkTrack = DjTrackCandidate("folk", "Folk", "B", DjTrackSource.SPOTIFY_STREAM, genres = setOf("acoustic", "folk"))
+
+        val ranked = DjSetPlanner.rankNext(null, listOf(edmTrack, folkTrack), DjVibe.WORKOUT, customVibe = custom)
+        assertEquals("folk", ranked.first().track.id)
+    }
+
+    @Test fun compoundGenreHintsOverrideCoarseParentKeywords() {
+        assertEquals(0.28, genreEnergyHint("deep house")!!, 0.001)
+        assertEquals(0.28, genreEnergyHint("lo-fi hip hop")!!, 0.001)
+        assertEquals(0.28, genreEnergyHint("bedroom pop")!!, 0.001)
+        assertEquals(0.84, genreEnergyHint("house")!!, 0.001)
+        assertEquals(0.84, genreEnergyHint("amapiano")!!, 0.001)
+        assertEquals(0.84, genreEnergyHint("trap")!!, 0.001)
+        assertEquals(0.50, genreEnergyHint("post-rock")!!, 0.001)
+        assertEquals(0.20, genreEnergyHint("classical")!!, 0.001)
+    }
+
     private fun stream(id: String, externalBpm: Double? = null) = DjTrackCandidate(
         id, id, "Artist", DjTrackSource.SPOTIFY_STREAM,
         externalBpm = externalBpm, externalBpmSource = externalBpm?.let { "Deezer" },

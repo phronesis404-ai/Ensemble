@@ -362,7 +362,7 @@ object AutoBrowser {
             val local = ids.mapNotNull { store.tracks[it] }
             val at = local.indexOfFirst { it.trackId == id }
             if (at >= 0) {
-                onMain { LocalPlayer.play(local.map(store::toLocalTrack), at, shuffle = Graph.currentSongState.shuffle.value, context = page?.name ?: local[at].title, contextUri = page?.uri.orEmpty()) }
+                onMain { LocalPlayer.play(local.map(store::toLocalTrack), at, shuffle = Graph.currentSongState.shuffle.value, context = page?.name ?: local[at].title, contextUri = page?.uri.orEmpty(), continues = true) }
                 return
             }
         }
@@ -385,7 +385,7 @@ object AutoBrowser {
         val at = local.indexOfFirst { it.trackId == trackId }
         if (at < 0) return
         val name = OfflineCollections.collections[listUri]?.name ?: Graph.app.getString(R.string.aa_downloaded_songs)
-        onMain { LocalPlayer.play(local.map(store::toLocalTrack), at, shuffle = Graph.currentSongState.shuffle.value, context = name, contextUri = listUri) }
+        onMain { LocalPlayer.play(local.map(store::toLocalTrack), at, shuffle = Graph.currentSongState.shuffle.value, context = name, contextUri = listUri, continues = true) }
     }
 
     /**

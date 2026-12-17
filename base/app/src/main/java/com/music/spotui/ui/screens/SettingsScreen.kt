@@ -272,6 +272,20 @@ fun SettingsScreen(navController: NavController) {
                 checked = com.music.spotui.data.preferences.LocalFilesPref.shown,
                 onChecked = { com.music.spotui.data.preferences.LocalFilesPref.set(ctx, it) },
             )
+            OptionRow(
+                label = stringResource(R.string.settings_local_match_title),
+                detail = stringResource(R.string.settings_local_match_detail),
+                checked = com.music.spotui.data.local.LocalLibraryBridge.matchEnabled,
+                onChecked = { com.music.spotui.data.local.LocalLibraryBridge.setMatchEnabled(ctx, it) },
+            )
+            if (com.music.spotui.data.local.LocalLibraryBridge.matchEnabled) {
+                OptionRow(
+                    label = stringResource(R.string.settings_local_prefer_better_title),
+                    detail = stringResource(R.string.settings_local_prefer_better_detail),
+                    checked = com.music.spotui.data.local.LocalLibraryBridge.preferLocalWhenBetter,
+                    onChecked = { com.music.spotui.data.local.LocalLibraryBridge.setPreferLocalWhenBetter(ctx, it) },
+                )
+            }
             // Live Radio: adds the pinned Library row under Local Files (see com.music.spotui.radio).
             OptionRow(
                 label = stringResource(R.string.live_radio_settings_title),
@@ -402,9 +416,76 @@ fun SettingsScreen(navController: NavController) {
                     }
                 },
             )
+            // Custom download folder via Android's folder picker (works without "All files access").
+            var customFolderName by remember {
+                mutableStateOf(
+                    com.music.spotui.data.offline.OfflineStore.activeCustomFolderUri(ctx)?.let {
+                        com.music.spotui.data.preferences.downloadFolderName(ctx)
+                            ?: com.music.spotui.data.offline.OfflineStore.folderDisplayName(android.net.Uri.parse(it))
+                    },
+                )
+            }
+            val folderPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
+            ) { pickedUri ->
+                if (pickedUri != null) {
+                    val label = com.music.spotui.data.offline.OfflineStore.saveCustomFolder(ctx, pickedUri)
+                    if (label != null) {
+                        customFolderName = label
+                        android.widget.Toast.makeText(
+                            ctx,
+                            ctx.getString(R.string.settings_download_folder_saved, label),
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    } else {
+                        android.widget.Toast.makeText(
+                            ctx,
+                            ctx.getString(R.string.settings_download_folder_failed),
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+            }
+            val folderDetail = when {
+                customFolderName != null -> stringResource(R.string.settings_download_folder_custom, customFolderName!!)
+                publicDownloads && allFilesGranted -> stringResource(R.string.settings_download_folder_default_public)
+                else -> stringResource(R.string.settings_download_folder_default_private)
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { folderPicker.launch(null) }
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_download_folder_title),
+                    color = AppText,
+                    fontSize = 16.sp,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = folderDetail,
+                    color = AppMuted,
+                    fontSize = 12.sp,
+                )
+                if (customFolderName != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.settings_download_folder_reset),
+                        color = com.music.spotui.ui.theme.AppAccent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable {
+                            com.music.spotui.data.offline.OfflineStore.clearCustomFolder(ctx)
+                            customFolderName = null
+                        },
+                    )
+                }
+            }
             // What the app keeps on the phone: the caches (emptied here) and the downloads.
             Section(R.string.settings_section_storage)
             StorageRows()
+            com.music.spotui.ui.components.BackupAndVoiceSettingsRows()
             if (com.music.spotui.data.offline.OfflineStore.tracks.isNotEmpty()) RemoveDownloadsRow()
             }
             if (tab == TAB_LOOK) {
@@ -497,6 +578,15 @@ fun SettingsScreen(navController: NavController) {
             LanguageRow()
             }
             if (tab == TAB_SOURCES) {
+            ObsidianInAppSourceCard(
+                look = SourceLook.Classic,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            LocalFilesInAppSourceCard(
+                look = SourceLook.Classic,
+                onOpenLocalFiles = { navController.navigate(com.music.spotui.ui.navigation.Routes.LocalFiles.route) },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
             val anySource = com.music.spotui.extensions.Extensions.sources(app.myspoti.extensions.Action.AUDIO_SOURCE).isNotEmpty() ||
                 com.music.spotui.extensions.Extensions.sources(app.myspoti.extensions.Action.DOWNLOAD_SOURCE).isNotEmpty()
             if (!anySource) Text(stringResource(R.string.settings_sources_none), color = AppMuted, fontSize = 13.sp,
@@ -1307,6 +1397,20 @@ private fun AboutRow() {
             }
         }
     }
+    OptionRow(
+        label = stringResource(R.string.settings_nightly_updates_title),
+        detail = stringResource(R.string.settings_nightly_updates_detail),
+        checked = com.music.spotui.data.preferences.NightlyUpdatesPref.on,
+        onChecked = { enabled ->
+            com.music.spotui.data.preferences.NightlyUpdatesPref.set(ctx, enabled)
+            android.widget.Toast.makeText(
+                ctx,
+                ctx.getString(if (enabled) R.string.settings_nightly_updates_enabled else R.string.settings_nightly_updates_disabled),
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+            scope.launch { check.run() }
+        },
+    )
 }
 
 /**

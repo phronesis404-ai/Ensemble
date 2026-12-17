@@ -7,6 +7,7 @@ package com.music.spotui.ui.immersive.screens
 
 import com.music.spotui.ui.immersive.shell.immersiveHazeSource
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import com.music.spotui.ui.components.arrivingRow
@@ -38,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
@@ -144,7 +146,10 @@ fun ImmersiveHomeScreen(navController: NavController) {
     // Liked Songs leads the shortcuts when Spotify's grid does not carry it.
     val likedName = stringResource(R.string.collection_liked_songs_title)
     val zeekName = stringResource(R.string.zeek_title)
-    val shortcuts = remember(gridSection, sections, facet, likedName, zeekName) { homeShortcuts(gridSection?.items, sections.isEmpty(), facet, likedName, zeekName) }
+    val youRadioName = stringResource(R.string.youradio_title)
+    val shortcuts = remember(gridSection, sections, facet, likedName, zeekName, youRadioName) {
+        homeShortcuts(gridSection?.items, sections.isEmpty(), facet, likedName, zeekName, youRadioName)
+    }
     // The shortcuts at the top load in the background, ready before a tap.
     LaunchedEffect(shortcuts) { prefetchHomeShortcuts(shortcuts) }
 
@@ -259,6 +264,7 @@ private fun HomeItem.contextUri(): String = when (this) {
     is HomeItem.Artist -> if (id.isNotBlank()) "spotify:artist:$id" else ""
     is HomeItem.Show -> if (id.isNotBlank() && !isEpisode) "spotify:show:$id" else ""
     is HomeItem.Zeek -> ""
+    is HomeItem.YouRadio -> ""
 }
 
 /** True while this card's album, playlist or artist is the playing context, [playingContext]. */
@@ -287,6 +293,7 @@ private fun HomeItem.cardSubtitle(): String = when (this) {
     is HomeItem.Artist -> stringResource(R.string.artist_subtitle)
     is HomeItem.Show -> subtitle
     is HomeItem.Zeek -> stringResource(R.string.zeek_subtitle)
+    is HomeItem.YouRadio -> stringResource(R.string.youradio_subtitle)
 }
 
 /** The lead carousel: big artwork cards with the caption over a scrim, the next one peeking in. */
@@ -345,6 +352,7 @@ private fun ShelfSection(navController: NavController, section: HomeSection, pla
 /** The two-column shortcuts the web home starts with: a small cover and a name on a raised tile. */
 @Composable
 private fun ShortcutGrid(navController: NavController, items: List<HomeItem>, playingContext: State<String>) {
+    val radioState by com.music.spotui.youradio.YouRadioController.state.collectAsState()
     Column(
         modifier = Modifier.padding(horizontal = Immersive.Gutter).padding(bottom = 22.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -355,6 +363,9 @@ private fun ShortcutGrid(navController: NavController, items: List<HomeItem>, pl
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 rowItems.forEach { item ->
                     val playing = item.isPlayingIn(playingContext.value)
+                    val tileBg = if (item is HomeItem.Zeek) {
+                        androidx.compose.ui.graphics.lerp(Immersive.Raised, Color(0xFF7C4DFF), 0.14f)
+                    } else Immersive.Raised
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -363,10 +374,21 @@ private fun ShortcutGrid(navController: NavController, items: List<HomeItem>, pl
                             .pressHint { prefetchHomeItem(item) }
                             .immersiveClickable(onClick = { onHomeItemClick(navController, item) })
                             .clip(Immersive.CoverMedium)
-                            .background(Immersive.Raised),
+                            .background(tileBg)
+                            .then(
+                                if (item is HomeItem.Zeek) {
+                                    Modifier.border(
+                                        0.75.dp,
+                                        Color(0xFF9B6BFF).copy(alpha = 0.28f),
+                                        Immersive.CoverMedium,
+                                    )
+                                } else Modifier
+                            ),
                     ) {
                         if (item is HomeItem.Zeek) {
                             com.music.spotui.ui.components.ZeekShortcutArt(Modifier.size(56.dp).clip(Immersive.CoverMedium))
+                        } else if (item is HomeItem.YouRadio) {
+                            com.music.spotui.ui.components.YouRadioShortcutArt(Modifier.size(56.dp).clip(Immersive.CoverMedium))
                         } else {
                             ImmersiveCover(
                                 url = item.imageUrl,
@@ -375,19 +397,63 @@ private fun ShortcutGrid(navController: NavController, items: List<HomeItem>, pl
                                 border = false,
                             )
                         }
-                        Text(
-                            text = item.name,
-                            style = Immersive.Subhead.copy(
-                                color = if (playing) Immersive.Accent else Immersive.Text,
-                                fontWeight = FontWeight.SemiBold,
-                                lineHeight = 17.sp,
-                                // Two balanced lines rather than a lone word under the rest.
-                                lineBreak = androidx.compose.ui.text.style.LineBreak.Heading,
-                            ),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 10.dp).weight(1f),
-                        )
+                        if (item is HomeItem.Zeek) {
+                            Column(modifier = Modifier.padding(horizontal = 10.dp).weight(1f)) {
+                                Text(
+                                    text = item.name,
+                                    style = Immersive.Subhead.copy(
+                                        color = if (playing) Immersive.Accent else Immersive.Text,
+                                        fontWeight = FontWeight.SemiBold,
+                                        lineHeight = 16.sp,
+                                        lineBreak = androidx.compose.ui.text.style.LineBreak.Heading,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (com.music.spotui.zeek.ZeekTimeAware.enabled.value) {
+                                    Text(
+                                        text = com.music.spotui.zeek.ZeekTimeAware.shortLabel(),
+                                        style = Immersive.Caption.copy(color = Immersive.TextSecondary),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        } else if (item is HomeItem.YouRadio) {
+                            Column(modifier = Modifier.padding(horizontal = 10.dp).weight(1f)) {
+                                Text(
+                                    text = item.name,
+                                    style = Immersive.Subhead.copy(
+                                        color = if (radioState.active) androidx.compose.ui.graphics.Color(radioState.activeStationType.accentHex) else Immersive.Text,
+                                        fontWeight = FontWeight.SemiBold,
+                                        lineHeight = 16.sp,
+                                        lineBreak = androidx.compose.ui.text.style.LineBreak.Heading,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (radioState.active) radioState.activeStationType.displayName else stringResource(R.string.youradio_subtitle),
+                                    style = Immersive.Caption.copy(color = Immersive.TextSecondary),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = item.name,
+                                style = Immersive.Subhead.copy(
+                                    color = if (playing) Immersive.Accent else Immersive.Text,
+                                    fontWeight = FontWeight.SemiBold,
+                                    lineHeight = 17.sp,
+                                    // Two balanced lines rather than a lone word under the rest.
+                                    lineBreak = androidx.compose.ui.text.style.LineBreak.Heading,
+                                ),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp).weight(1f),
+                            )
+                        }
                     }
                 }
                 repeat(cols - rowItems.size) { Box(Modifier.weight(1f)) }

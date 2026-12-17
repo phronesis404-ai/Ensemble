@@ -502,6 +502,8 @@ private object JamLinks {
 @Composable
 fun SleepTimerSheet(onDismiss: () -> Unit) {
     val active = SongPlayer.sleepEndsAt.value != null
+    val djActive = com.music.spotui.zeek.ZeekSetStore.active.value
+    var windDownWithZeek by remember { mutableStateOf(djActive) }
     com.music.spotui.ui.components.LookSheet(onDismissRequest = onDismiss, containerColor = SheetColor) {
         Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
             Text(
@@ -509,6 +511,26 @@ fun SleepTimerSheet(onDismiss: () -> Unit) {
                 color = AppText, fontSize = 20.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
             )
+            if (djActive) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { windDownWithZeek = !windDownWithZeek }
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        stringResource(R.string.zeek_wind_down_toggle),
+                        color = if (windDownWithZeek) Green else AppMuted,
+                        fontSize = 13.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    androidx.compose.material3.Switch(
+                        checked = windDownWithZeek,
+                        onCheckedChange = { windDownWithZeek = it },
+                    )
+                }
+            }
             val endOfTrack = stringResource(R.string.context_menu_sleep_timer_end_of_track)
             val options = buildList {
                 for (m in listOf(5, 10, 15, 30, 45)) add(stringResource(R.string.sleep_minutes, m) to m)
@@ -521,7 +543,24 @@ fun SleepTimerSheet(onDismiss: () -> Unit) {
                     color = AppText, fontSize = 16.sp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { SongPlayer.setSleepTimer(minutes); onDismiss() }
+                        .clickable {
+                            SongPlayer.setSleepTimer(minutes)
+                            if (djActive && windDownWithZeek) {
+                                com.music.spotui.zeek.CustomVibeStore.selectCustom(null)
+                                com.music.spotui.zeek.ZeekSetStore.setVibe(
+                                    app.myspoti.automix.DjVibe.DESCEND,
+                                    startTrackId = SongPlayer.currentTrackId,
+                                )
+                                app.ensemble.zeekvoice.ZeekSpeechController.peek()?.speakEvent(
+                                    app.ensemble.zeekvoice.CommentaryContext(
+                                        trigger = app.ensemble.zeekvoice.CommentaryTrigger.SLEEP_WIND_DOWN,
+                                        sleepMinutes = minutes,
+                                        vibeName = "Descend",
+                                    ),
+                                )
+                            }
+                            onDismiss()
+                        }
                         .padding(horizontal = 20.dp, vertical = 14.dp),
                 )
             }
@@ -618,7 +657,7 @@ fun QueueSheet(contextName: String, onDismiss: () -> Unit) {
                     showTimer = true
                 }
                 QueueAction(Icons.Filled.Equalizer, stringResource(R.string.zeek_queue_action), djActive, Modifier.weight(1f)) {
-                    com.music.spotui.zeek.ZeekSetActions.replaceQueue(Graph.app)
+                    com.music.spotui.zeek.ZeekSetActions.buildOrReplaceQueue(Graph.app)
                 }
             }
         }
