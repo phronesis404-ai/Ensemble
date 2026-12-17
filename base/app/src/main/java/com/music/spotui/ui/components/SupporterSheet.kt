@@ -19,6 +19,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -105,6 +107,7 @@ private fun accentName(a: Accent) = when (a) {
     Accent.PURPLE -> R.string.color_purple
     Accent.PINK -> R.string.color_pink
     Accent.ORANGE -> R.string.color_orange
+    Accent.ADAPTIVE -> R.string.color_adaptive
 }
 
 private fun iconMark(a: Accent) = when (a) {
@@ -114,6 +117,7 @@ private fun iconMark(a: Accent) = when (a) {
     Accent.PURPLE -> R.drawable.ensemble_mark_purple
     Accent.PINK -> R.drawable.ensemble_mark_pink
     Accent.ORANGE -> R.drawable.ensemble_mark_orange
+    Accent.ADAPTIVE -> R.drawable.ensemble_mark_green
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -255,25 +259,43 @@ fun SupporterSheet(onDismiss: () -> Unit) {
 
             if (state?.perks == true) {
                 Text(stringResource(R.string.supporter_accent), color = AppText, fontSize = 16.sp, modifier = Modifier.padding(top = 22.dp, bottom = 10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     for (a in Accent.entries) {
                         val selected = SupportReminder.accentOf(LookPref.look) == a
                         val name = stringResource(accentName(a))
                         Box(
-                            Modifier
-                                .size(40.dp)
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(38.dp)
                                 .semantics { contentDescription = name }
                                 .clip(CircleShape)
-                                .background(a.color)
+                                .then(
+                                    if (a.isAdaptive) Modifier.background(com.music.spotui.ui.theme.adaptiveAccentBrush())
+                                    else Modifier.background(a.color),
+                                )
                                 .then(if (selected) Modifier.border(3.dp, AppText, CircleShape) else Modifier)
                                 .pressable(0.92f) { SupportReminder.setAccent(context, LookPref.look, a) },
-                        )
+                        ) {
+                            if (a.isAdaptive) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.size(22.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.28f)),
+                                ) {
+                                    androidx.compose.material3.Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
                 Text(stringResource(R.string.supporter_icon), color = AppText, fontSize = 16.sp, modifier = Modifier.padding(top = 22.dp, bottom = 10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    for (a in Accent.entries) {
+                    for (a in Accent.iconEntries) {
                         val selected = SupportReminder.icon == a
                         val name = stringResource(accentName(a))
                         Image(

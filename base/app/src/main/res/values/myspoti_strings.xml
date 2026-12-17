@@ -147,6 +147,8 @@
     <string name="color_purple">Purple</string>
     <string name="color_pink">Pink</string>
     <string name="color_orange">Orange</string>
+    <string name="color_adaptive">Adaptive</string>
+    <string name="color_adaptive_desc">Adaptive · Uses the playing cover’s colour</string>
     <string name="about_detail">Version, Discord community, source code</string>
     <string name="about_discord">Discord</string>
     <string name="about_discord_detail">News, help and ideas: join the community</string>

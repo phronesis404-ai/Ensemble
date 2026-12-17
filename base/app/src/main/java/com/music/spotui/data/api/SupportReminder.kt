@@ -48,6 +48,15 @@ object SupportReminder {
         PURPLE("purple", Color(0xFFAF7AF6)),
         PINK("pink", Color(0xFFF573A0)),
         ORANGE("orange", Color(0xFFFF9E3D)),
+        /** Follows the currently playing album cover art color. Not valid as a launcher icon alias. */
+        ADAPTIVE("adaptive", Color(0xFFFF4F7B));
+
+        val isAdaptive: Boolean get() = this == ADAPTIVE
+
+        companion object {
+            /** Static accent colours that have matching launcher icon aliases. */
+            val iconEntries: List<Accent> get() = entries.filterNot { it.isAdaptive }
+        }
     }
 
     private var storedLevel by mutableStateOf(Level.NONE)
@@ -58,7 +67,7 @@ object SupportReminder {
     var classicAccent by mutableStateOf(Accent.GREEN)
         private set
     /** The accent chosen for the Immersive look. */
-    var immersiveAccent by mutableStateOf(Accent.GREEN)
+    var immersiveAccent by mutableStateOf(Accent.ADAPTIVE)
         private set
     /** A colour was picked for Immersive (green is also the default): the look has its own default accent until then. */
     var immersiveAccentChosen by mutableStateOf(false)
@@ -69,8 +78,20 @@ object SupportReminder {
     /** The accent chosen for a look. */
     fun accentOf(look: Look): Accent = if (look == Look.IMMERSIVE) immersiveAccent else classicAccent
 
-    /** The colour the active look uses for its accent (Spotify green unless another was chosen in Settings). */
-    val accentColor: Color get() = accentOf(LookPref.look).color
+    /** Pure rule: when [selected] is Adaptive, use [trackAccent] if available, otherwise [fallback]. */
+    internal fun resolveAccentColor(selected: Accent, trackAccent: Color?, fallback: Color): Color =
+        if (selected.isAdaptive) (trackAccent ?: fallback) else selected.color
+
+    /** The colour the active look uses for its accent (cover-derived when Adaptive is chosen). */
+    val accentColor: Color get() {
+        val look = LookPref.look
+        val fallback = if (look == Look.IMMERSIVE) Color(0xFFFF4F7B) else Accent.GREEN.color
+        return resolveAccentColor(
+            selected = accentOf(look),
+            trackAccent = com.music.spotui.ui.immersive.Immersive.trackAccent,
+            fallback = fallback,
+        )
+    }
 
     /** When the next reminder is due. */
     fun nextAt(firstSeen: Long, lastShown: Long, level: Level, supportedAt: Long): Long = when (level) {
@@ -98,9 +119,10 @@ object SupportReminder {
             p.edit().putString(KEY_ACCENT_CLASSIC, old).putString(KEY_ACCENT_IMMERSIVE, old).apply()
         }
         classicAccent = Accent.entries.firstOrNull { it.key == p.getString(KEY_ACCENT_CLASSIC, "green") } ?: Accent.GREEN
-        immersiveAccent = Accent.entries.firstOrNull { it.key == p.getString(KEY_ACCENT_IMMERSIVE, "green") } ?: Accent.GREEN
+        immersiveAccent = Accent.entries.firstOrNull { it.key == p.getString(KEY_ACCENT_IMMERSIVE, null) }
+            ?: if (p.contains(KEY_ACCENT_IMMERSIVE)) Accent.GREEN else Accent.ADAPTIVE
         immersiveAccentChosen = p.contains(KEY_ACCENT_IMMERSIVE)
-        icon = Accent.entries.firstOrNull { it.key == p.getString("icon", "green") } ?: Accent.GREEN
+        icon = Accent.iconEntries.firstOrNull { it.key == p.getString("icon", "green") } ?: Accent.GREEN
     }
 
     fun isDue(context: Context, now: Long = System.currentTimeMillis()): Boolean {
@@ -138,13 +160,13 @@ object SupportReminder {
     }
 
     fun setIcon(context: Context, value: Accent) {
-        if ((!PERKS_ENABLED && !serverPerks) || value == icon) return
+        if ((!PERKS_ENABLED && !serverPerks) || value.isAdaptive || value == icon) return
         applyIconAliases(context, value)
     }
 
     private fun applyIconAliases(context: Context, value: Accent) {
         val pm = context.packageManager
-        for (a in Accent.entries) {
+        for (a in Accent.iconEntries) {
             val state = if (a == value) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
             pm.setComponentEnabledSetting(ComponentName(context, aliasOf(a)), state, PackageManager.DONT_KILL_APP)
         }

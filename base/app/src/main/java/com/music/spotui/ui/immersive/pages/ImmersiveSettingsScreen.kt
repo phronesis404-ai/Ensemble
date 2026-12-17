@@ -18,11 +18,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
@@ -1222,26 +1224,54 @@ private fun rotationLabel(mode: String): Int = when (mode) {
 @Composable
 private fun AccentRow(look: com.music.spotui.data.preferences.Look) {
     val ctx = LocalContext.current
+    val current = com.music.spotui.data.api.SupportReminder.accentOf(look)
     androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text(stringResource(R.string.supporter_accent), style = Immersive.Body)
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.padding(top = 10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 10.dp)) {
             for (a in com.music.spotui.data.api.SupportReminder.Accent.entries) {
-                val selected = com.music.spotui.data.api.SupportReminder.accentOf(look) == a
+                val selected = current == a
                 val name = stringResource(when (a) {
                     com.music.spotui.data.api.SupportReminder.Accent.GREEN -> R.string.color_green
                     com.music.spotui.data.api.SupportReminder.Accent.BLUE -> R.string.color_blue
                     com.music.spotui.data.api.SupportReminder.Accent.PURPLE -> R.string.color_purple
                     com.music.spotui.data.api.SupportReminder.Accent.PINK -> R.string.color_pink
                     com.music.spotui.data.api.SupportReminder.Accent.ORANGE -> R.string.color_orange
+                    com.music.spotui.data.api.SupportReminder.Accent.ADAPTIVE -> R.string.color_adaptive
                 })
                 Box(
-                    Modifier.size(38.dp)
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(38.dp)
                         .semantics { contentDescription = name; role = Role.RadioButton }
-                        .clip(CircleShape).background(a.color)
+                        .clip(CircleShape)
+                        .then(
+                            if (a.isAdaptive) Modifier.background(com.music.spotui.ui.theme.adaptiveAccentBrush())
+                            else Modifier.background(a.color),
+                        )
                         .then(if (selected) Modifier.border(3.dp, Immersive.Text, CircleShape) else Modifier)
                         .clickable { com.music.spotui.data.api.SupportReminder.setAccent(ctx, look, a) },
-                )
+                ) {
+                    if (a.isAdaptive) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(22.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.28f)),
+                        ) {
+                            androidx.compose.material3.Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+                }
             }
+        }
+        if (current.isAdaptive) {
+            Text(
+                stringResource(R.string.color_adaptive_desc),
+                style = Immersive.Caption,
+                modifier = Modifier.padding(top = 8.dp),
+            )
         }
     }
 }
