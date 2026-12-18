@@ -605,8 +605,6 @@ fun PlayerScreen(navController: NavController) {
                             }.artworkLoop(page == 1 && songPlayingState && !audioBuffering && !canvasOn && !showLyrics && !adPlaying),
                         model = app.myspoti.host.android.Covers.large(cover),
                         contentScale = ContentScale.Crop,
-                        loading = placeholder(R.drawable.placeholder),
-                        failure = placeholder(R.drawable.placeholder),
                         contentDescription = "")
                     // The song a crossfade fades out, dissolving into this one.
                     if (page == 1) com.music.spotui.ui.components.SongBlendCover(
@@ -1266,7 +1264,7 @@ fun PlayerInfo(
                                 android.widget.Toast.makeText(djCtx, "Zeek DJ off", android.widget.Toast.LENGTH_SHORT).show()
                             } else {
                                 com.music.spotui.zeek.ZeekSetActions.buildOrReplaceQueue(djCtx)
-                                android.widget.Toast.makeText(djCtx, "Zeek DJ on", android.widget.Toast.LENGTH_SHORT).show()
+                                android.widget.Toast.makeText(djCtx, "Starting Zeek DJ…", android.widget.Toast.LENGTH_SHORT).show()
                             }
                         },
                         onLongClick = {

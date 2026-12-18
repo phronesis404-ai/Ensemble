@@ -90,7 +90,8 @@ fun App() {
     }
     val accentAnim = remember { androidx.compose.animation.Animatable(androidx.compose.ui.graphics.Color(0xFFFF4F7B)) }
     var snappedFirstCover by remember { mutableStateOf(false) }
-    LaunchedEffect(targetTrackAccent, detectedColors) {
+    val immersive = com.music.spotui.ui.navigation.isImmersive()
+    LaunchedEffect(targetTrackAccent, detectedColors, immersive) {
         com.music.spotui.ui.immersive.Immersive.targetTrackAccent = targetTrackAccent
         com.music.spotui.ui.immersive.Immersive.detectedCoverColors = detectedColors
         if (targetTrackAccent != null) {
@@ -101,7 +102,7 @@ fun App() {
             } else {
                 accentAnim.animateTo(targetTrackAccent, androidx.compose.animation.core.tween(750))
             }
-        } else if (snappedFirstCover && com.music.spotui.ui.navigation.isImmersive()) {
+        } else if (snappedFirstCover && immersive) {
             accentAnim.animateTo(androidx.compose.ui.graphics.Color(0xFFFF4F7B), androidx.compose.animation.core.tween(500))
             com.music.spotui.ui.immersive.Immersive.trackAccent = null
         } else {
@@ -144,7 +145,6 @@ fun App() {
 
     // The look (Settings > Display) switches the shell live. The nav host keeps one place in the
     // tree in both looks, so a switch keeps the back stack, the pages' state and the playback.
-    val immersive = com.music.spotui.ui.navigation.isImmersive()
     val haze = com.music.spotui.ui.immersive.shell.rememberImmersiveHazeState()
     // Liquid Glass (Settings > Display): the pages record themselves for the glass to refract.
     // Not provided while it is off or unsupported, so nothing is recorded for no reader.

@@ -735,6 +735,7 @@ fun ImmersivePlayer(
                 onSource = { showQuality = true },
                 onSourceLong = { showNerd = true },
                 sidePane = sidePane,
+                navController = navController,
             ) else {
                 val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                 // The contained style shares the large-window square layout, while full screen
@@ -1263,13 +1264,14 @@ private fun RowScope.PlayerCredits(
     }
     val actionGap = if (actionCount >= 3) 6.dp else 8.dp
     Spacer(Modifier.width(if (actionCount >= 3) 8.dp else 10.dp))
+    val djActive by com.music.spotui.zeek.ZeekSetStore.active
     val actionsWidth by animateDpAsState(
-        34.dp * actionCount + actionGap * (actionCount - 1).coerceAtLeast(0),
+        34.dp * actionCount + actionGap * (actionCount - 1).coerceAtLeast(0) +
+            (if (showDj && djActive && onCollapseLyrics == null) 64.dp else 0.dp),
         tween(if (com.music.spotui.ui.look.rememberReduceMotion()) 0 else PANEL_TRAVEL_MS),
         label = "lyricsHeaderActionsWidth",
     )
     val context = LocalContext.current
-    val djActive by com.music.spotui.zeek.ZeekSetStore.active
     val djBusy = com.music.spotui.zeek.ZeekSetActions.building.value ||
         com.music.spotui.zeek.ZeekSetActions.queuing.value
     // Keep the cover and credits in the same layout while the actions dissolve in place.
@@ -1311,7 +1313,7 @@ private fun RowScope.PlayerCredits(
                     android.widget.Toast.makeText(context, "Zeek DJ off", android.widget.Toast.LENGTH_SHORT).show()
                 } else {
                     com.music.spotui.zeek.ZeekSetActions.buildOrReplaceQueue(context)
-                    android.widget.Toast.makeText(context, "Zeek DJ on", android.widget.Toast.LENGTH_SHORT).show()
+                    android.widget.Toast.makeText(context, "Starting Zeek DJ…", android.widget.Toast.LENGTH_SHORT).show()
                 }
             },
             onLongClick = {
@@ -1431,6 +1433,7 @@ private fun LandscapePlayer(
     onSource: () -> Unit,
     onSourceLong: () -> Unit = {},
     sidePane: Boolean = false,
+    navController: NavController? = null,
 ) {
     val expansion = animateFloatAsState(
         if (lyricsFullscreen) 1f else 0f,

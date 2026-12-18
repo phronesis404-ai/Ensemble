@@ -753,6 +753,7 @@ private fun ShimmerText(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun CircleGlyph(
     icon: ImageVector,
@@ -813,7 +814,7 @@ internal fun CircleGlyph(
                 Icon(
                     imageVector = glyph,
                     contentDescription = contentDescription,
-                    tint = LocalPlayerTint.current,
+                    tint = if (active) Color.Black else LocalPlayerTint.current,
                     modifier = Modifier.size(19.dp),
                 )
             }
