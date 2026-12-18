@@ -837,10 +837,10 @@
     <string name="settings_download_lyrics_title">Download lyrics with songs</string>
     <string name="settings_download_lyrics_detail">A downloaded song keeps its lyrics, shown without a connection</string>
     <string name="settings_download_public_title">Save downloads as visible files</string>
-    <string name="settings_download_public_detail">New songs are saved in plain in Download/Revera, visible in the file manager and playable by other apps. Songs already downloaded stay where they are.</string>
-    <string name="settings_download_public_needs_access">“All files access” is not granted yet: open Android settings to allow it, then downloads go to Download/Revera.</string>
+    <string name="settings_download_public_detail">New songs are saved in plain in Download/Ensemble, visible in the file manager and playable by other apps. Songs already downloaded stay where they are.</string>
+    <string name="settings_download_public_needs_access">“All files access” is not granted yet: open Android settings to allow it, then downloads go to Download/Ensemble.</string>
     <string name="settings_download_folder_title">Download folder</string>
-    <string name="settings_download_folder_default_public">Default: Download/Revera (tap to choose any folder)</string>
+    <string name="settings_download_folder_default_public">Default: Download/Ensemble (tap to choose any folder)</string>
     <string name="settings_download_folder_default_private">App storage (private · tap to choose a folder)</string>
     <string name="settings_download_folder_custom">Saving new downloads to %1$s</string>
     <string name="settings_download_folder_reset">Use default folder</string>

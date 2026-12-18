@@ -52,13 +52,13 @@ data class OfflineTrack(
      */
     val extensionQuality: String? = null,
     /**
-     * The audio file lives in the phone's Download folder (Download/Revera), or a user-selected
+     * The audio file lives in the phone's Download folder (Download/Ensemble), or a user-selected
      * SAF folder (see [treeUri]), not the private encrypted store. Older entries are private (false).
      */
     val public: Boolean = false,
     /**
      * Content URI of the file inside a user-chosen SAF folder, when downloaded with a custom
-     * download location configured. Null for private or Download/Revera files.
+     * download location configured. Null for private or Download/Ensemble files.
      */
     val treeUri: String? = null,
     /** Canonical Spotify artist IDs preserved so offline playback keeps DJ/YouRadio anti-repeat intact. */
@@ -264,6 +264,10 @@ object OfflineStore {
 
     private val publicSongDir: File
         @Suppress("DEPRECATION")
+        get() = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Ensemble")
+
+    private val legacyReveraDownloadDir: File
+        @Suppress("DEPRECATION")
         get() = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Revera")
 
     private val legacyOrpheonDownloadDir: File
@@ -279,6 +283,7 @@ object OfflineStore {
     fun audioFile(t: OfflineTrack): File {
         if (!t.public) return File(audioDir, t.file)
         return File(publicSongDir, t.file).takeIf { it.isFile }
+            ?: File(legacyReveraDownloadDir, t.file).takeIf { it.isFile }
             ?: File(legacyOrpheonDownloadDir, t.file).takeIf { it.isFile }
             ?: File(legacyPublicSongDir, t.file)
     }
@@ -376,7 +381,7 @@ object OfflineStore {
             if (aside > 0) runCatching { AppLog.d("offline: download index not read in full; $aside files the index does not list kept in ${recoveredDir.name}/") }
             if (read != null && read.complete) writeIndex()
         }
-        // Only local files (private or Download/Revera) map to File paths; SAF custom-folder
+        // Only local files (private or Download/Ensemble) map to File paths; SAF custom-folder
         // entries live at content:// URIs and are never encrypted or probed via Environment.
         return kept.filter { it.treeUri == null }.map { audioFile(it) }
     }

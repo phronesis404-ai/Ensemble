@@ -52,7 +52,7 @@ fun setPublicDownloads(context: Context, on: Boolean) = prefs(context).edit().pu
 /**
  * Optional SAF document-tree URI chosen by the user for new downloads (no "All files access"
  * required). When set and still writable, new songs are written as plain tagged audio files into
- * that folder instead of Download/Revera or private app storage.
+ * that folder instead of Download/Ensemble or private app storage.
  */
 fun downloadFolderUri(context: Context): String? =
     prefs(context).getString(ProfilePrefs.key(KEY_FOLDER_URI), null)?.takeIf { it.isNotBlank() }

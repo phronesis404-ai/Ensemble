@@ -825,8 +825,8 @@
     <string name="settings_hide_podcasts_title">隐藏播客</string>
     <string name="settings_hide_podcasts_detail">在主页、搜索和音乐库中隐藏播客节目及单集</string>
     <string name="settings_download_public_title">将下载内容保存为可见文件</string>
-    <string name="settings_download_public_detail">新下载的歌曲将以未加密文件保存到 Download/Revera，可在文件管理器中查看，也可用其他应用播放。已下载的歌曲会保留在原位置。</string>
-    <string name="settings_download_public_needs_access">尚未授予“所有文件访问权限”。请在 Android 设置中授予权限，之后下载的歌曲将保存到 Download/Revera。</string>
+    <string name="settings_download_public_detail">新下载的歌曲将以未加密文件保存到 Download/Ensemble，可在文件管理器中查看，也可用其他应用播放。已下载的歌曲会保留在原位置。</string>
+    <string name="settings_download_public_needs_access">尚未授予“所有文件访问权限”。请在 Android 设置中授予权限，之后下载的歌曲将保存到 Download/Ensemble。</string>
     <string name="badge_sheet_title">徽章与特权</string>
     <string name="badge_row_detail">个人资料徽章、应用图标和强调色</string>
     <string name="badge_none">此账号暂无已激活的徽章</string>
