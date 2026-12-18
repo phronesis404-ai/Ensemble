@@ -67,7 +67,7 @@ object TtsProviderRouter {
             val result = cache.getOrSynthesize(
                 provider = target,
                 cacheKey = key,
-                extension = engine.outputExtension,
+                extension = engine.outputExtensionFor(request),
                 producer = { tmpFile -> engine.synthesizeToFile(request, tmpFile) },
             )
             val audio = result.getOrNull()

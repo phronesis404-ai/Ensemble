@@ -74,22 +74,34 @@ class TtsAudioCache(
                                     ),
                                 )
                             } else {
-                                if (finalFile.exists()) finalFile.delete()
-                                val moved = tmp.renameTo(finalFile)
-                                if (!moved) {
-                                    tmp.copyTo(finalFile, overwrite = true)
+                                val producedExt = artifact.format.lowercase().replace(Regex("[^a-z0-9]"), "")
+                                if (producedExt.isNotEmpty() && producedExt != safeExt) {
                                     tmp.delete()
+                                    Result.failure(
+                                        TtsProviderException(
+                                            "${provider.displayName} returned .$producedExt audio when .$safeExt was expected.",
+                                            provider = provider,
+                                            errorCode = "format_mismatch",
+                                        ),
+                                    )
+                                } else {
+                                    if (finalFile.exists()) finalFile.delete()
+                                    val moved = tmp.renameTo(finalFile)
+                                    if (!moved) {
+                                        tmp.copyTo(finalFile, overwrite = true)
+                                        tmp.delete()
+                                    }
+                                    finalFile.setLastModified(System.currentTimeMillis())
+                                    evictIfNeeded(keepFile = finalFile)
+                                    Result.success(
+                                        artifact.copy(
+                                            file = finalFile,
+                                            format = producedExt.ifBlank { safeExt },
+                                            provider = provider,
+                                            fromCache = false,
+                                        ),
+                                    )
                                 }
-                                finalFile.setLastModified(System.currentTimeMillis())
-                                evictIfNeeded(keepFile = finalFile)
-                                Result.success(
-                                    artifact.copy(
-                                        file = finalFile,
-                                        format = safeExt,
-                                        provider = provider,
-                                        fromCache = false,
-                                    ),
-                                )
                             }
                         },
                         onFailure = { err ->
@@ -130,6 +142,13 @@ class TtsAudioCache(
             ?.filter { it.isFile && !it.name.endsWith(".tmp") }
             ?.sumOf { it.length() }
             ?: 0L
+    }
+
+    /** Deletes a single cached file (e.g. after a playback error) if it resides inside [cacheDir]. */
+    fun evict(file: File): Boolean {
+        if (!file.exists() || !file.isFile) return false
+        val inside = runCatching { file.canonicalFile.parentFile == cacheDir.canonicalFile }.getOrDefault(false)
+        return if (inside) file.delete() else false
     }
 
     /** Deletes all cached audio files and stale temp files. */

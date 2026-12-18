@@ -44,6 +44,9 @@ class VoiceRepository(context: Context) {
     private val _pitch = MutableStateFlow(DEFAULT_PITCH)
     val pitch: StateFlow<Float> = _pitch.asStateFlow()
 
+    private val _voiceVolume = MutableStateFlow(DEFAULT_VOICE_VOLUME)
+    val voiceVolume: StateFlow<Float> = _voiceVolume.asStateFlow()
+
     private val _frequency = MutableStateFlow(CommentaryFrequency.MEDIUM)
     val frequency: StateFlow<CommentaryFrequency> = _frequency.asStateFlow()
 
@@ -64,6 +67,8 @@ class VoiceRepository(context: Context) {
         _autoFallbackOnline.value = prefs.getBoolean(KEY_AUTO_FALLBACK_ONLINE, true)
         _rate.value = prefs.getFloat(KEY_RATE, DEFAULT_RATE).coerceIn(MIN_RATE, MAX_RATE)
         _pitch.value = prefs.getFloat(KEY_PITCH, DEFAULT_PITCH).coerceIn(MIN_PITCH, MAX_PITCH)
+        _voiceVolume.value = prefs.getFloat(KEY_VOICE_VOLUME, DEFAULT_VOICE_VOLUME)
+            .coerceIn(MIN_VOICE_VOLUME, MAX_VOICE_VOLUME)
         _frequency.value = prefs.getString(KEY_FREQUENCY, CommentaryFrequency.MEDIUM.name)
             ?.let { raw -> runCatching { CommentaryFrequency.valueOf(raw) }.getOrNull() }
             ?: CommentaryFrequency.MEDIUM
@@ -212,6 +217,12 @@ class VoiceRepository(context: Context) {
         prefs.edit().putFloat(KEY_PITCH, clamped).apply()
     }
 
+    fun setVoiceVolume(value: Float) {
+        val clamped = value.coerceIn(MIN_VOICE_VOLUME, MAX_VOICE_VOLUME)
+        _voiceVolume.value = clamped
+        prefs.edit().putFloat(KEY_VOICE_VOLUME, clamped).apply()
+    }
+
     fun setFrequency(value: CommentaryFrequency) {
         _frequency.value = value
         prefs.edit().putString(KEY_FREQUENCY, value.name).apply()
@@ -229,6 +240,7 @@ class VoiceRepository(context: Context) {
         put("autoFallbackOnline", _autoFallbackOnline.value)
         put("rate", _rate.value.toDouble())
         put("pitch", _pitch.value.toDouble())
+        put("voiceVolume", _voiceVolume.value.toDouble())
         put("frequency", _frequency.value.name)
         put("style", _style.value.name)
         put("edgeVoice", _edgeSettings.value.voice)
@@ -246,6 +258,10 @@ class VoiceRepository(context: Context) {
         }
         if (json.has("rate")) setRate(json.optDouble("rate", DEFAULT_RATE.toDouble()).toFloat())
         if (json.has("pitch")) setPitch(json.optDouble("pitch", DEFAULT_PITCH.toDouble()).toFloat())
+        if (json.has("voiceVolume")) {
+            val raw = json.optDouble("voiceVolume", DEFAULT_VOICE_VOLUME.toDouble())
+            if (!raw.isNaN()) setVoiceVolume(raw.toFloat())
+        }
         json.optString("frequency", "").takeIf(String::isNotBlank)?.let { raw ->
             runCatching { CommentaryFrequency.valueOf(raw) }.getOrNull()?.let(::setFrequency)
         }
@@ -358,6 +374,7 @@ class VoiceRepository(context: Context) {
         private const val KEY_VOICE_ID = "selected_voice_id"
         private const val KEY_RATE = "speech_rate"
         private const val KEY_PITCH = "speech_pitch"
+        private const val KEY_VOICE_VOLUME = "voice_volume"
         private const val KEY_FREQUENCY = "commentary_frequency"
         private const val KEY_STYLE = "voice_style"
         private const val KEY_EDGE_VOICE = "edge_voice"
@@ -375,9 +392,12 @@ class VoiceRepository(context: Context) {
 
         const val DEFAULT_RATE = 1.0f
         const val DEFAULT_PITCH = 1.0f
+        const val DEFAULT_VOICE_VOLUME = 1.0f
         const val MIN_RATE = 0.50f
         const val MAX_RATE = 1.80f
         const val MIN_PITCH = 0.50f
         const val MAX_PITCH = 1.60f
+        const val MIN_VOICE_VOLUME = 0.0f
+        const val MAX_VOICE_VOLUME = 1.0f
     }
 }

@@ -33,6 +33,7 @@ object ZeekDjReplenisher {
     @Volatile private var lastAnnouncedTrackId = ""
     @Volatile private var lastAnnouncedUri = ""
     @Volatile private var lastAnnouncedBpm: Int? = null
+    @Volatile private var lastAnnouncedEnergy: Double? = null
     @Volatile private var lastUnresolvedUri = ""
     @Volatile private var lastRefillFailTrack = ""
     @Volatile private var lastRefillFailAtMs = 0L
@@ -58,6 +59,7 @@ object ZeekDjReplenisher {
                             lastAnnouncedTrackId = ""
                             lastAnnouncedUri = ""
                             lastAnnouncedBpm = null
+                            lastAnnouncedEnergy = null
                             lastUnresolvedUri = ""
                             lastRefillFailTrack = ""
                             lastRefillFailAtMs = 0L
@@ -84,20 +86,38 @@ object ZeekDjReplenisher {
                             val nextBpm = if (currentId.isNotBlank()) {
                                 ZeekTempo.cachedTempo(currentId, currentSong.title, currentSong.singer)?.bpm?.toInt()
                             } else null
+                            val nextEnergy = if (currentId.isNotBlank()) {
+                                ZeekTempo.cachedFeatures(currentId)?.energy
+                            } else null
                             val prevBpm = lastAnnouncedBpm
+                            val prevEnergy = lastAnnouncedEnergy
                             lastAnnouncedTrackId = trackKey
                             lastAnnouncedUri = rawUri
                             lastAnnouncedBpm = nextBpm
+                            lastAnnouncedEnergy = nextEnergy
                             // Don't double-announce when an Offline file silently upgrades from local URI -> Spotify ID.
                             if (!sameResolvedPhysicalTrack) {
+                                val bpmDelta = if (nextBpm != null && prevBpm != null) nextBpm - prevBpm else 0
+                                val energyDelta = if (nextEnergy != null && prevEnergy != null) nextEnergy - prevEnergy else 0.0
+                                val isGenuineShift = kotlin.math.abs(bpmDelta) >= 18 || kotlin.math.abs(energyDelta) >= 0.30
+                                val vibeLabel = CustomVibeStore.activeCustomVibe()?.displayName ?: ZeekSetStore.vibe.value.displayName
+                                val trigger = if (isGenuineShift) {
+                                    app.ensemble.zeekvoice.CommentaryTrigger.STYLE_SHIFT
+                                } else {
+                                    app.ensemble.zeekvoice.CommentaryTrigger.TRACK_START
+                                }
+                                val shiftLabel = if (isGenuineShift) {
+                                    if (bpmDelta >= 18 || energyDelta >= 0.30) "higher energy" else "a calmer pace"
+                                } else ""
                                 app.ensemble.zeekvoice.ZeekSpeechController.peek()?.speakEvent(
                                     app.ensemble.zeekvoice.CommentaryContext(
-                                        trigger = app.ensemble.zeekvoice.CommentaryTrigger.TRACK_START,
+                                        trigger = trigger,
                                         trackTitle = currentSong.title,
                                         artistName = currentSong.singer,
-                                        vibeName = CustomVibeStore.activeCustomVibe()?.displayName ?: ZeekSetStore.vibe.value.displayName,
+                                        vibeName = vibeLabel,
                                         bpm = nextBpm,
                                         previousBpm = prevBpm,
+                                        styleLabel = shiftLabel,
                                         isPaused = !SongPlayer.isPlaying(),
                                     ),
                                 )

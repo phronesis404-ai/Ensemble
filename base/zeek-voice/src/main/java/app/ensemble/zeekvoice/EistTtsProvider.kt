@@ -17,6 +17,8 @@ import org.json.JSONObject
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -39,6 +41,9 @@ class EistTtsProvider(
 
     override val outputExtension: String
         get() = settingsProvider().normalized().format.fileExtension
+
+    override fun outputExtensionFor(request: TtsSynthesisRequest): String =
+        (request.eistSettingsOverride ?: settingsProvider()).normalized().format.fileExtension
 
     private val requestMutex = Mutex()
     private val activeCall = AtomicReference<Call?>(null)
@@ -116,19 +121,21 @@ class EistTtsProvider(
 
         return requestMutex.withLock {
             try {
-                withTimeout(TOTAL_TIMEOUT_MS) {
+                val responseContentType = withTimeout(TOTAL_TIMEOUT_MS) {
                     withContext(Dispatchers.IO) {
                         val payload = buildSpeechRequestJson(settings, cleanText)
                         val req = Request.Builder()
                             .url(EistTtsSettings.ENDPOINT)
                             .header("Authorization", "Bearer ${settings.apiKey}")
-                            .header("Accept", settings.format.mimeType)
+                            // Permissive Accept avoids CDN/proxy rejections while response_format selects the codec.
+                            .header("Accept", "audio/*, */*;q=0.1")
                             .post(payload.toRequestBody(JSON_MEDIA_TYPE))
                             .build()
                         val call = client.newCall(req)
                         activeCall.set(call)
                         try {
                             call.execute().use { resp ->
+                                val contentType = resp.header("Content-Type")?.trim().orEmpty()
                                 if (!resp.isSuccessful) {
                                     val body = resp.body?.string().orEmpty()
                                     val parsedErr = parseErrorResponse(
@@ -142,10 +149,37 @@ class EistTtsProvider(
                                 }
                                 val body = resp.body
                                     ?: throw TtsProviderException("Éist returned an empty response.", provider, httpCode = resp.code)
+                                if (isNonAudioContentType(contentType)) {
+                                    val snippet = readBoundedUtf8(body.byteStream(), 8192)
+                                    val media = contentType.substringBefore(';').trim().lowercase(Locale.ROOT)
+                                    val parsedErr = parseErrorResponse(
+                                        httpCode = resp.code,
+                                        retryAfterHeader = resp.header("Retry-After"),
+                                        requestId = resp.header("x-request-id"),
+                                        rawBody = snippet,
+                                    )
+                                    val parsedMsg = parsedErr.message.orEmpty()
+                                    val err = if (parsedErr.errorCode != null ||
+                                        (parsedMsg.isNotBlank() && !parsedMsg.startsWith("Éist request failed (HTTP"))
+                                    ) {
+                                        parsedErr
+                                    } else {
+                                        TtsProviderException(
+                                            message = "Éist returned $media instead of ${settings.format.apiValue} audio.",
+                                            provider = provider,
+                                            httpCode = resp.code,
+                                            errorCode = "unexpected_content_type",
+                                        )
+                                    }
+                                    recordCooldowns(err)
+                                    throw err
+                                }
                                 val stream = body.byteStream()
+                                val header = ByteArray(12)
+                                var headerLen = 0
+                                var total = 0L
                                 BufferedOutputStream(FileOutputStream(targetFile), 8192).use { out ->
                                     val buf = ByteArray(8192)
-                                    var total = 0L
                                     while (true) {
                                         val read = stream.read(buf)
                                         if (read == -1) break
@@ -156,6 +190,11 @@ class EistTtsProvider(
                                                 provider = provider,
                                             )
                                         }
+                                        if (headerLen < header.size) {
+                                            val copy = minOf(read, header.size - headerLen)
+                                            System.arraycopy(buf, 0, header, headerLen, copy)
+                                            headerLen += copy
+                                        }
                                         out.write(buf, 0, read)
                                     }
                                     out.flush()
@@ -163,6 +202,18 @@ class EistTtsProvider(
                                         throw TtsProviderException("Éist returned empty audio.", provider)
                                     }
                                 }
+                                if (!hasValidMagicBytes(settings.format, header, headerLen)) {
+                                    throw TtsProviderException(
+                                        message = "Éist returned invalid ${settings.format.apiValue} audio (${total}B, ${contentType.ifBlank { "unknown type" }}).",
+                                        provider = provider,
+                                        httpCode = resp.code,
+                                        errorCode = "invalid_audio_header",
+                                    )
+                                }
+                                if (settings.format == EistAudioFormat.WAV) {
+                                    patchStreamedWavHeader(targetFile)
+                                }
+                                contentType.ifBlank { null }
                             }
                         } finally {
                             activeCall.compareAndSet(call, null)
@@ -175,6 +226,7 @@ class EistTtsProvider(
                         format = settings.format.fileExtension,
                         provider = provider,
                         fromCache = false,
+                        contentType = responseContentType,
                     ),
                 )
             } catch (ce: CancellationException) {
@@ -316,6 +368,107 @@ class EistTtsProvider(
             .writeTimeout(10, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
+
+        private fun readBoundedUtf8(stream: java.io.InputStream, maxBytes: Int): String {
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(1024)
+            var remaining = maxBytes
+            while (remaining > 0) {
+                val read = stream.read(buf, 0, minOf(buf.size, remaining))
+                if (read <= 0) break
+                out.write(buf, 0, read)
+                remaining -= read
+            }
+            return out.toString(Charsets.UTF_8.name())
+        }
+
+        internal fun isNonAudioContentType(contentType: String?): Boolean {
+            if (contentType.isNullOrBlank()) return false
+            val media = contentType.substringBefore(';').trim().lowercase(Locale.ROOT)
+            return media.startsWith("text/") || media == "application/json" || media.endsWith("+json")
+        }
+
+        internal fun hasValidMagicBytes(
+            format: EistAudioFormat,
+            header: ByteArray,
+            length: Int = header.size,
+        ): Boolean {
+            val len = minOf(length, header.size)
+            fun asciiAt(offset: Int, expected: String): Boolean {
+                if (offset + expected.length > len) return false
+                for (i in expected.indices) {
+                    if (header[offset + i].toInt() != expected[i].code) return false
+                }
+                return true
+            }
+            return when (format) {
+                EistAudioFormat.PCM -> true
+                EistAudioFormat.WAV -> asciiAt(0, "RIFF") && asciiAt(8, "WAVE")
+                EistAudioFormat.OPUS -> asciiAt(0, "OggS")
+                EistAudioFormat.MP3 -> asciiAt(0, "ID3") || (
+                    len >= 2 &&
+                        (header[0].toInt() and 0xFF) == 0xFF &&
+                        (header[1].toInt() and 0xE0) == 0xE0
+                    )
+            }
+        }
+
+        /**
+         * Streamed TTS WAV responses often leave RIFF and `data` chunk sizes as `0` or `0xFFFFFFFF`,
+         * which makes Android's `MediaPlayer` fail to prepare. Patch both sizes to match [file].
+         */
+        internal fun patchStreamedWavHeader(file: File): Boolean {
+            val fileLen = file.length()
+            if (fileLen < 44L) return false
+            var patched = false
+            RandomAccessFile(file, "rw").use { raf ->
+                val riff = ByteArray(12)
+                if (raf.read(riff) < 12 || !hasValidMagicBytes(EistAudioFormat.WAV, riff, 12)) return false
+                val expectedRiff = fileLen - 8L
+                val riffSize = readLeUInt32(riff, 4)
+                if (riffSize == 0L || riffSize == 0xFFFFFFFFL || riffSize > expectedRiff) {
+                    raf.seek(4L)
+                    writeLeUInt32(raf, expectedRiff)
+                    patched = true
+                }
+                var pos = 12L
+                val chunkHdr = ByteArray(8)
+                while (pos + 8L <= fileLen) {
+                    raf.seek(pos)
+                    if (raf.read(chunkHdr) < 8) break
+                    val isData = chunkHdr[0] == 'd'.code.toByte() &&
+                        chunkHdr[1] == 'a'.code.toByte() &&
+                        chunkHdr[2] == 't'.code.toByte() &&
+                        chunkHdr[3] == 'a'.code.toByte()
+                    val chunkSize = readLeUInt32(chunkHdr, 4)
+                    if (isData) {
+                        val expectedData = fileLen - (pos + 8L)
+                        if (chunkSize == 0L || chunkSize == 0xFFFFFFFFL || chunkSize > expectedData) {
+                            raf.seek(pos + 4L)
+                            writeLeUInt32(raf, expectedData)
+                            patched = true
+                        }
+                        break
+                    }
+                    if (chunkSize == 0xFFFFFFFFL) break
+                    pos += 8L + chunkSize + (chunkSize and 1L)
+                }
+            }
+            return patched
+        }
+
+        private fun readLeUInt32(bytes: ByteArray, offset: Int): Long =
+            (bytes[offset].toLong() and 0xFFL) or
+                ((bytes[offset + 1].toLong() and 0xFFL) shl 8) or
+                ((bytes[offset + 2].toLong() and 0xFFL) shl 16) or
+                ((bytes[offset + 3].toLong() and 0xFFL) shl 24)
+
+        private fun writeLeUInt32(raf: RandomAccessFile, value: Long) {
+            raf.write((value and 0xFFL).toInt())
+            raf.write(((value ushr 8) and 0xFFL).toInt())
+            raf.write(((value ushr 16) and 0xFFL).toInt())
+            raf.write(((value ushr 24) and 0xFFL).toInt())
+        }
 
         /**
          * Builds the documented Éist JSON body. `speed` is deliberately omitted because
