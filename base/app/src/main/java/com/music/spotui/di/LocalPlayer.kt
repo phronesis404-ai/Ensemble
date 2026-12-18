@@ -564,6 +564,7 @@ object LocalPlayer {
         listUri = contextUri
         lastPublishedQueueKey = null
         active.value = true
+        if (!isStation) com.music.spotui.radio.RadioPlayer.clearStarted()
         endFade()
         val p = player()
         p.shuffleModeEnabled = false

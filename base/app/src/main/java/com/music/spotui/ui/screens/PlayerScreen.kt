@@ -1240,8 +1240,9 @@ fun PlayerInfo(
         // DJ button beside the + / like control so starting or refreshing a DJ set is one tap away.
         // Hidden during ads, podcasts/episodes, and radio. Tap toggles on/off (with toast),
         // long-press opens Zeek.
+        val youRadioState by com.music.spotui.youradio.YouRadioController.state.collectAsStateWithLifecycle()
         val djHidden = adPlaying || SongPlayer.isEpisode ||
-            com.music.spotui.youradio.YouRadioController.state.value.active ||
+            youRadioState.active ||
             com.music.spotui.radio.RadioPlayer.current() != null
         if (!djHidden) {
             val djCtx = LocalContext.current
@@ -1260,16 +1261,18 @@ fun PlayerInfo(
                         onClick = {
                             com.music.spotui.di.Haptics.click()
                             if (djActive) {
+                                app.ensemble.zeekvoice.ZeekSpeechController.peek()?.stop()
                                 com.music.spotui.zeek.ZeekSetStore.setActive(false)
                                 android.widget.Toast.makeText(djCtx, "Zeek DJ off", android.widget.Toast.LENGTH_SHORT).show()
                             } else {
                                 com.music.spotui.zeek.ZeekSetActions.buildOrReplaceQueue(djCtx)
-                                android.widget.Toast.makeText(djCtx, "Starting Zeek DJ…", android.widget.Toast.LENGTH_SHORT).show()
                             }
                         },
                         onLongClick = {
                             com.music.spotui.di.Haptics.click()
-                            navController?.navigate(com.music.spotui.ui.navigation.Routes.Zeek.route)
+                            navController?.navigate(com.music.spotui.ui.navigation.Routes.Zeek.route) {
+                                launchSingleTop = true
+                            }
                         },
                     ),
             ) {

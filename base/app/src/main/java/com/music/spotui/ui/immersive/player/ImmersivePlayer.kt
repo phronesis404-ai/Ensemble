@@ -785,7 +785,11 @@ fun ImmersivePlayer(
                         val inset = PaddingValues(start = left, end = left, top = 12.dp, bottom = 12.dp)
                         when (shown) {
                             Panel.LYRICS -> lyricsContent(inset)
-                            Panel.QUEUE -> ImmersiveQueuePanel(Modifier.fillMaxSize(), inset)
+                            Panel.QUEUE -> ImmersiveQueuePanel(
+                                Modifier.fillMaxSize(),
+                                inset,
+                                includeHorizontalGutter = false,
+                            )
                             else -> Box(Modifier.fillMaxSize())
                         }
                     }
@@ -1195,6 +1199,13 @@ private fun RowScope.PlayerCredits(
     onCollapseLyrics: (() -> Unit)? = null,
     navController: NavController? = null,
 ) {
+    // No DJ during ads, podcasts/episodes, or radio (YouRadio / Live Radio).
+    val youRadioState by com.music.spotui.youradio.YouRadioController.state.collectAsStateWithLifecycle()
+    val liveRadioActive = com.music.spotui.radio.RadioPlayer.current() != null
+    val showDj = !state.adPlaying && !state.isEpisode && !youRadioState.active && !liveRadioActive
+    val djActive by com.music.spotui.zeek.ZeekSetStore.active
+    val customVibes by com.music.spotui.zeek.CustomVibeStore.vibes.collectAsStateWithLifecycle()
+    val activeCustomId by com.music.spotui.zeek.CustomVibeStore.activeCustomId.collectAsStateWithLifecycle()
     val lineH = if (state.adPlaying) 24.sp else 23.sp
     Column(
         Modifier
@@ -1209,6 +1220,30 @@ private fun RowScope.PlayerCredits(
                 alpha = (state.blend?.wordsAlpha() ?: 1f) * coverSwipe.creditsAlpha.value
             },
     ) {
+        if (showDj && djActive) {
+            val vibeLabel = customVibes.firstOrNull { it.id == activeCustomId }
+                ?.displayName?.takeIf { it.isNotBlank() }
+                ?: com.music.spotui.zeek.ZeekSetStore.vibe.value.displayName
+            Text(
+                text = "Zeek DJ · $vibeLabel",
+                style = Immersive.Caption.copy(fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold),
+                color = tint.copy(alpha = 0.9f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = if (navController != null) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        navController.navigate(com.music.spotui.ui.navigation.Routes.Zeek.route) {
+                            launchSingleTop = true
+                        }
+                    }
+                } else {
+                    Modifier
+                },
+            )
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (state.explicit && !state.adPlaying) {
                 Box(
@@ -1254,20 +1289,14 @@ private fun RowScope.PlayerCredits(
             )
         }
     }
-    // No DJ during ads, podcasts/episodes, or radio (YouRadio / Live Radio).
-    val youRadioActive = com.music.spotui.youradio.YouRadioController.state.value.active
-    val liveRadioActive = com.music.spotui.radio.RadioPlayer.current() != null
-    val showDj = !state.adPlaying && !state.isEpisode && !youRadioActive && !liveRadioActive
     val actionCount = when {
         onCollapseLyrics != null -> 2
         else -> 1 + (if (showDj) 1 else 0) + (if (onMore != null) 1 else 0)
     }
     val actionGap = if (actionCount >= 3) 6.dp else 8.dp
     Spacer(Modifier.width(if (actionCount >= 3) 8.dp else 10.dp))
-    val djActive by com.music.spotui.zeek.ZeekSetStore.active
     val actionsWidth by animateDpAsState(
-        34.dp * actionCount + actionGap * (actionCount - 1).coerceAtLeast(0) +
-            (if (showDj && djActive && onCollapseLyrics == null) 64.dp else 0.dp),
+        34.dp * actionCount + actionGap * (actionCount - 1).coerceAtLeast(0),
         tween(if (com.music.spotui.ui.look.rememberReduceMotion()) 0 else PANEL_TRAVEL_MS),
         label = "lyricsHeaderActionsWidth",
     )
@@ -1285,42 +1314,26 @@ private fun RowScope.PlayerCredits(
         LyricsFullscreenActions(onCollapse = { onCollapseLyrics?.invoke() })
     } else {
     if (showDj) {
-        // Active Zeek DJ is obvious: boosted disc (PlayerControls) + subtle label with the vibe.
-        if (djActive) {
-            val djVibe = com.music.spotui.zeek.ZeekSetStore.vibe.value
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = "Zeek DJ",
-                    style = Immersive.Caption.copy(fontSize = 9.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold),
-                    color = Immersive.Accent,
-                    maxLines = 1,
-                )
-                Text(
-                    text = djVibe.displayName,
-                    style = Immersive.Caption.copy(fontSize = 8.sp, lineHeight = 9.sp),
-                    color = Immersive.TextSecondary,
-                    maxLines = 1,
-                )
-            }
-            Spacer(Modifier.width(4.dp))
-        }
         CircleGlyph(
             icon = Icons.Rounded.GraphicEq,
             contentDescription = stringResource(R.string.zeek_queue_action),
             onClick = {
                 if (djActive) {
+                    app.ensemble.zeekvoice.ZeekSpeechController.peek()?.stop()
                     com.music.spotui.zeek.ZeekSetStore.setActive(false)
                     android.widget.Toast.makeText(context, "Zeek DJ off", android.widget.Toast.LENGTH_SHORT).show()
                 } else {
                     com.music.spotui.zeek.ZeekSetActions.buildOrReplaceQueue(context)
-                    android.widget.Toast.makeText(context, "Starting Zeek DJ…", android.widget.Toast.LENGTH_SHORT).show()
                 }
             },
             onLongClick = {
-                navController?.navigate(com.music.spotui.ui.navigation.Routes.Zeek.route)
+                navController?.navigate(com.music.spotui.ui.navigation.Routes.Zeek.route) {
+                    launchSingleTop = true
+                }
             },
             active = djActive,
             busy = djBusy,
+            prominent = true,
         )
         Spacer(Modifier.width(actionGap))
     }

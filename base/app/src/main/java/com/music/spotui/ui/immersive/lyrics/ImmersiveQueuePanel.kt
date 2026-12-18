@@ -42,14 +42,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Casino
-import androidx.compose.material.icons.rounded.Equalizer
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
@@ -139,7 +137,11 @@ private fun LazyItemScope.queueMotion(): Modifier =
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ImmersiveQueuePanel(modifier: Modifier = Modifier, contentPadding: PaddingValues = PaddingValues()) {
+fun ImmersiveQueuePanel(
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(),
+    includeHorizontalGutter: Boolean = true,
+) {
     val queue by SongPlayer.engineQueue
     val song = Graph.currentSongState
     val shuffle = song.shuffle.value
@@ -357,11 +359,10 @@ fun ImmersiveQueuePanel(modifier: Modifier = Modifier, contentPadding: PaddingVa
         }
     }
 
-    // Portrait phones already carry PLAYER_GUTTER in contentPadding (ImmersivePlayer inset):
-    // adding Immersive.Gutter again double-indents the queue vs the header/seekbar. Keep the
-    // extra gutter only for landscape/TV/large windows.
-    val portraitPhone = com.music.spotui.ui.components.windowSize().portraitPhone
-    val gutterPad = if (portraitPhone) 0.dp else Immersive.Gutter
+    // Portrait layouts (phones and tablets) already carry PLAYER_GUTTER in contentPadding via
+    // ImmersivePlayer's inset; skip the extra side gutter when requested so the queue stays flush
+    // with the mini-player header and seekbar.
+    val gutterPad = if (includeHorizontalGutter) Immersive.Gutter else 0.dp
     val startPad = gutterPad + contentPadding.calculateStartPadding(direction)
     LazyColumn(
         state = listState,
@@ -404,43 +405,22 @@ fun ImmersiveQueuePanel(modifier: Modifier = Modifier, contentPadding: PaddingVa
                         }
                     }
                 },
+                providerLabel = stringResource(recProvider.labelRes),
+                providerExpanded = showProvider,
+                onToggleProvider = { showProvider = !showProvider },
             )
         }
-        item(key = "rec-provider") {
-            // Collapsed by default so upcoming songs are visible at once; tap to choose the
-            // recommendation source (Spotify / YT Music / Both).
-            Column(modifier = Modifier.padding(top = 10.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .clickable { showProvider = !showProvider }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                ) {
-                    Text(
-                        text = stringResource(recProvider.labelRes),
-                        style = Immersive.Caption,
-                        color = Immersive.Text,
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Icon(
-                        if (showProvider) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = null,
-                        tint = Immersive.TextSecondary,
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
-                if (showProvider) {
-                    com.music.spotui.ui.components.RecProviderChipRow(
-                        selected = recProvider,
-                        onSelect = {
-                            recProvider = it
-                            com.music.spotui.ui.components.RecProviderPrefs.setQueue(context, it)
-                        },
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                }
+        if (showProvider) {
+            item(key = "rec-provider") {
+                com.music.spotui.ui.components.RecProviderChipRow(
+                    selected = recProvider,
+                    onSelect = {
+                        recProvider = it
+                        com.music.spotui.ui.components.RecProviderPrefs.setQueue(context, it)
+                        showProvider = false
+                    },
+                    modifier = Modifier.padding(top = 8.dp),
+                )
             }
         }
         item(key = "mood-chips") {
@@ -682,26 +662,66 @@ private fun QueueHeader(
     onRepeat: () -> Unit,
     onSaveAsPlaylist: (() -> Unit)? = null,
     onSurpriseMe: (() -> Unit)? = null,
+    providerLabel: String? = null,
+    providerExpanded: Boolean = false,
+    onToggleProvider: (() -> Unit)? = null,
 ) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            text = stringResource(R.string.immersive_queue_title),
-            style = Immersive.Title,
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
             modifier = Modifier.weight(1f),
-        )
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.immersive_queue_title),
+                style = Immersive.Title,
+                maxLines = 1,
+            )
+            if (providerLabel != null && onToggleProvider != null) {
+                Spacer(Modifier.width(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onToggleProvider,
+                        )
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = providerLabel,
+                        style = Immersive.Caption,
+                        color = Immersive.Text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Icon(
+                        if (providerExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = Immersive.TextSecondary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+        }
         if (onSurpriseMe != null) {
             QueueToggle(Icons.Rounded.Casino, stringResource(R.string.queue_surprise_me), false, onSurpriseMe)
-            Spacer(Modifier.width(8.dp))
         }
         if (onSaveAsPlaylist != null) {
             QueueToggle(Icons.AutoMirrored.Rounded.PlaylistAdd, stringResource(R.string.save_queue_as_playlist), false, onSaveAsPlaylist)
-            Spacer(Modifier.width(8.dp))
         }
         // The bottom capsule already holds shuffle/repeat (Smart Shuffle via PlayerBridge):
         // keep the top two only as a fallback when the capsule is hidden.
         if (!com.music.spotui.data.preferences.PlayerCapsulePref.shown) {
             QueueToggle(Icons.Rounded.Shuffle, stringResource(R.string.immersive_queue_shuffle), shuffle, onShuffle)
-            Spacer(Modifier.width(8.dp))
             QueueToggle(
                 when (repeatMode) { 2 -> Icons.Rounded.RepeatOne; 3 -> RepeatIcons.once; else -> Icons.Rounded.Repeat },
                 stringResource(R.string.immersive_queue_repeat),
