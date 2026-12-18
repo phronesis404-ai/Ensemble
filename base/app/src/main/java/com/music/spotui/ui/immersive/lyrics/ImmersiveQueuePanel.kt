@@ -45,6 +45,10 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
@@ -333,6 +337,7 @@ fun ImmersiveQueuePanel(modifier: Modifier = Modifier, contentPadding: PaddingVa
     var activeMood by remember { mutableStateOf<com.music.spotui.ui.components.QueueMood?>(null) }
     var recProvider by remember { mutableStateOf(com.music.spotui.ui.components.RecProviderPrefs.queue(context)) }
     var moodBusy by remember { mutableStateOf(false) }
+    var showProvider by remember { mutableStateOf(false) }
     val discoveryScope = androidx.compose.runtime.rememberCoroutineScope()
 
     if (saveDialogOpen) {
@@ -352,7 +357,12 @@ fun ImmersiveQueuePanel(modifier: Modifier = Modifier, contentPadding: PaddingVa
         }
     }
 
-    val startPad = Immersive.Gutter + contentPadding.calculateStartPadding(direction)
+    // Portrait phones already carry PLAYER_GUTTER in contentPadding (ImmersivePlayer inset):
+    // adding Immersive.Gutter again double-indents the queue vs the header/seekbar. Keep the
+    // extra gutter only for landscape/TV/large windows.
+    val portraitPhone = com.music.spotui.ui.components.windowSize().portraitPhone
+    val gutterPad = if (portraitPhone) 0.dp else Immersive.Gutter
+    val startPad = gutterPad + contentPadding.calculateStartPadding(direction)
     LazyColumn(
         state = listState,
         modifier = modifier
@@ -368,7 +378,7 @@ fun ImmersiveQueuePanel(modifier: Modifier = Modifier, contentPadding: PaddingVa
         contentPadding = PaddingValues(
             start = startPad,
             top = topPad,
-            end = Immersive.Gutter + contentPadding.calculateEndPadding(direction),
+            end = gutterPad + contentPadding.calculateEndPadding(direction),
             bottom = bottomPad,
         ),
     ) {
@@ -397,14 +407,41 @@ fun ImmersiveQueuePanel(modifier: Modifier = Modifier, contentPadding: PaddingVa
             )
         }
         item(key = "rec-provider") {
-            com.music.spotui.ui.components.RecProviderChipRow(
-                selected = recProvider,
-                onSelect = {
-                    recProvider = it
-                    com.music.spotui.ui.components.RecProviderPrefs.setQueue(context, it)
-                },
-                modifier = Modifier.padding(top = 10.dp),
-            )
+            // Collapsed by default so upcoming songs are visible at once; tap to choose the
+            // recommendation source (Spotify / YT Music / Both).
+            Column(modifier = Modifier.padding(top = 10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .clickable { showProvider = !showProvider }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = stringResource(recProvider.labelRes),
+                        style = Immersive.Caption,
+                        color = Immersive.Text,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        if (showProvider) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = Immersive.TextSecondary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                if (showProvider) {
+                    com.music.spotui.ui.components.RecProviderChipRow(
+                        selected = recProvider,
+                        onSelect = {
+                            recProvider = it
+                            com.music.spotui.ui.components.RecProviderPrefs.setQueue(context, it)
+                        },
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+            }
         }
         item(key = "mood-chips") {
             com.music.spotui.ui.components.QueueMoodChipStrip(
@@ -428,25 +465,8 @@ fun ImmersiveQueuePanel(modifier: Modifier = Modifier, contentPadding: PaddingVa
                 modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
             )
         }
-        if (hasCurrent) {
-            item(key = "heading-now") {
-                QueueHeading(
-                    title = stringResource(R.string.immersive_queue_now_playing),
-                    modifier = Modifier.padding(top = 12.dp, bottom = 6.dp).then(queueMotion()),
-                )
-            }
-            item(key = "now-playing") {
-                QueueRow(
-                    title = song.title.value.ifBlank { current?.title.orEmpty() },
-                    artist = song.singer.value.ifBlank { current?.singer.orEmpty() },
-                    cover = song.coverUri.value.ifBlank { current?.coverUri.orEmpty() },
-                    isCurrent = true,
-                    explicit = current?.explicit == true,
-                    onClick = {},
-                    modifier = queueMotion(),
-                )
-            }
-        }
+        // The pinned header already shows the current song: no duplicate Now playing row,
+        // so more upcoming songs are visible when the queue opens.
         // Not a place a row can go: the queued rows are under it.
         if (queuedKeys.isNotEmpty()) {
             item(key = "heading-queued") {
@@ -670,21 +690,25 @@ private fun QueueHeader(
             modifier = Modifier.weight(1f),
         )
         if (onSurpriseMe != null) {
-            QueueToggle(Icons.Rounded.AutoAwesome, stringResource(R.string.queue_surprise_me), false, onSurpriseMe)
+            QueueToggle(Icons.Rounded.Casino, stringResource(R.string.queue_surprise_me), false, onSurpriseMe)
             Spacer(Modifier.width(8.dp))
         }
         if (onSaveAsPlaylist != null) {
             QueueToggle(Icons.AutoMirrored.Rounded.PlaylistAdd, stringResource(R.string.save_queue_as_playlist), false, onSaveAsPlaylist)
             Spacer(Modifier.width(8.dp))
         }
-        QueueToggle(Icons.Rounded.Shuffle, stringResource(R.string.immersive_queue_shuffle), shuffle, onShuffle)
-        Spacer(Modifier.width(8.dp))
-        QueueToggle(
-            when (repeatMode) { 2 -> Icons.Rounded.RepeatOne; 3 -> RepeatIcons.once; else -> Icons.Rounded.Repeat },
-            stringResource(R.string.immersive_queue_repeat),
-            repeatMode != 0,
-            onRepeat,
-        )
+        // The bottom capsule already holds shuffle/repeat (Smart Shuffle via PlayerBridge):
+        // keep the top two only as a fallback when the capsule is hidden.
+        if (!com.music.spotui.data.preferences.PlayerCapsulePref.shown) {
+            QueueToggle(Icons.Rounded.Shuffle, stringResource(R.string.immersive_queue_shuffle), shuffle, onShuffle)
+            Spacer(Modifier.width(8.dp))
+            QueueToggle(
+                when (repeatMode) { 2 -> Icons.Rounded.RepeatOne; 3 -> RepeatIcons.once; else -> Icons.Rounded.Repeat },
+                stringResource(R.string.immersive_queue_repeat),
+                repeatMode != 0,
+                onRepeat,
+            )
+        }
     }
 }
 
@@ -785,7 +809,7 @@ private fun QueueRow(
         if (isCurrent) {
             Spacer(Modifier.width(10.dp))
             Icon(
-                Icons.Rounded.GraphicEq,
+                Icons.Rounded.Equalizer,
                 contentDescription = stringResource(R.string.immersive_queue_now_playing),
                 tint = Immersive.Accent,
                 modifier = Modifier.size(20.dp),

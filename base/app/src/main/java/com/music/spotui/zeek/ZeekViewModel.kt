@@ -535,7 +535,25 @@ class ZeekViewModel : ViewModel() {
                 val focusGenres = activeCustom?.focusGenres.orEmpty()
                 val extraSeeds = if (mixItUp || vibeShift || kotlin.math.abs(discoveryBias) >= 0.15) {
                     val liked = feedbackStore.likedTracksOrdered().filter { it != playing.id && isSpotifyId(it) }
-                    if (liked.isEmpty()) emptyList() else listOf(liked[Math.floorMod(round, liked.size)])
+                    if (liked.isEmpty()) emptyList()
+                    else {
+                        // Mood-match: prefer liked seeds whose cached energy/valence sit close to
+                        // the playing track's, so eclectic libraries stay on-vibe. Falls back to
+                        // the round-robin pick when no cached features match.
+                        val playingFeats = ZeekTempo.cachedFeatures(playing.id)
+                        val targetEnergy = playingFeats?.energy
+                        val targetValence = playingFeats?.valence
+                        val moodMatched = if (targetEnergy != null || targetValence != null) {
+                            liked.filter { id ->
+                                val f = ZeekTempo.cachedFeatures(id) ?: return@filter false
+                                val eOk = targetEnergy == null || f.energy == null || kotlin.math.abs(f.energy - targetEnergy) <= 0.25
+                                val vOk = targetValence == null || f.valence == null || kotlin.math.abs(f.valence - targetValence) <= 0.25
+                                eOk && vOk
+                            }
+                        } else emptyList()
+                        val pool = if (moodMatched.isNotEmpty()) moodMatched else liked
+                        listOf(pool[Math.floorMod(round, pool.size)])
+                    }
                 } else emptyList()
 
                 // Fetch now-playing tempo and candidate discovery in parallel to cut mood-switch latency.

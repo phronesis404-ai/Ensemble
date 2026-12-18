@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
@@ -608,7 +609,7 @@ fun QueueSheet(contextName: String, onDismiss: () -> Unit) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(stringResource(R.string.action_queue_label), color = AppText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     if (contextName.isNotBlank()) Row(modifier = Modifier.padding(top = 4.dp)) {
-                        Text(stringResource(R.string.playing_on), color = AppText.copy(alpha = 0.7f), fontSize = 14.sp)
+                        Text(stringResource(R.string.playing_from), color = AppText.copy(alpha = 0.7f), fontSize = 14.sp)
                         Text(contextName, color = AppText, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)) {
@@ -657,7 +658,7 @@ fun QueueSheet(contextName: String, onDismiss: () -> Unit) {
                     showTimer = true
                 }
                 QueueAction(
-                    Icons.Filled.Equalizer,
+                    Icons.Rounded.GraphicEq,
                     stringResource(R.string.zeek_queue_action),
                     djActive,
                     Modifier.weight(1f),

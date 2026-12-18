@@ -101,16 +101,17 @@ fun App() {
             } else {
                 accentAnim.animateTo(targetTrackAccent, androidx.compose.animation.core.tween(750))
             }
-        } else if (snappedFirstCover) {
+        } else if (snappedFirstCover && com.music.spotui.ui.navigation.isImmersive()) {
             accentAnim.animateTo(androidx.compose.ui.graphics.Color(0xFFFF4F7B), androidx.compose.animation.core.tween(500))
             com.music.spotui.ui.immersive.Immersive.trackAccent = null
         } else {
+            accentAnim.stop()
             com.music.spotui.ui.immersive.Immersive.trackAccent = null
         }
     }
     LaunchedEffect(accentAnim) {
         androidx.compose.runtime.snapshotFlow { accentAnim.value }.collect { col ->
-            if (com.music.spotui.ui.immersive.Immersive.targetTrackAccent != null || snappedFirstCover) {
+            if (com.music.spotui.ui.immersive.Immersive.targetTrackAccent != null || accentAnim.isRunning) {
                 com.music.spotui.ui.immersive.Immersive.trackAccent = col
             }
         }

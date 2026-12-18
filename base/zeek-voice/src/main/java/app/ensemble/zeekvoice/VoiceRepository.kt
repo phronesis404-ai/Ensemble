@@ -32,7 +32,7 @@ class VoiceRepository(context: Context) {
     private val _provider = MutableStateFlow(TtsProvider.EDGE_TTS)
     val provider: StateFlow<TtsProvider> = _provider.asStateFlow()
 
-    private val _autoFallbackOnline = MutableStateFlow(false)
+    private val _autoFallbackOnline = MutableStateFlow(true)
     val autoFallbackOnline: StateFlow<Boolean> = _autoFallbackOnline.asStateFlow()
 
     private val _selectedVoiceId = MutableStateFlow("edge:${EdgeTtsSettings.DEFAULT_VOICE}")
@@ -61,7 +61,7 @@ class VoiceRepository(context: Context) {
         cleanupLegacyOnlinePrefs()
 
         _enabled.value = prefs.getBoolean(KEY_ENABLED, false)
-        _autoFallbackOnline.value = prefs.getBoolean(KEY_AUTO_FALLBACK_ONLINE, false)
+        _autoFallbackOnline.value = prefs.getBoolean(KEY_AUTO_FALLBACK_ONLINE, true)
         _rate.value = prefs.getFloat(KEY_RATE, DEFAULT_RATE).coerceIn(MIN_RATE, MAX_RATE)
         _pitch.value = prefs.getFloat(KEY_PITCH, DEFAULT_PITCH).coerceIn(MIN_PITCH, MAX_PITCH)
         _frequency.value = prefs.getString(KEY_FREQUENCY, CommentaryFrequency.MEDIUM.name)
@@ -242,7 +242,7 @@ class VoiceRepository(context: Context) {
     fun importJson(json: JSONObject) {
         if (json.has("enabled")) setEnabled(json.optBoolean("enabled", _enabled.value))
         if (json.has("autoFallbackOnline")) {
-            setAutoFallbackOnline(json.optBoolean("autoFallbackOnline", false))
+            setAutoFallbackOnline(json.optBoolean("autoFallbackOnline", true))
         }
         if (json.has("rate")) setRate(json.optDouble("rate", DEFAULT_RATE.toDouble()).toFloat())
         if (json.has("pitch")) setPitch(json.optDouble("pitch", DEFAULT_PITCH.toDouble()).toFloat())

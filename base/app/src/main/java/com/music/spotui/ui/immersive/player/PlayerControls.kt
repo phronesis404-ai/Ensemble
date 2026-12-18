@@ -760,24 +760,42 @@ internal fun CircleGlyph(
     onClick: () -> Unit,
     active: Boolean = false,
     busy: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val discAlpha by animateFloatAsState(
-        targetValue = if (active) 0.40f else 0.24f,
+        targetValue = if (active) 0.85f else 0.24f,
         label = "glyphDisc",
     )
+    val clickModifier = if (onLongClick != null) {
+        Modifier.combinedClickable(
+            enabled = !busy,
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = {
+                Haptics.click()
+                onClick()
+            },
+            onLongClick = {
+                Haptics.click()
+                onLongClick()
+            },
+        )
+    } else {
+        Modifier.clickable(
+            enabled = !busy,
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+        ) {
+            Haptics.click()
+            onClick()
+        }
+    }
     Box(
         modifier = Modifier
             .size(34.dp)
             .clip(CircleShape)
             .background(LocalPlayerTint.current.copy(alpha = discAlpha))
-            .clickable(
-                enabled = !busy,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-            ) {
-                Haptics.click()
-                onClick()
-            },
+            .then(clickModifier),
         contentAlignment = Alignment.Center,
     ) {
         if (busy) {

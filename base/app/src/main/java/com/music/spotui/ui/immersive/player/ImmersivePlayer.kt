@@ -955,6 +955,7 @@ fun ImmersivePlayer(
                             coverSwipe = coverSwipe,
                             onMore = if (navController != null && state.song != null) ({ showMenu = true }) else null,
                             onCollapseLyrics = if (lyricsFullscreen && lyricsOpen) ({ lyricsFullscreen = false }) else null,
+                            navController = navController,
                         )
                     }
                 }
@@ -1191,6 +1192,7 @@ private fun RowScope.PlayerCredits(
     coverSwipe: CoverSwipeController,
     onMore: (() -> Unit)?,
     onCollapseLyrics: (() -> Unit)? = null,
+    navController: NavController? = null,
 ) {
     val lineH = if (state.adPlaying) 24.sp else 23.sp
     Column(
@@ -1251,7 +1253,10 @@ private fun RowScope.PlayerCredits(
             )
         }
     }
-    val showDj = !state.adPlaying
+    // No DJ during ads, podcasts/episodes, or radio (YouRadio / Live Radio).
+    val youRadioActive = com.music.spotui.youradio.YouRadioController.state.value.active
+    val liveRadioActive = com.music.spotui.radio.RadioPlayer.current() != null
+    val showDj = !state.adPlaying && !state.isEpisode && !youRadioActive && !liveRadioActive
     val actionCount = when {
         onCollapseLyrics != null -> 2
         else -> 1 + (if (showDj) 1 else 0) + (if (onMore != null) 1 else 0)
@@ -1278,10 +1283,40 @@ private fun RowScope.PlayerCredits(
         LyricsFullscreenActions(onCollapse = { onCollapseLyrics?.invoke() })
     } else {
     if (showDj) {
+        // Active Zeek DJ is obvious: boosted disc (PlayerControls) + subtle label with the vibe.
+        if (djActive) {
+            val djVibe = com.music.spotui.zeek.ZeekSetStore.vibe.value
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = "Zeek DJ",
+                    style = Immersive.Caption.copy(fontSize = 9.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold),
+                    color = Immersive.Accent,
+                    maxLines = 1,
+                )
+                Text(
+                    text = djVibe.displayName,
+                    style = Immersive.Caption.copy(fontSize = 8.sp, lineHeight = 9.sp),
+                    color = Immersive.TextSecondary,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+        }
         CircleGlyph(
             icon = Icons.Rounded.GraphicEq,
             contentDescription = stringResource(R.string.zeek_queue_action),
-            onClick = { com.music.spotui.zeek.ZeekSetActions.buildOrReplaceQueue(context) },
+            onClick = {
+                if (djActive) {
+                    com.music.spotui.zeek.ZeekSetStore.setActive(false)
+                    android.widget.Toast.makeText(context, "Zeek DJ off", android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    com.music.spotui.zeek.ZeekSetActions.buildOrReplaceQueue(context)
+                    android.widget.Toast.makeText(context, "Zeek DJ on", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            },
+            onLongClick = {
+                navController?.navigate(com.music.spotui.ui.navigation.Routes.Zeek.route)
+            },
             active = djActive,
             busy = djBusy,
         )
@@ -1531,7 +1566,7 @@ private fun LandscapePlayer(
                         onOpenLyrics = onToggleLyrics,
                     )
                     Row(Modifier.fillMaxWidth().height(HEADER_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
-                        PlayerCredits(state, actions, tint, scrolls = true, collapse = { 0f }, coverSwipe = coverSwipe, onMore = onMore)
+                        PlayerCredits(state, actions, tint, scrolls = true, collapse = { 0f }, coverSwipe = coverSwipe, onMore = onMore, navController = navController)
                     }
                     Spacer(Modifier.height(4.dp))
                     PlayerControlsBlock(
