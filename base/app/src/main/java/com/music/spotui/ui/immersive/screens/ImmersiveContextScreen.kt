@@ -424,8 +424,8 @@ private fun ImmersiveContextContent(
         if (p.type == "liked") com.music.spotui.data.api.LikedGenres.filter(all, selectedGenre, genreState.byArtist) else all
     }
     val playPage = if (selectedGenre != null) p.copy(tracks = playTracks, complete = true) else p
-    fun playGenreSong(song: SongsModel) {
-        vm.play(playPage, song, sort, forceOrder = selectedGenre != null)
+    fun playGenreSong(song: SongsModel, clearQueue: Boolean = false) {
+        vm.play(playPage, song, sort, forceOrder = selectedGenre != null, clearQueue = clearQueue)
         playedGenre = selectedGenre
     }
     // An own playlist in its own order: its songs can be moved by hand, a handle on each while
@@ -447,13 +447,13 @@ private fun ImmersiveContextContent(
     }
     val rows = shown.first
 
-    // What the Play pill does: pause / resume this list, else start it (smart shuffle if it is on).
+    // What the Play pill does: pause / resume this list, else start it fresh (clearing queued tracks).
     fun onPlay() = when {
-        selectedGenre != null && playedGenre != selectedGenre && playTracks.isNotEmpty() -> playGenreSong(if (shuffle) playTracks.random() else sort.apply(playTracks).first())
+        selectedGenre != null && playedGenre != selectedGenre && playTracks.isNotEmpty() -> playGenreSong(if (shuffle) playTracks.random() else sort.apply(playTracks).first(), clearQueue = true)
         isThisContext && playing -> SongPlayer.pause()
         isThisContext -> { SongPlayer.stopAutoModes(); SongPlayer.play() }
-        playTracks.isNotEmpty() && SmartShuffle.on.value == p.uri -> vm.playSmart(p, null)
-        playTracks.isNotEmpty() -> playGenreSong(if (shuffle) playTracks.random() else sort.apply(playTracks).first())
+        playTracks.isNotEmpty() && SmartShuffle.on.value == p.uri -> vm.playSmart(p, null, clearQueue = true)
+        playTracks.isNotEmpty() -> playGenreSong(if (shuffle) playTracks.random() else sort.apply(playTracks).first(), clearQueue = true)
         else -> Unit
     }
     fun toggleSmart() {

@@ -80,7 +80,6 @@ import com.music.spotui.ui.immersive.shell.ImmersiveHeaderContentHeight
 import com.music.spotui.ui.immersive.shell.LocalBarControlSize
 import com.music.spotui.ui.immersive.shell.immersiveChromeScroll
 import com.music.spotui.ui.immersive.shell.immersiveHeaderContentPadding
-import com.music.spotui.ui.immersive.shell.rememberTopBarCollapse
 import com.music.spotui.ui.navigation.Routes
 import com.music.spotui.ui.navigation.TabReselect
 import com.music.spotui.ui.viewmodel.HomeViewModel
@@ -153,6 +152,29 @@ fun ImmersiveHomeScreen(navController: NavController) {
     // The shortcuts at the top load in the background, ready before a tap.
     LaunchedEffect(shortcuts) { prefetchHomeShortcuts(shortcuts) }
 
+    val reduceMotion = com.music.spotui.ui.look.rememberReduceMotion()
+    val facetLabels = mapOf(
+        "" to stringResource(R.string.filter_chip_all_label),
+        "music-chip" to stringResource(R.string.recents_content_filter_music),
+        "podcasts-chip" to stringResource(R.string.ad_category_title_podcasts),
+        "audiobooks-chip" to stringResource(R.string.audiobooks_title),
+    )
+    // Track how far the inline facet chip row (index 0) has scrolled under the floating header
+    // so the inline row fades out right as the compact header chips fade in (never stacked).
+    val facetsScrollProgress by remember(listState) {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) 1f
+            else {
+                val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "home:facets" }
+                val span = (info?.size ?: 1).coerceAtLeast(1).toFloat()
+                (listState.firstVisibleItemScrollOffset / span).coerceIn(0f, 1f)
+            }
+        }
+    }
+    val showHeaderChips by remember {
+        derivedStateOf { facetsScrollProgress >= 0.45f }
+    }
+
     Box(Modifier.fillMaxSize().background(Immersive.Page)) {
         LazyColumn(
             state = listState,
@@ -164,14 +186,13 @@ fun ImmersiveHomeScreen(navController: NavController) {
             item(key = "home:facets") {
                 ImmersiveHomeFacets(
                     facet,
-                    labels = mapOf(
-                        "" to stringResource(R.string.filter_chip_all_label),
-                        "music-chip" to stringResource(R.string.recents_content_filter_music),
-                        "podcasts-chip" to stringResource(R.string.ad_category_title_podcasts),
-                        "audiobooks-chip" to stringResource(R.string.audiobooks_title),
-                    ),
+                    labels = facetLabels,
                     podcasts = Features.PODCASTS,
                     select = homeViewModel::selectFacet,
+                    modifier = Modifier.graphicsLayer {
+                        val p = facetsScrollProgress
+                        alpha = if (reduceMotion) (if (p >= 0.45f) 0f else 1f) else (1f - p * 1.45f).coerceIn(0f, 1f)
+                    },
                 )
             }
             when {
@@ -208,22 +229,76 @@ fun ImmersiveHomeScreen(navController: NavController) {
                 }
             }
         }
-        // The greeting, the bell and the profile disc on floating glass; the feed scrolls under it.
-        ImmersiveFloatingHeader(title, collapse = rememberTopBarCollapse(listState, 24.dp)) {
-            // Friend activity, out of the tab bar: beside the profile, as Spotify has it.
-            com.music.spotui.ui.immersive.shell.ImmersiveBarAction(
-                androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_friends_big),
-                contentDescription = stringResource(R.string.friends_title),
-                onClick = { navController.navigate(com.music.spotui.ui.navigation.Routes.Friends.route) },
-            )
+        // Dynamic floating liquid glass header: at top shows greeting + Friends + Notifications +
+        // avatar; once the inline filter row scrolls under, swaps cleanly to scrollable filters on
+        // the left with the account avatar pinned at the far right and sharper 14 dp corners.
+        ImmersiveFloatingHeader(
+            collapse = { facetsScrollProgress },
+            cornerRadius = 14.dp,
+        ) {
             val size = LocalBarControlSize.current
-            WhatsNewBell(size) { navController.navigate(Routes.WhatsNew.route) }
-            // The tap area is the header's full height and reaches past the disc toward the
-            // title, so the small disc of the minimized bar is still easy to hit.
+            androidx.compose.animation.AnimatedContent(
+                targetState = showHeaderChips,
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
+                transitionSpec = {
+                    if (reduceMotion) {
+                        androidx.compose.animation.ContentTransform(
+                            androidx.compose.animation.EnterTransition.None,
+                            androidx.compose.animation.ExitTransition.None,
+                        )
+                    } else {
+                        val dir = if (targetState) 1 else -1
+                        androidx.compose.animation.ContentTransform(
+                            androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) +
+                                androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(180)) { dir * it / 4 },
+                            androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(130)) +
+                                androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(130)) { -dir * it / 4 },
+                        )
+                    }
+                },
+                label = "homeHeaderContent",
+            ) { chipsMode ->
+                if (chipsMode) {
+                    ImmersiveHomeFacets(
+                        facet = facet,
+                        labels = facetLabels,
+                        podcasts = Features.PODCASTS,
+                        select = homeViewModel::selectFacet,
+                        contentPadding = PaddingValues(end = 12.dp),
+                        compact = true,
+                        fadeEnd = true,
+                    )
+                } else {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = title,
+                            style = Immersive.Title,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(
+                                minFontSize = (Immersive.Title.fontSize.value * 0.7f).sp,
+                                maxFontSize = Immersive.Title.fontSize,
+                                stepSize = 0.5.sp,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                        // Friend activity, out of the tab bar: beside the profile, as Spotify has it.
+                        com.music.spotui.ui.immersive.shell.ImmersiveBarAction(
+                            androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_friends_big),
+                            contentDescription = stringResource(R.string.friends_title),
+                            onClick = { navController.navigate(com.music.spotui.ui.navigation.Routes.Friends.route) },
+                        )
+                        WhatsNewBell(size) { navController.navigate(Routes.WhatsNew.route) }
+                    }
+                }
+            }
+            // The tap area is the header's full height and stays pinned to the extreme right in
+            // both states so the account avatar is always visible and easy to hit.
             Box(
                 Modifier
                     .height(ImmersiveHeaderContentHeight)
-                    .width(size + 20.dp)
+                    .width(size + if (showHeaderChips) 8.dp else 20.dp)
                     .immersiveClickable(onClick = { showProfile = true }),
                 contentAlignment = Alignment.CenterEnd,
             ) {

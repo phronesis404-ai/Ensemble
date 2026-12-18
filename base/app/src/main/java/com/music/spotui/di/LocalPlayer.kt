@@ -545,8 +545,11 @@ object LocalPlayer {
         val isStation = list.singleOrNull()?.isRadio == true
         forgetRadio(); this.continues = !isStation && continues
         radioRetries = 0; handler.removeCallbacks(radioSteady)
-        // Spotify's queued songs (the account's: maybe queued on another device or install) play first.
-        val (all, fromSpotify) = if (isStation) list to emptyList<LocalTrack>() else AccountSync.withRemoteQueue(list, index.coerceIn(0, list.lastIndex))
+        // Spotify's queued songs (the account's: maybe queued on another device or install) play first,
+        // unless the caller explicitly cleared the queue before starting this list (e.g. main PLAY).
+        val skipRemote = skipNextRemoteQueueUntilMs > android.os.SystemClock.elapsedRealtime()
+        skipNextRemoteQueueUntilMs = 0L
+        val (all, fromSpotify) = if (isStation || skipRemote) list to emptyList<LocalTrack>() else AccountSync.withRemoteQueue(list, index.coerceIn(0, list.lastIndex))
         tracks.clear(); tracks.addAll(all); unshuffled = null
         // An index kept from fading belonged to the list before: this one fades from its first song.
         noFadeFor = -1
@@ -1937,6 +1940,13 @@ object LocalPlayer {
         prefetchNext(p)
         publish()
         return songs.size
+    }
+
+    @Volatile private var skipNextRemoteQueueUntilMs: Long = 0L
+
+    /** Prevents the next [play] call (within a short window) from adopting Spotify's stale queued songs. */
+    fun suppressNextRemoteQueue() {
+        skipNextRemoteQueueUntilMs = android.os.SystemClock.elapsedRealtime() + 5_000L
     }
 
     /** "Clear queue": the songs the user queued go; the list's own stay. */

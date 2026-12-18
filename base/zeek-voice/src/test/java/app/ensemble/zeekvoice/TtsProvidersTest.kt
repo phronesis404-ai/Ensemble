@@ -179,6 +179,11 @@ class TtsProvidersTest {
         )
         assertEquals(42.5, usage.usedSeconds, 0.01)
         assertEquals(557.5, usage.leftSeconds, 0.01)
+        assertEquals(600.0, usage.limitSeconds, 0.01)
+    }
+
+    @Test
+    fun eistRejectsNonAudioAndValidatesMagicBytes() {
         // Test JSON-on-200 rejection, text/html rejection, magic-byte validation, override extension,
         // and permissive Accept header via an in-memory OkHttp interceptor.
         val dir = Files.createTempDirectory("zeek-eist-test").toFile()

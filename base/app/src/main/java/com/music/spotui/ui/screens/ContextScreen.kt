@@ -499,13 +499,14 @@ class ContextViewModel(
      * Smart shuffle (Spotify keeps its own for Premium): the playlist shuffled, with one of
      * Spotify's recommendations for it after every [SmartShuffle.EVERY] songs.
      */
-    fun playSmart(p: ContextPageModel, first: SongsModel?) {
+    fun playSmart(p: ContextPageModel, first: SongsModel?, clearQueue: Boolean = false) {
         viewModelScope.launch {
             // A list still loading: every song of it is mixed, not only the ones on screen yet.
             val whole = if (p.complete) p else wholeList(page) ?: p
             // Turned off while the list loaded.
             if (SmartShuffle.on.value != p.uri) return@launch
             SongPlayer.stopAutoModes()
+            if (clearQueue) SongPlayer.clearAllQueued()
             SmartShuffle.start(whole, first)
         }
     }
@@ -513,7 +514,13 @@ class ContextViewModel(
     /** The order the list was last played in from this page, for the songs that load after the pick. */
     private var playedSort = TrackOrder()
 
-    fun play(p: ContextPageModel, song: SongsModel, sort: TrackOrder = TrackOrder(), forceOrder: Boolean = false) {
+    fun play(
+        p: ContextPageModel,
+        song: SongsModel,
+        sort: TrackOrder = TrackOrder(),
+        forceOrder: Boolean = false,
+        clearQueue: Boolean = false,
+    ) {
         playedSort = sort
         // Local files of the playlist (Spotify holds their tags only): one found on this device
         // plays from there, with the other such files of the list; one not found cannot play,
@@ -526,10 +533,11 @@ class ContextViewModel(
                 val sorted = sort.apply(p.tracks)
                 val after = sorted.drop(sorted.indexOfFirst { it.id == song.id && it.rowUid == song.rowUid } + 1)
                 val next = (after + sorted).firstOrNull { !it.isUnmatchedLocal } ?: return
-                return play(p, next, sort, forceOrder)
+                return play(p, next, sort, forceOrder, clearQueue)
             }
         }
         SongPlayer.stopAutoModes()
+        if (clearQueue) SongPlayer.clearAllQueued()
         if (!limited && SongPlayer.activeDevice.value != null && !com.music.spotui.data.local.LocalFileMatch.run { song.isDeviceFile || song.isUnmatchedLocal }) {
             playOnSpotify(p, song, sort, forceOrder)
             return
@@ -850,8 +858,8 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
         if (p.type == "liked") com.music.spotui.data.api.LikedGenres.filter(all, selectedGenre, genreState.byArtist) else all
     }
     val playPage = if (selectedGenre != null) p.copy(tracks = playTracks, complete = true) else p
-    fun playGenreSong(song: SongsModel) {
-        vm.play(playPage, song, sort, forceOrder = selectedGenre != null)
+    fun playGenreSong(song: SongsModel, clearQueue: Boolean = false) {
+        vm.play(playPage, song, sort, forceOrder = selectedGenre != null, clearQueue = clearQueue)
         playedGenre = selectedGenre
     }
     // An own playlist in its own order: its songs can be moved by hand, a handle on each while
@@ -1219,11 +1227,11 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                                 .size(56.dp)
                                 .pressable(pressedScale = 0.92f) {
                                     when {
-                                        selectedGenre != null && playedGenre != selectedGenre && playTracks.isNotEmpty() -> playGenreSong(if (shuffle) playTracks.random() else sort.apply(playTracks).first())
+                                        selectedGenre != null && playedGenre != selectedGenre && playTracks.isNotEmpty() -> playGenreSong(if (shuffle) playTracks.random() else sort.apply(playTracks).first(), clearQueue = true)
                                         isThisContext && playing -> SongPlayer.pause()
                                         isThisContext -> { SongPlayer.stopAutoModes(); SongPlayer.play() }
-                                        playTracks.isNotEmpty() && SmartShuffle.on.value == p.uri -> vm.playSmart(p, null)
-                                        playTracks.isNotEmpty() -> playGenreSong(if (shuffle) playTracks.random() else sort.apply(playTracks).first())
+                                        playTracks.isNotEmpty() && SmartShuffle.on.value == p.uri -> vm.playSmart(p, null, clearQueue = true)
+                                        playTracks.isNotEmpty() -> playGenreSong(if (shuffle) playTracks.random() else sort.apply(playTracks).first(), clearQueue = true)
                                     }
                                 }
                                 .clip(CircleShape)

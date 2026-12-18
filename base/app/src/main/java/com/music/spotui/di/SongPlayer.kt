@@ -3891,6 +3891,19 @@ object SongPlayer {
     }
 
     /**
+     * Drops user-queued tracks across both [LocalPlayer] and Spotify (and prevents the immediately
+     * following [LocalPlayer.play] from re-adopting stale remote queue entries). Used when an album
+     * or playlist's main PLAY button starts a fresh playback session.
+     */
+    fun clearAllQueued() {
+        LocalPlayer.suppressNextRemoteQueue()
+        LocalPlayer.clearQueued()
+        MixedPlaylistQueue.clear()
+        _queue.value = _queue.value.copy(queued = emptyList())
+        command { api.player.clearQueue() }
+    }
+
+    /**
      * Atomically starts [first] and sets [upcoming] as the following queue without racing
      * `LocalPlayer` routing against a separate `queueSongs(...)` call.
      */

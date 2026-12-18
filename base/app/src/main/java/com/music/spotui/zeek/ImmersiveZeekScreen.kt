@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -166,14 +167,15 @@ fun ImmersiveZeekScreen(navController: NavController) {
             }
 
             item(key = "hero", contentType = "hero") {
+                val heroBusy = loading || ZeekSetActions.building.value || ZeekSetActions.queuing.value
                 NowPlayingHero(
                     current = current,
                     djActive = djActive,
-                    loading = loading,
+                    loading = heroBusy,
                     liked = likedCurrent,
                     disliked = dislikedCurrent,
                     onDislike = { vm.rateCurrent(liked = false, context = context) },
-                    onMix = { vm.mixItUp(context) },
+                    onSetMood = { vm.setTheMood(context) },
                     onLike = { vm.rateCurrent(liked = true, context = context) },
                 )
             }
@@ -183,23 +185,49 @@ fun ImmersiveZeekScreen(navController: NavController) {
                 val queuing = ZeekSetActions.queuing.value
                 val busy = loading || building || queuing
                 val enabled = !busy && (djActive || hasTrack)
+                val mixEnabled = !busy && hasTrack
                 val label = when {
                     queuing -> "Updating queue…"
                     building -> "Building DJ set…"
                     loading -> vm.statusLabel.value.ifBlank { "Finding tracks…" }
-                    djActive -> "Turn off DJ Mode"
-                    else -> "Start DJ Mode"
+                    djActive -> "Stop DJ"
+                    else -> "Start DJ"
                 }
                 Column(Modifier.fillMaxWidth().padding(horizontal = Immersive.Gutter).padding(top = 4.dp, bottom = 8.dp)) {
-                    ImmersiveButton(
-                        text = label,
-                        onClick = { Haptics.click(); if (djActive) vm.stopDjMode() else vm.startDjMode(context) },
-                        modifier = Modifier.fillMaxWidth().alpha(if (enabled || busy) 1f else 0.45f),
-                        icon = if (djActive && !busy) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                        filled = !djActive,
-                        shape = CircleShape,
-                        enabled = enabled,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(com.music.spotui.ui.immersive.components.ImmersiveActionButtonHeight)
+                                .alpha(if (mixEnabled) 1f else 0.45f)
+                                .clip(CircleShape)
+                                .background(Immersive.Raised)
+                                .immersiveClickable(
+                                    onClick = { Haptics.click(); vm.mixItUp(context) },
+                                    enabled = mixEnabled,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Album,
+                                contentDescription = stringResource(R.string.zeek_mix_it_up),
+                                tint = Immersive.Text,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        ImmersiveButton(
+                            text = label,
+                            onClick = { Haptics.click(); if (djActive) vm.stopDjMode() else vm.startDjMode(context) },
+                            modifier = Modifier.weight(1f).alpha(if (enabled || busy) 1f else 0.45f),
+                            icon = if (djActive && !busy) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                            filled = !djActive,
+                            shape = CircleShape,
+                            enabled = enabled,
+                        )
+                    }
                     if (busy) {
                         Spacer(Modifier.height(6.dp))
                         androidx.compose.material3.LinearProgressIndicator(
@@ -625,7 +653,7 @@ private fun NowPlayingHero(
     liked: Boolean,
     disliked: Boolean,
     onDislike: () -> Unit,
-    onMix: () -> Unit,
+    onSetMood: () -> Unit,
     onLike: () -> Unit,
 ) {
     val hasTrack = current.id.isNotBlank()
@@ -667,7 +695,7 @@ private fun NowPlayingHero(
         }
         Spacer(Modifier.height(16.dp))
         val canRate = djActive && hasTrack
-        val canMix = canRate && !loading
+        val canSetMood = !loading
         Row(horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
             ImmersiveCircleButton(
                 icon = Icons.Rounded.ThumbDown,
@@ -676,20 +704,28 @@ private fun NowPlayingHero(
                 modifier = Modifier.alpha(if (canRate) 1f else 0.4f),
                 tint = if (disliked) Immersive.Accent else Immersive.TextSecondary,
             )
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .alpha(if (canMix) 1f else 0.4f)
-                    .clip(CircleShape)
-                    .background(Immersive.Accent.copy(alpha = 0.18f))
-                    .immersiveClickable(onClick = { if (canMix) onMix() }, enabled = canMix),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.zeek_dj_logo),
-                    contentDescription = stringResource(R.string.zeek_mix_it_up),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(30.dp).clip(Immersive.CoverSmall),
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .alpha(if (canSetMood) 1f else 0.45f)
+                        .clip(CircleShape)
+                        .background(Immersive.Accent.copy(alpha = 0.18f))
+                        .immersiveClickable(onClick = { Haptics.click(); onSetMood() }, enabled = canSetMood),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.zeek_dj_logo),
+                        contentDescription = "Set the Mood",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(30.dp).clip(Immersive.CoverSmall),
+                    )
+                }
+                Text(
+                    text = "Set the Mood",
+                    style = Immersive.Caption,
+                    color = Immersive.TextSecondary,
+                    maxLines = 1,
                 )
             }
             ImmersiveCircleButton(
