@@ -108,7 +108,6 @@ fun LocalFilesScreen(navController: NavController) {
         if (selectedIds.any { it !in valid }) selectedIds = selectedIds.filterTo(HashSet()) { it in valid }
         if (valid.isEmpty() && selecting) exitSelection()
     }
-    BackHandler(enabled = selecting) { if (!deleteController.isDeleting()) exitSelection() }
     val deleteController = rememberLocalFileDeleteController(
         containerColor = tone(0xFF242424),
         titleColor = AppText,
@@ -123,6 +122,7 @@ fun LocalFilesScreen(navController: NavController) {
             if (selectedIds.isEmpty()) selecting = false
         }
     }
+    BackHandler(enabled = selecting) { if (!deleteController.isDeleting()) exitSelection() }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         granted = ok; askedOnce = true
     }

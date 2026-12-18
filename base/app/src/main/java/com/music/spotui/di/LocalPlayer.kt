@@ -2063,7 +2063,7 @@ object LocalPlayer {
                 p.prepare()
                 if (wasPlaying) p.play() else p.pause()
             }
-            updateSnapshot(current())
+            updateSnapshot(p)
         } else if (noFadeFor >= 0) {
             noFadeFor = (noFadeFor - droppedBefore).coerceAtLeast(-1)
         }
