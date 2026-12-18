@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Equalizer
@@ -498,11 +499,11 @@ fun ZeekScreen(navController: NavController) {
                         NowPlayingHeroCard(
                             current = current,
                             djActive = djActive,
-                            loading = loading,
+                            loading = loading || ZeekSetActions.building.value || ZeekSetActions.queuing.value,
                             liked = likedCurrent,
                             disliked = dislikedCurrent,
                             onDislike = { vm.rateCurrent(liked = false, context = context) },
-                            onMix = { vm.mixItUp(context) },
+                            onSetMood = { vm.setTheMood(context) },
                             onLike = { vm.rateCurrent(liked = true, context = context) },
                         )
                     }
@@ -517,6 +518,7 @@ fun ZeekScreen(navController: NavController) {
                         val queuing = ZeekSetActions.queuing.value
                         val busy = loading || building || queuing
                         val ctaEnabled = !busy && (djActive || current.id.isNotBlank())
+                        val mixEnabled = !busy && current.id.isNotBlank()
                         val busyText = when {
                             queuing -> "Updating queue…"
                             building -> "Building DJ set…"
@@ -531,59 +533,91 @@ fun ZeekScreen(navController: NavController) {
                             else -> Brush.horizontalGradient(listOf(Color(0xFF7B4DFF), DjAccent, Color(0xFFB56BFF)))
                         }
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .clip(ctaShape)
-                                .background(ctaBrush)
-                                .border(
-                                    width = if (djActive) 1.dp else 0.75.dp,
-                                    color = when {
-                                        busy -> DjAccentLight.copy(alpha = 0.45f)
-                                        !ctaEnabled -> Color.Transparent
-                                        djActive -> DjBorder
-                                        else -> Color.White.copy(alpha = 0.16f)
-                                    },
-                                    shape = ctaShape,
-                                )
-                                .clickable(enabled = ctaEnabled, role = Role.Button) {
-                                    Haptics.click()
-                                    if (djActive) vm.stopDjMode() else vm.startDjMode(context)
-                                },
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
                         ) {
-                            val contentTint = when {
-                                busy -> Color.White
-                                !ctaEnabled -> Color(0xFF6B6478)
-                                djActive -> DjText
-                                else -> Color.White
-                            }
-                            if (busy) {
-                                androidx.compose.material3.CircularProgressIndicator(
-                                    color = Color.White,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clip(CircleShape)
+                                    .background(if (mixEnabled) DjRaised else Color(0xFF1D1A24))
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (mixEnabled) DjBorder else Color.Transparent,
+                                        shape = CircleShape,
+                                    )
+                                    .alpha(if (mixEnabled) 1f else 0.5f)
+                                    .clickable(enabled = mixEnabled, role = Role.Button) {
+                                        Haptics.click()
+                                        vm.mixItUp(context)
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
                                 Icon(
-                                    if (djActive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                                    contentDescription = null,
-                                    tint = contentTint,
-                                    modifier = Modifier.size(21.dp),
+                                    imageVector = Icons.Rounded.Album,
+                                    contentDescription = "Mix It Up",
+                                    tint = if (mixEnabled) DjText else Color(0xFF6B6478),
+                                    modifier = Modifier.size(22.dp),
                                 )
                             }
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                when {
-                                    busy -> busyText
-                                    djActive -> "Turn Off DJ Mode"
-                                    else -> "Start DJ Mode"
-                                },
-                                color = contentTint,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.5.sp,
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(52.dp)
+                                    .clip(ctaShape)
+                                    .background(ctaBrush)
+                                    .border(
+                                        width = if (djActive) 1.dp else 0.75.dp,
+                                        color = when {
+                                            busy -> DjAccentLight.copy(alpha = 0.45f)
+                                            !ctaEnabled -> Color.Transparent
+                                            djActive -> DjBorder
+                                            else -> Color.White.copy(alpha = 0.16f)
+                                        },
+                                        shape = ctaShape,
+                                    )
+                                    .clickable(enabled = ctaEnabled, role = Role.Button) {
+                                        Haptics.click()
+                                        if (djActive) vm.stopDjMode() else vm.startDjMode(context)
+                                    },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                val contentTint = when {
+                                    busy -> Color.White
+                                    !ctaEnabled -> Color(0xFF6B6478)
+                                    djActive -> DjText
+                                    else -> Color.White
+                                }
+                                if (busy) {
+                                    androidx.compose.material3.CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                } else {
+                                    Icon(
+                                        if (djActive) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                        contentDescription = null,
+                                        tint = contentTint,
+                                        modifier = Modifier.size(21.dp),
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    when {
+                                        busy -> busyText
+                                        djActive -> "Stop DJ"
+                                        else -> "Start DJ"
+                                    },
+                                    color = contentTint,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                         when {
                             busy -> {
@@ -954,7 +988,7 @@ private fun NowPlayingHeroCard(
     liked: Boolean,
     disliked: Boolean,
     onDislike: () -> Unit,
-    onMix: () -> Unit,
+    onSetMood: () -> Unit,
     onLike: () -> Unit,
 ) {
     Box(
@@ -1063,13 +1097,13 @@ private fun NowPlayingHeroCard(
                     )
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    val mixEnabled = djActive && !loading && current.id.isNotBlank()
+                    val moodEnabled = !loading
                     Box(
                         modifier = Modifier
                             .size(62.dp)
                             .clip(CircleShape)
                             .background(
-                                if (mixEnabled) {
+                                if (moodEnabled) {
                                     Brush.linearGradient(listOf(Color(0xFF311F59), DjAccentSoft))
                                 } else {
                                     Brush.linearGradient(listOf(DjRaised, DjRaised))
@@ -1077,18 +1111,21 @@ private fun NowPlayingHeroCard(
                             )
                             .border(
                                 width = 1.75.dp,
-                                color = if (mixEnabled) DjAccent else DjBorder,
+                                color = if (moodEnabled) DjAccent else DjBorder,
                                 shape = CircleShape,
                             )
-                            .alpha(if (mixEnabled) 1f else 0.5f)
-                            .clickable(enabled = mixEnabled, role = Role.Button, onClick = onMix),
+                            .alpha(if (moodEnabled) 1f else 0.5f)
+                            .clickable(enabled = moodEnabled, role = Role.Button) {
+                                Haptics.click()
+                                onSetMood()
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
-                        ZeekLogo(Modifier.size(32.dp), contentDescription = "Mix It Up")
+                        ZeekLogo(Modifier.size(32.dp), contentDescription = "Set the Mood")
                     }
                     Text(
-                        "Mix It Up",
-                        color = if (mixEnabled) DjText else DjMuted,
+                        "Set the Mood",
+                        color = if (moodEnabled) DjText else DjMuted,
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.SemiBold,
                     )

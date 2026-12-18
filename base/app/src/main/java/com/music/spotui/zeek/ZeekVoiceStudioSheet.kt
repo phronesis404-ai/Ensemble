@@ -117,13 +117,14 @@ fun ZeekVoiceStudioSheet(
     val context = LocalContext.current
     val controller = remember {
         ZeekSpeechController.get(context) { gain ->
-            com.music.spotui.di.LocalPlayer.setVoiceDuckGain(gain)
+            com.music.spotui.di.SongPlayer.setVoiceDuckGain(gain)
         }
     }
 
     val enabled by controller.repository.enabled.collectAsState()
     val provider by controller.repository.provider.collectAsState()
     val autoFallbackOnline by controller.repository.autoFallbackOnline.collectAsState()
+    val voiceVolume by controller.repository.voiceVolume.collectAsState()
     val rate by controller.repository.rate.collectAsState()
     val pitch by controller.repository.pitch.collectAsState()
     val frequency by controller.repository.frequency.collectAsState()
@@ -222,11 +223,13 @@ fun ZeekVoiceStudioSheet(
                         fallbackFrom = status.fallbackFrom,
                         lastError = status.lastError,
                         style = style,
+                        voiceVolume = voiceVolume,
                         rate = rate,
                         pitch = pitch,
                         onHear = { controller.testActiveVoice(currentTrackTitle.ifBlank { "Midnight Drive" }) },
                         onStop = { controller.stop() },
                         onStyle = { controller.setStyle(it) },
+                        onVoiceVolume = { controller.setVoiceVolume(it) },
                         onRate = { controller.setRate(it) },
                         onPitch = { controller.setPitch(it) },
                     )
@@ -429,11 +432,13 @@ private fun ActiveVoiceCard(
     fallbackFrom: TtsProvider?,
     lastError: String?,
     style: VoiceStyle,
+    voiceVolume: Float,
     rate: Float,
     pitch: Float,
     onHear: () -> Unit,
     onStop: () -> Unit,
     onStyle: (VoiceStyle) -> Unit,
+    onVoiceVolume: (Float) -> Unit,
     onRate: (Float) -> Unit,
     onPitch: (Float) -> Unit,
 ) {
@@ -542,11 +547,19 @@ private fun ActiveVoiceCard(
 
         Spacer(Modifier.height(10.dp))
         SliderRow(
+            label = "Volume",
+            valueLabel = "${(voiceVolume * 100f).toInt()}%",
+            value = voiceVolume,
+            range = VoiceRepository.MIN_VOICE_VOLUME..VoiceRepository.MAX_VOICE_VOLUME,
+            labelWidth = 50.dp,
+            onChange = onVoiceVolume,
+        )
+        SliderRow(
             label = "Pace",
             valueLabel = String.format(Locale.US, "%.2f×", rate),
             value = rate,
             range = VoiceRepository.MIN_RATE..VoiceRepository.MAX_RATE,
-            labelWidth = 46.dp,
+            labelWidth = 50.dp,
             onChange = onRate,
         )
         SliderRow(
@@ -554,7 +567,7 @@ private fun ActiveVoiceCard(
             valueLabel = String.format(Locale.US, "%.2f×", pitch),
             value = pitch,
             range = VoiceRepository.MIN_PITCH..VoiceRepository.MAX_PITCH,
-            labelWidth = 46.dp,
+            labelWidth = 50.dp,
             onChange = onPitch,
         )
     }

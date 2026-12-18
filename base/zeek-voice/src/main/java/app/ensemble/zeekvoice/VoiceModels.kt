@@ -83,6 +83,7 @@ enum class CommentaryFrequency(
 }
 
 enum class CommentaryTrigger {
+    SESSION_START,
     TRACK_START,
     VIBE_SHIFT,
     QUEUE_CHANGE,

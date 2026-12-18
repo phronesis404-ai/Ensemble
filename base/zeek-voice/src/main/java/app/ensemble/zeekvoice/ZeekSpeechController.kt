@@ -52,6 +52,7 @@ class ZeekSpeechController private constructor(
         context = appContext,
         duckCallback = { gain -> duckHandler(gain) },
         shouldRequestAudioFocus = { focusPredicate() },
+        volumeProvider = { repository.voiceVolume.value },
     )
 
     @Volatile
@@ -197,6 +198,10 @@ class ZeekSpeechController private constructor(
 
     fun setRate(value: Float) = repository.setRate(value)
     fun setPitch(value: Float) = repository.setPitch(value)
+    fun setVoiceVolume(value: Float) {
+        repository.setVoiceVolume(value)
+        audioOutput.setVolume(repository.voiceVolume.value)
+    }
     fun setFrequency(value: CommentaryFrequency) = repository.setFrequency(value)
     fun setStyle(value: VoiceStyle) = repository.setStyle(value)
 
@@ -408,13 +413,24 @@ class ZeekSpeechController private constructor(
                     )
                 }
 
+                val sizeBytes = artifact.file.length()
                 val playback = audioOutput.playAudioFile(artifact.file, artifact.format)
+                val errorDetail = playback.exceptionOrNull()?.let { err ->
+                    val ct = artifact.contentType?.let { ", $it" }.orEmpty()
+                    val detail = "${err.message ?: "Audio playback failed."} [${usedProvider.shortLabel}, ${artifact.format}, ${sizeBytes}B$ct]"
+                    runCatching { android.util.Log.w("ZeekVoice", detail, err) }
+                    detail
+                }
+                if (playback.isFailure) {
+                    audioCache.evict(artifact.file)
+                    _cacheBytes.value = audioCache.sizeBytes()
+                }
                 if (seq == requestSeq.get()) {
                     _status.update {
                         it.copy(
                             synthesizing = false,
                             speaking = false,
-                            lastError = playback.exceptionOrNull()?.message,
+                            lastError = errorDetail,
                         )
                     }
                 }

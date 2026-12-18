@@ -58,6 +58,11 @@ object LocalMusic {
 
     @Volatile private var cache: List<LocalTrack>? = null
 
+    /** Drops the in-memory MediaStore cache so the next [tracks] call re-queries the device. */
+    fun invalidateCache() {
+        cache = null
+    }
+
     /** The tracks shown in Local Files: all of them but those of the folders left out ([LocalFolders]). */
     suspend fun tracks(context: Context, refresh: Boolean = false): List<LocalTrack> {
         val all = allTracks(context, refresh)

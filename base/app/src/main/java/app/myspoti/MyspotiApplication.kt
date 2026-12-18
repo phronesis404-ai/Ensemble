@@ -37,7 +37,7 @@ class MyspotiApplication : Application() {
         com.music.spotui.zeek.ZeekTimeAware.init(this)
         com.music.spotui.zeek.AppLaunchBridge.registerShortcuts(this)
         app.ensemble.zeekvoice.ZeekSpeechController.get(this) { gain ->
-            com.music.spotui.di.LocalPlayer.setVoiceDuckGain(gain)
+            com.music.spotui.di.SongPlayer.setVoiceDuckGain(gain)
         }.setShouldRequestAudioFocus {
             !(com.music.spotui.di.LocalPlayer.active.value && com.music.spotui.di.LocalPlayer.playWhenReady())
         }

@@ -3492,6 +3492,7 @@ object SongPlayer {
 
     /** Set the volume of the device that plays (volume keys, system slider, the player's volume bar). */
     fun setRemoteVolume(volume: Int) {
+        synchronized(webVoiceDuckLock) { webVoiceDuckSaved = null }
         _remoteVolume.intValue = volume.coerceIn(0, 100)
         remoteVolumeOf = _activeDevice.value?.id
         volumeHoldUntil = SystemClock.elapsedRealtime() + 1500
@@ -3504,6 +3505,61 @@ object SongPlayer {
         }
         volumeToSend.value = remoteVolume
         PlaybackService.setPlaybackDevice(_activeDevice.value != null, remoteVolume)
+    }
+
+    @Volatile private var webVoiceDuckSaved: Double? = null
+    @Volatile private var webVoiceDuckJob: kotlinx.coroutines.Job? = null
+    private val webVoiceDuckLock = Any()
+
+    /**
+     * Ducks whichever local music output is active while Zeek speaks — [LocalPlayer] directly,
+     * and the Spotify Web Player (when playing locally on this device, not Cast/Connect/ads) on
+     * duck enter/exit so voice stays audible even when OS transient ducking is weak.
+     */
+    fun setVoiceDuckGain(gain: Float) {
+        val clamped = gain.coerceIn(0f, 1f)
+        LocalPlayer.setVoiceDuckGain(clamped)
+        if (clamped < 0.99f) {
+            if (LocalPlayer.active.value || _activeDevice.value != null ||
+                com.music.spotui.cast.CastPlayback.active || adState.value || !isPlaying()
+            ) return
+            val shouldStart = synchronized(webVoiceDuckLock) {
+                if (webVoiceDuckSaved != null) false else {
+                    webVoiceDuckSaved = -1.0
+                    true
+                }
+            }
+            if (!shouldStart) return
+            webVoiceDuckJob?.cancel()
+            webVoiceDuckJob = scope.launch {
+                val live = runCatching { api.player.volume() }.getOrNull()
+                    ?.takeIf { it in 0.0..1.0 }
+                    ?: (remoteVolume.coerceIn(0, 100) / 100.0)
+                val target = (live * app.ensemble.zeekvoice.VoiceAudioOutput.DUCK_LEVEL).coerceIn(0.05, 1.0)
+                val shouldApply = synchronized(webVoiceDuckLock) {
+                    if (webVoiceDuckSaved == -1.0) {
+                        if (live > 0.06 && !adState.value) {
+                            webVoiceDuckSaved = live
+                            true
+                        } else {
+                            webVoiceDuckSaved = null
+                            false
+                        }
+                    } else false
+                }
+                if (shouldApply) runCatching { api.player.setVolume(target) }
+            }
+        } else {
+            val saved = synchronized(webVoiceDuckLock) {
+                webVoiceDuckSaved.also { webVoiceDuckSaved = null }
+            } ?: return
+            webVoiceDuckJob?.cancel()
+            if (saved > 0.0 && !adState.value) {
+                webVoiceDuckJob = scope.launch(kotlinx.coroutines.NonCancellable) {
+                    runCatching { api.player.setVolume(saved) }
+                }
+            }
+        }
     }
 
     // ── Sleep timer ──
@@ -3830,6 +3886,19 @@ object SongPlayer {
     /** "Clear queue": drops the tracks the user queued (not the context's next ones). */
     fun clearQueue() {
         if (LocalPlayer.active.value) { LocalPlayer.clearQueued(); return }
+        _queue.value = _queue.value.copy(queued = emptyList())
+        command { api.player.clearQueue() }
+    }
+
+    /**
+     * Drops user-queued tracks across both [LocalPlayer] and Spotify (and prevents the immediately
+     * following [LocalPlayer.play] from re-adopting stale remote queue entries). Used when an album
+     * or playlist's main PLAY button starts a fresh playback session.
+     */
+    fun clearAllQueued() {
+        LocalPlayer.suppressNextRemoteQueue()
+        LocalPlayer.clearQueued()
+        MixedPlaylistQueue.clear()
         _queue.value = _queue.value.copy(queued = emptyList())
         command { api.player.clearQueue() }
     }

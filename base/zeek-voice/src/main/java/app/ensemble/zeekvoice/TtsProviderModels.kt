@@ -198,6 +198,7 @@ data class TtsAudioFile(
     val format: String,
     val provider: TtsProvider,
     val fromCache: Boolean = false,
+    val contentType: String? = null,
 )
 
 /** Typed provider error preserving HTTP status, rate-limit Retry-After, and Éist error codes. */
@@ -217,6 +218,9 @@ interface RemoteTtsProvider {
     val provider: TtsProvider
     val isConfigured: Boolean
     val outputExtension: String
+
+    /** Effective file extension for [request], accounting for per-request overrides (e.g. previews). */
+    fun outputExtensionFor(request: TtsSynthesisRequest): String = outputExtension
 
     fun cacheKeyFor(request: TtsSynthesisRequest): String
     suspend fun synthesizeToFile(request: TtsSynthesisRequest, targetFile: File): Result<TtsAudioFile>

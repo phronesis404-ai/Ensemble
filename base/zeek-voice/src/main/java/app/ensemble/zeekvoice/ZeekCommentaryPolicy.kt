@@ -10,9 +10,11 @@ import java.util.ArrayDeque
 class ZeekCommentaryPolicy(
     private val recentHistorySize: Int = 12,
     private val interactionSuppressMs: Long = 8_000L,
+    private val sessionStartCooldownMs: Long = 20_000L,
 ) {
     private val recentTemplateIds = ArrayDeque<String>(recentHistorySize)
     private var lastSpokeAtMs: Long = 0L
+    private var lastSessionStartAtMs: Long = 0L
     private var tracksSinceLastIntro: Int = 0
     private var seedCounter: Int = 0
 
@@ -26,17 +28,27 @@ class ZeekCommentaryPolicy(
             return pickLine(context, style)?.second?.let(::formatForSpeech)
         }
         if (frequency == CommentaryFrequency.OFF) return null
-        if (context.isPaused || context.isSeeking || context.isUserInteracting) return null
+        if (context.isPaused || context.isSeeking) return null
 
-        // Never narrate likes, dislikes, or UI/queue/vibe clicks — Zeek stays quiet while steering.
+        // SESSION_START fires right after the user taps Start DJ, so it bypasses interaction suppression
+        // and the previous-session minGapMs, using only a short guard against rapid toggle spam.
+        val isSessionStart = context.trigger == CommentaryTrigger.SESSION_START
+        if (!isSessionStart && context.isUserInteracting) return null
+
+        // Never narrate likes, dislikes, or routine queue/discovery churn.
         if (context.trigger == CommentaryTrigger.TRACK_LIKED ||
             context.trigger == CommentaryTrigger.TRACK_DISLIKED
         ) return null
         if ((context.trigger == CommentaryTrigger.QUEUE_CHANGE ||
-                context.trigger == CommentaryTrigger.VIBE_SHIFT ||
                 context.trigger == CommentaryTrigger.DISCOVERY) &&
             !frequency.allowQueueChange
         ) return null
+
+        if (isSessionStart) {
+            if (lastSessionStartAtMs > 0L && (context.nowMs - lastSessionStartAtMs) < sessionStartCooldownMs) {
+                return null
+            }
+        }
 
         if (context.trigger == CommentaryTrigger.TRACK_START) {
             tracksSinceLastIntro++
@@ -45,7 +57,7 @@ class ZeekCommentaryPolicy(
             if (tracksSinceLastIntro < minSongs) return null
         }
 
-        val bypassGap = context.trigger == CommentaryTrigger.SLEEP_WIND_DOWN
+        val bypassGap = context.trigger == CommentaryTrigger.SLEEP_WIND_DOWN || isSessionStart
         if (!bypassGap && lastSpokeAtMs > 0L && (context.nowMs - lastSpokeAtMs) < frequency.minGapMs) {
             return null
         }
@@ -55,7 +67,13 @@ class ZeekCommentaryPolicy(
         if (line.isBlank()) return null
 
         lastSpokeAtMs = context.nowMs
-        if (context.trigger == CommentaryTrigger.TRACK_START) {
+        if (isSessionStart) {
+            lastSessionStartAtMs = context.nowMs
+            tracksSinceLastIntro = 0
+        } else if (context.trigger == CommentaryTrigger.TRACK_START ||
+            context.trigger == CommentaryTrigger.STYLE_SHIFT ||
+            context.trigger == CommentaryTrigger.VIBE_SHIFT
+        ) {
             tracksSinceLastIntro = 0
         }
         rememberTemplate(picked.first)
@@ -69,6 +87,7 @@ class ZeekCommentaryPolicy(
     fun reset() {
         recentTemplateIds.clear()
         lastSpokeAtMs = 0L
+        lastSessionStartAtMs = 0L
         tracksSinceLastIntro = 0
     }
 
@@ -81,22 +100,48 @@ class ZeekCommentaryPolicy(
         val prevBpm = ctx.previousBpm
 
         val candidates: List<Pair<String, String>> = when (ctx.trigger) {
+            CommentaryTrigger.SESSION_START -> when (style) {
+                VoiceStyle.NEUTRAL -> buildList {
+                    if (title.isNotBlank()) {
+                        add("n_sess_0" to "Starting a $vibe set from $title.")
+                        add("n_sess_1" to "Building the queue around $title, staying in $vibe.")
+                    }
+                    add("n_sess_2" to "Zeek is on. Keeping the mix set to $vibe.")
+                    add("n_sess_3" to "Queueing up a $vibe session for you.")
+                }
+                VoiceStyle.ENERGETIC -> buildList {
+                    if (title.isNotBlank()) {
+                        add("e_sess_0" to "Alright, we're live in $vibe, starting off with $title!")
+                        add("e_sess_1" to "Let's get this $vibe run moving from $title!")
+                    }
+                    add("e_sess_2" to "Zeek is on deck — jumping straight into $vibe!")
+                    add("e_sess_3" to "Dialed into $vibe. Let's keep the momentum up!")
+                }
+                VoiceStyle.BALANCED -> buildList {
+                    if (title.isNotBlank()) {
+                        add("b_sess_0" to "Hey, I've got the queue. Building a $vibe set from $title.")
+                        add("b_sess_1" to "Taking it from $title — easing right into $vibe.")
+                    }
+                    add("b_sess_2" to "I've got it from here. Setting things up for $vibe.")
+                    add("b_sess_3" to "Queue's lined up for $vibe. Let's settle in.")
+                }
+            }
             CommentaryTrigger.TEST_PREVIEW -> when (style) {
                 VoiceStyle.NEUTRAL -> listOf(
                     "neutral_test_0" to if (title.isNotBlank()) "This is Zeek. Currently playing $title. Keeping the session calm and steady."
-                    else "This is Zeek. Put something on and I will keep the mix steady.",
+                    else "This is Zeek. Put something on and I'll keep the mix steady.",
                     "neutral_test_1" to "Steady pacing active. Ready whenever you want to adjust the mood.",
                 )
                 VoiceStyle.ENERGETIC -> listOf(
-                    "energetic_test_0" to if (title.isNotBlank()) "Yo, it's Zeek! Locked into $title — let's turn the energy up and keep this set rolling!"
-                    else "Yo, it's Zeek! Drop a track and let's turn this session all the way up!",
-                    "energetic_test_1" to "Big vibe ahead! Just say the word and we're flipping the energy!",
+                    "energetic_test_0" to if (title.isNotBlank()) "Hey, it's Zeek! Spinning $title right now — ready to pick the pace up!"
+                    else "Hey, it's Zeek! Drop a track and let's get a session moving!",
+                    "energetic_test_1" to "Ready when you are — say the word and we'll raise the tempo!",
                 )
                 VoiceStyle.BALANCED -> listOf(
-                    "balanced_test_0" to if (title.isNotBlank()) "Hey, I'm Zeek. You're locked into $title. Let's keep the room moving."
+                    "balanced_test_0" to if (title.isNotBlank()) "Hey, I'm Zeek. You're listening to $title. Let's keep the flow going."
                     else "Hey, I'm Zeek. Put something on and I'll build the flow from here.",
                     "balanced_test_1" to "Sounds good on my end. Ready when you want to switch the vibe.",
-                    "balanced_test_2" to "Okay, we're switching things up. This next one has a little more energy.",
+                    "balanced_test_2" to "Switching things up a little — this next one has a bit more lift.",
                 )
             }
             CommentaryTrigger.TRACK_START -> buildList {
@@ -104,36 +149,36 @@ class ZeekCommentaryPolicy(
                     when (style) {
                         VoiceStyle.NEUTRAL -> {
                             add("n_start_0" to "Now playing $title by $artist.")
-                            add("n_start_1" to "Up next is $title from $artist.")
+                            add("n_start_1" to "Up next, $title from $artist.")
                             add("n_start_2" to "Moving into $title by $artist.")
                             add("n_start_3" to "Next in the set: $title, $artist.")
                         }
                         VoiceStyle.ENERGETIC -> {
-                            add("e_start_0" to "Here we go! $title by $artist — let this one hit!")
-                            add("e_start_1" to "Don't sleep on this one: $title from $artist!")
-                            add("e_start_2" to "Turning it over to $artist — $title right now!")
-                            add("e_start_3" to "Keep your volume right there for $title by $artist!")
+                            add("e_start_0" to "Here we go — $title by $artist!")
+                            add("e_start_1" to "Bringing in $artist with $title right now!")
+                            add("e_start_2" to "Next up, $title by $artist. Keep it rolling!")
+                            add("e_start_3" to "Straight into $title from $artist!")
                         }
                         VoiceStyle.BALANCED -> {
-                            add("b_start_0" to "Dropping into $title by $artist. Let this one breathe.")
-                            add("b_start_1" to "Here's $title from $artist. Feels right in the pocket.")
-                            add("b_start_2" to "Letting $title by $artist carry the room for a bit.")
-                            add("b_start_3" to "Sliding straight into $title by $artist.")
-                            add("b_start_4" to "Up next, $artist with $title — matches this run nicely.")
+                            add("b_start_0" to "Here's $title by $artist.")
+                            add("b_start_1" to "$artist with $title, right in the pocket.")
+                            add("b_start_2" to "Letting $title by $artist take it for a bit.")
+                            add("b_start_3" to "Moving right into $title from $artist.")
+                            add("b_start_4" to "Up next, $artist — $title.")
                         }
                     }
                     if (bpm != null && prevBpm != null && bpm - prevBpm >= 8) {
                         add(
-                            "bpm_up" to if (style == VoiceStyle.ENERGETIC) "Bringing the tempo up! $title by $artist at $bpm beats a minute!"
-                            else "Stepping it up into $title by $artist, right around $bpm beats a minute.",
+                            "bpm_up" to if (style == VoiceStyle.ENERGETIC) "Lifting the tempo for $title by $artist, around $bpm beats a minute!"
+                            else "Stepping the tempo up into $title by $artist, around $bpm beats a minute.",
                         )
                     } else if (bpm != null && prevBpm != null && prevBpm - bpm >= 8) {
-                        add("bpm_down" to "Pulling the tempo back a notch for $title by $artist.")
+                        add("bpm_down" to "Easing the tempo back a notch for $title by $artist.")
                     } else if (bpm != null) {
-                        add("bpm_hold" to "Holding the groove around $bpm beats a minute with $title.")
+                        add("bpm_hold" to "Holding around $bpm beats a minute with $title.")
                     }
                 } else {
-                    add("start_generic_0" to if (style == VoiceStyle.ENERGETIC) "Let's roll into this next one!" else "Let's ride with this next one.")
+                    add("start_generic_0" to if (style == VoiceStyle.ENERGETIC) "Rolling into the next one!" else "Moving into the next track.")
                 }
             }
             CommentaryTrigger.VIBE_SHIFT -> buildList {
@@ -141,16 +186,23 @@ class ZeekCommentaryPolicy(
                     add(
                         "vibe_from" to when (style) {
                             VoiceStyle.NEUTRAL -> "Moving from $prevVibe to $vibe."
-                            VoiceStyle.ENERGETIC -> "Flipping the switch from $prevVibe straight into $vibe!"
-                            VoiceStyle.BALANCED -> "Okay, shifting from $prevVibe into $vibe. Watch how this feels."
+                            VoiceStyle.ENERGETIC -> "Shifting gears from $prevVibe into $vibe!"
+                            VoiceStyle.BALANCED -> "Shifting from $prevVibe over to $vibe."
                         },
                     )
                 }
                 add(
                     "vibe_to" to when (style) {
                         VoiceStyle.NEUTRAL -> "Switched to $vibe. Next tracks updated."
-                        VoiceStyle.ENERGETIC -> "Yes! Locking into $vibe — fresh heat loaded up next!"
-                        VoiceStyle.BALANCED -> "Alright, dialing into $vibe now. I've refreshed the next lane for you."
+                        VoiceStyle.ENERGETIC -> "Dialed into $vibe — new picks coming up next!"
+                        VoiceStyle.BALANCED -> "Dialing into $vibe now. The next few tracks are updated."
+                    },
+                )
+                add(
+                    "vibe_to_1" to when (style) {
+                        VoiceStyle.NEUTRAL -> "Queue adjusted for $vibe."
+                        VoiceStyle.ENERGETIC -> "Turning the set toward $vibe!"
+                        VoiceStyle.BALANCED -> "Stepping the queue into $vibe from here."
                     },
                 )
             }
@@ -159,8 +211,8 @@ class ZeekCommentaryPolicy(
                     add(
                         "q_count" to when (style) {
                             VoiceStyle.NEUTRAL -> "Queued the next ${ctx.queueCount} tracks."
-                            VoiceStyle.ENERGETIC -> "Boom! Loaded ${ctx.queueCount} fresh picks right into the queue!"
-                            VoiceStyle.BALANCED -> "Just lined up the next ${ctx.queueCount} picks to match where we're headed."
+                            VoiceStyle.ENERGETIC -> "Loaded ${ctx.queueCount} fresh picks right into the queue!"
+                            VoiceStyle.BALANCED -> "Lined up the next ${ctx.queueCount} picks to match where we're headed."
                         },
                     )
                 }
@@ -204,9 +256,21 @@ class ZeekCommentaryPolicy(
                 }
             }
             CommentaryTrigger.STYLE_SHIFT -> buildList {
-                val label = ctx.styleLabel.ifBlank { "a new groove" }
-                add("style_0" to "Okay, we're switching things up toward $label.")
-                add("style_1" to "Opening up a slightly different lane now: $label.")
+                val label = ctx.styleLabel.ifBlank { "a new pace" }
+                when (style) {
+                    VoiceStyle.NEUTRAL -> {
+                        add("n_style_0" to if (title.isNotBlank()) "Moving toward $label with $title." else "Moving toward $label.")
+                        add("n_style_1" to "Shifting the set toward $label.")
+                    }
+                    VoiceStyle.ENERGETIC -> {
+                        add("e_style_0" to if (title.isNotBlank()) "Switching it up toward $label with $title!" else "Switching it up toward $label!")
+                        add("e_style_1" to "Taking a turn into $label next!")
+                    }
+                    VoiceStyle.BALANCED -> {
+                        add("b_style_0" to if (title.isNotBlank()) "Turning toward $label here with $title." else "Turning toward $label from here.")
+                        add("b_style_1" to "Taking a slightly different turn into $label.")
+                    }
+                }
             }
             CommentaryTrigger.SLEEP_WIND_DOWN -> buildList {
                 if (ctx.sleepMinutes > 0) {

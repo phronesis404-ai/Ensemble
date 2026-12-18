@@ -4,6 +4,7 @@ package app.ensemble.zeekvoice
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -179,6 +180,121 @@ class TtsProvidersTest {
         assertEquals(42.5, usage.usedSeconds, 0.01)
         assertEquals(557.5, usage.leftSeconds, 0.01)
         assertEquals(600.0, usage.limitSeconds, 0.01)
+    }
+
+    @Test
+    fun eistRejectsNonAudioAndValidatesMagicBytes() {
+        // Test JSON-on-200 rejection, text/html rejection, magic-byte validation, override extension,
+        // and permissive Accept header via an in-memory OkHttp interceptor.
+        val dir = Files.createTempDirectory("zeek-eist-test").toFile()
+        try {
+            var seenAccept: String? = null
+            var respContentType = "application/json; charset=utf-8"
+            var respBody = """{"error":{"message":"Quota exceeded","code":"daily_limit_reached"}}""".toByteArray()
+            val mockClient = okhttp3.OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    seenAccept = chain.request().header("Accept")
+                    okhttp3.Response.Builder()
+                        .request(chain.request())
+                        .protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .header("Content-Type", respContentType)
+                        .body(respBody.toResponseBody(null))
+                        .build()
+                }
+                .build()
+            val savedMp3 = EistTtsSettings(apiKey = "eist_test", voice = "am_michael", format = EistAudioFormat.MP3)
+            val provider = EistTtsProvider(settingsProvider = { savedMp3 }, client = mockClient)
+
+            // 1. JSON error returned with HTTP 200 is rejected and not kept on disk.
+            val jsonOut = File(dir, "json200.mp3")
+            val jsonRes = kotlinx.coroutines.runBlocking {
+                provider.synthesizeToFile(TtsSynthesisRequest("Hello"), jsonOut)
+            }
+            assertTrue(jsonRes.isFailure)
+            assertFalse(jsonOut.exists())
+            assertEquals("audio/*, */*;q=0.1", seenAccept)
+
+            // 2. HTML returned with HTTP 200 on a fresh provider (not rate-limited by daily_limit_reached).
+            val provider2 = EistTtsProvider(settingsProvider = { savedMp3 }, client = mockClient)
+            respContentType = "text/html"
+            respBody = "<html>oops</html>".toByteArray()
+            val htmlRes = kotlinx.coroutines.runBlocking {
+                provider2.synthesizeToFile(TtsSynthesisRequest("Hello"), File(dir, "html200.mp3"))
+            }
+            assertTrue(htmlRes.isFailure)
+            assertEquals("unexpected_content_type", (htmlRes.exceptionOrNull() as? TtsProviderException)?.errorCode)
+
+            // 3. Magic-byte mismatch (random bytes when MP3 requested) is rejected.
+            respContentType = "audio/mpeg"
+            respBody = "not-an-mp3-header".toByteArray()
+            val badMp3 = kotlinx.coroutines.runBlocking {
+                provider2.synthesizeToFile(TtsSynthesisRequest("Hello"), File(dir, "bad.mp3"))
+            }
+            assertTrue(badMp3.isFailure)
+            assertEquals("invalid_audio_header", (badMp3.exceptionOrNull() as? TtsProviderException)?.errorCode)
+
+            // 4. Override format resolution (saved MP3, overridden PCM) routes to .pcm instead of .mp3.
+            val pcmOverride = savedMp3.copy(format = EistAudioFormat.PCM)
+            assertEquals("pcm", provider2.outputExtensionFor(TtsSynthesisRequest("Hi", eistSettingsOverride = pcmOverride)))
+            assertEquals("mp3", provider2.outputExtensionFor(TtsSynthesisRequest("Hi")))
+            respContentType = "audio/pcm"
+            respBody = ByteArray(16) { it.toByte() }
+            val cache = TtsAudioCache(File(dir, "cache"))
+            val routed = kotlinx.coroutines.runBlocking {
+                TtsProviderRouter.synthesizeOnline(
+                    selected = TtsProvider.EIST_TTS,
+                    autoFallbackOnline = false,
+                    providers = mapOf(TtsProvider.EIST_TTS to provider2),
+                    request = TtsSynthesisRequest("Hi", eistSettingsOverride = pcmOverride),
+                    cache = cache,
+                )
+            }
+            assertNotNull(routed.artifact)
+            assertEquals("pcm", routed.artifact!!.format)
+            assertTrue(routed.artifact!!.file.name.endsWith(".pcm"))
+
+            // 5. Streamed WAV header with 0xFFFFFFFF sizes is patched to actual file length.
+            val wavFile = File(dir, "streamed.wav")
+            val pcmPayload = ByteArray(32) { 0x11 }
+            val wav = ByteArray(44 + pcmPayload.size)
+            System.arraycopy("RIFF".toByteArray(), 0, wav, 0, 4)
+            wav[4] = 0xFF.toByte(); wav[5] = 0xFF.toByte(); wav[6] = 0xFF.toByte(); wav[7] = 0xFF.toByte()
+            System.arraycopy("WAVEfmt ".toByteArray(), 0, wav, 8, 8)
+            wav[16] = 16 // PCM fmt chunk size
+            wav[20] = 1  // PCM
+            wav[22] = 1  // mono
+            System.arraycopy("data".toByteArray(), 0, wav, 36, 4)
+            wav[40] = 0; wav[41] = 0; wav[42] = 0; wav[43] = 0
+            System.arraycopy(pcmPayload, 0, wav, 44, pcmPayload.size)
+            wavFile.writeBytes(wav)
+            assertTrue(EistTtsProvider.patchStreamedWavHeader(wavFile))
+            val patched = wavFile.readBytes()
+            val riffSize = (patched[4].toInt() and 0xFF) or ((patched[5].toInt() and 0xFF) shl 8)
+            val dataSize = (patched[40].toInt() and 0xFF) or ((patched[41].toInt() and 0xFF) shl 8)
+            assertEquals(wav.size - 8, riffSize)
+            assertEquals(pcmPayload.size, dataSize)
+            assertFalse("Already-valid WAV header should not be modified", EistTtsProvider.patchStreamedWavHeader(wavFile))
+
+            // 6. Cache rejects silent format mismatch and evicts poisoned files cleanly.
+            val mismatch = kotlinx.coroutines.runBlocking {
+                cache.getOrSynthesize(TtsProvider.EIST_TTS, "mismatch", "mp3") { f ->
+                    f.writeBytes(byteArrayOf(1, 2, 3, 4))
+                    Result.success(TtsAudioFile(f, "pcm", TtsProvider.EIST_TTS))
+                }
+            }
+            assertTrue(mismatch.isFailure)
+            assertEquals("format_mismatch", (mismatch.exceptionOrNull() as? TtsProviderException)?.errorCode)
+            val outside = File(dir, "outside.mp3").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            assertFalse(cache.evict(outside))
+            assertTrue(outside.exists())
+            assertTrue(cache.evict(routed.artifact!!.file))
+            assertFalse(routed.artifact!!.file.exists())
+            assertEquals(0L, cache.sizeBytes())
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test

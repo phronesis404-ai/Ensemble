@@ -35,6 +35,7 @@ class VoiceAudioOutput(
     context: Context,
     private val duckCallback: (Float) -> Unit = {},
     private val shouldRequestAudioFocus: () -> Boolean = { true },
+    private val volumeProvider: () -> Float = { 1.0f },
 ) {
     private val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -42,7 +43,22 @@ class VoiceAudioOutput(
     @Volatile private var activeTrack: AudioTrack? = null
     private val activeMediaPlayer = AtomicReference<MediaPlayer?>(null)
     @Volatile private var stopRequested = false
+    @Volatile private var liveVolumeOverride: Float? = null
     private val focusHeld = AtomicBoolean(false)
+
+    /** Updates playback volume live (`0f..1f`) on whichever speech player is currently active. */
+    fun setVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        liveVolumeOverride = clamped
+        runCatching { activeTrack?.setVolume(clamped) }
+        val mp = activeMediaPlayer.get()
+        if (mp != null) {
+            runOnMain { runCatching { mp.setVolume(clamped, clamped) } }
+        }
+    }
+
+    private fun currentVolume(): Float =
+        (liveVolumeOverride ?: runCatching { volumeProvider() }.getOrDefault(1.0f)).coerceIn(0f, 1f)
 
     // USAGE_MEDIA keeps device EQ active instead of dropping it like navigation guidance streams can.
     private val speechAttributes = AudioAttributes.Builder()
@@ -65,6 +81,7 @@ class VoiceAudioOutput(
             return@withLock Result.failure(IllegalArgumentException("Audio file is missing or empty."))
         }
         stopRequested = false
+        liveVolumeOverride = null
         val requestedFocus = requestFocusIfNeeded()
         var cancelled = false
         try {
@@ -113,13 +130,19 @@ class VoiceAudioOutput(
                 }
 
                 player.setAudioAttributes(speechAttributes)
+                val initialVol = currentVolume()
+                player.setVolume(initialVol, initialVol)
                 player.setOnPreparedListener { mp ->
                     if (stopRequested || !cont.isActive) {
                         cleanup()
                         if (cont.isActive) cont.resume(Result.success(Unit))
                         return@setOnPreparedListener
                     }
-                    runCatching { mp.start() }.onFailure { err ->
+                    runCatching {
+                        val v = currentVolume()
+                        mp.setVolume(v, v)
+                        mp.start()
+                    }.onFailure { err ->
                         cleanup()
                         if (cont.isActive) cont.resume(Result.failure(err))
                     }
@@ -140,7 +163,9 @@ class VoiceAudioOutput(
                     cleanup()
                 }
                 try {
-                    player.setDataSource(file.absolutePath)
+                    FileInputStream(file).use { input ->
+                        player.setDataSource(input.fd)
+                    }
                     player.prepareAsync()
                 } catch (t: Throwable) {
                     cleanup()
@@ -171,6 +196,7 @@ class VoiceAudioOutput(
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
             activeTrack = track
+            track.setVolume(currentVolume())
             track.play()
             FileInputStream(file).use { input ->
                 val buf = ByteArray(8192)
