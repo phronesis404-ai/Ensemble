@@ -505,6 +505,7 @@ class ContextViewModel(
             val whole = if (p.complete) p else wholeList(page) ?: p
             // Turned off while the list loaded.
             if (SmartShuffle.on.value != p.uri) return@launch
+            SongPlayer.stopAutoModes()
             SmartShuffle.start(whole, first)
         }
     }
@@ -520,17 +521,21 @@ class ContextViewModel(
         val app = Graph.app
         val store = com.music.spotui.data.offline.OfflineStore
         val limited = com.music.spotui.data.DataSaver.active || !store.isOnline(app)
+        with(com.music.spotui.data.local.LocalFileMatch) {
+            if (song.isUnmatchedLocal) {
+                val sorted = sort.apply(p.tracks)
+                val after = sorted.drop(sorted.indexOfFirst { it.id == song.id && it.rowUid == song.rowUid } + 1)
+                val next = (after + sorted).firstOrNull { !it.isUnmatchedLocal } ?: return
+                return play(p, next, sort, forceOrder)
+            }
+        }
+        SongPlayer.stopAutoModes()
         if (!limited && SongPlayer.activeDevice.value != null && !com.music.spotui.data.local.LocalFileMatch.run { song.isDeviceFile || song.isUnmatchedLocal }) {
             playOnSpotify(p, song, sort, forceOrder)
             return
         }
         with(com.music.spotui.data.local.LocalFileMatch) {
             val sorted = sort.apply(p.tracks)
-            if (song.isUnmatchedLocal) {
-                val after = sorted.drop(sorted.indexOfFirst { it.id == song.id && it.rowUid == song.rowUid } + 1)
-                val next = (after + sorted).firstOrNull { !it.isUnmatchedLocal } ?: return
-                return play(p, next, sort, forceOrder)
-            }
             if (!limited && !com.music.spotui.extensions.Extensions.hasAudioSource() && com.music.spotui.di.MixedPlaylistQueue.isMixed(sorted)) {
                 com.music.spotui.di.MixedPlaylistQueue.start(sorted, song, state.shuffle.value, p.name, p.uri)
                 return
@@ -1216,7 +1221,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                                     when {
                                         selectedGenre != null && playedGenre != selectedGenre && playTracks.isNotEmpty() -> playGenreSong(if (shuffle) playTracks.random() else sort.apply(playTracks).first())
                                         isThisContext && playing -> SongPlayer.pause()
-                                        isThisContext -> SongPlayer.play()
+                                        isThisContext -> { SongPlayer.stopAutoModes(); SongPlayer.play() }
                                         playTracks.isNotEmpty() && SmartShuffle.on.value == p.uri -> vm.playSmart(p, null)
                                         playTracks.isNotEmpty() -> playGenreSong(if (shuffle) playTracks.random() else sort.apply(playTracks).first())
                                     }

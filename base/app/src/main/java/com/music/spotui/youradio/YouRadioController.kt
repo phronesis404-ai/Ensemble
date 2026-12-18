@@ -55,7 +55,7 @@ object YouRadioController {
         val lastUpdatedMs: Long = 0L,
     )
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val queueLock = Mutex()
     private val persistLock = Any()
     private val queueManager = RadioQueueManager()
@@ -296,19 +296,20 @@ object YouRadioController {
         } else {
             session.recentlyPlayedIds
         }
-        val newSession = RadioSession(
-            sessionId = UUID.randomUUID().toString(),
-            activeStationId = station.id,
-            activeStationType = station.type,
-            currentTrackId = currentPlayingId,
-            recentlyPlayedIds = nextRecent,
-            queue = emptyList(),
-            config = station.config,
-            startedAtMs = System.currentTimeMillis(),
-            lastUpdatedMs = System.currentTimeMillis(),
-            active = true,
-        )
-        session = newSession
+        val newSession = synchronized(persistLock) {
+            RadioSession(
+                sessionId = UUID.randomUUID().toString(),
+                activeStationId = station.id,
+                activeStationType = station.type,
+                currentTrackId = currentPlayingId,
+                recentlyPlayedIds = nextRecent,
+                queue = emptyList(),
+                config = station.config,
+                startedAtMs = System.currentTimeMillis(),
+                lastUpdatedMs = System.currentTimeMillis(),
+                active = true,
+            ).also { session = it }
+        }
         queueManager.recordSuccess()
         lastReplenishAtMs = 0L
         activeTrackReason = ""
@@ -350,13 +351,14 @@ object YouRadioController {
         init(context)
         if (!session.active) {
             val station = stationManager.stationOf(stationType)
-            val updated = session.copy(
-                activeStationId = station.id,
-                activeStationType = station.type,
-                config = station.config,
-                lastUpdatedMs = System.currentTimeMillis(),
-            )
-            session = updated
+            val updated = synchronized(persistLock) {
+                session.copy(
+                    activeStationId = station.id,
+                    activeStationType = station.type,
+                    config = station.config,
+                    lastUpdatedMs = System.currentTimeMillis(),
+                ).also { session = it }
+            }
             scope.launch { synchronized(persistLock) { store?.saveSession(updated) } }
             publishUiState()
             previewStationQueue(context, stationType)
@@ -372,8 +374,9 @@ object YouRadioController {
         replenishJob = null
         previewJob?.cancel()
         previewJob = null
-        val stopped = session.copy(active = false, lastUpdatedMs = System.currentTimeMillis())
-        session = stopped
+        val stopped = synchronized(persistLock) {
+            session.copy(active = false, lastUpdatedMs = System.currentTimeMillis()).also { session = it }
+        }
         scope.launch { synchronized(persistLock) { store?.saveSession(stopped) } }
         publishUiState(loading = false, replenishing = false)
     }
@@ -419,10 +422,14 @@ object YouRadioController {
                         }
                         return@withLock
                     }
-                    lastCandidatePool = gen.candidates
+                    val enrichedCandidates = enrichCandidateEnergy(gen.candidates)
+                    if (myGen != previewGeneration || session.sessionId != mySessionId || session.activeStationType != stationType || session.active) {
+                        return@withLock
+                    }
+                    lastCandidatePool = enrichedCandidates
                     lastPoolStation = station.type
                     val scored = RecommendationScoringEngine.rank(
-                        candidates = gen.candidates,
+                        candidates = enrichedCandidates,
                         profile = profile,
                         station = station,
                         stationOverlay = overlays[station.id],
@@ -438,6 +445,9 @@ object YouRadioController {
                         limit = queueManager.initialQueueSize,
                     )
                     synchronized(persistLock) {
+                        if (myGen != previewGeneration || session.sessionId != mySessionId || session.activeStationType != stationType || session.active) {
+                            return@withLock
+                        }
                         session = session.copy(queue = items, lastUpdatedMs = System.currentTimeMillis())
                         store?.saveSession(session)
                     }
@@ -454,9 +464,11 @@ object YouRadioController {
         init(context)
         val station = stationManager.updateConfig(stationType, config)
         val configsSnap = stationManager.exportConfigs()
-        val updatedSession = if (session.activeStationType == stationType) {
-            session.copy(config = station.config, lastUpdatedMs = System.currentTimeMillis()).also { session = it }
-        } else null
+        val updatedSession = synchronized(persistLock) {
+            if (session.activeStationType == stationType) {
+                session.copy(config = station.config, lastUpdatedMs = System.currentTimeMillis()).also { session = it }
+            } else null
+        }
         scope.launch {
             synchronized(persistLock) {
                 store?.saveConfigs(configsSnap)
@@ -637,7 +649,12 @@ object YouRadioController {
                         publishUiState(loading = false, replenishing = false, error = msg)
                         return@withLock
                     }
-                    lastCandidatePool = gen.candidates
+                    val enrichedCandidates = enrichCandidateEnergy(gen.candidates)
+                    if (!session.active || session.sessionId != expectedSessionId || session.activeStationType != expectedStationType) {
+                        publishUiState(loading = false, replenishing = false)
+                        return@withLock
+                    }
+                    lastCandidatePool = enrichedCandidates
                     lastPoolStation = station.type
                     val need = if (replaceUpcoming) {
                         queueManager.initialQueueSize
@@ -650,7 +667,7 @@ object YouRadioController {
                         q.artistIds.forEach { existingArtists[it] = (existingArtists[it] ?: 0) + 1 }
                     }
                     val scored = RecommendationScoringEngine.rank(
-                        candidates = gen.candidates,
+                        candidates = enrichedCandidates,
                         profile = profile,
                         station = station,
                         stationOverlay = overlays[station.id],
@@ -677,16 +694,21 @@ object YouRadioController {
                     val firstToPlay = if (playFirst) newItems.first() else null
                     val queuedItems = if (firstToPlay != null) newItems.drop(1) else newItems
                     if (firstToPlay != null) activeTrackReason = firstToPlay.reason
-                    synchronized(persistLock) {
-                        val mergedQueue = if (replaceUpcoming) queuedItems else session.queue + queuedItems
-                        session = session.copy(
-                            currentTrackId = firstToPlay?.trackId ?: session.currentTrackId,
-                            queue = mergedQueue.mapIndexed { idx, item -> item.copy(queuePosition = idx, status = QueueStatus.QUEUED) },
-                            lastUpdatedMs = System.currentTimeMillis(),
-                        )
-                        store?.saveSession(session)
+                    val stale = synchronized(persistLock) {
+                        if (!session.active || session.sessionId != expectedSessionId || session.activeStationType != expectedStationType) {
+                            true
+                        } else {
+                            val mergedQueue = if (replaceUpcoming) queuedItems else session.queue + queuedItems
+                            session = session.copy(
+                                currentTrackId = firstToPlay?.trackId ?: session.currentTrackId,
+                                queue = mergedQueue.mapIndexed { idx, item -> item.copy(queuePosition = idx, status = QueueStatus.QUEUED) },
+                                lastUpdatedMs = System.currentTimeMillis(),
+                            )
+                            store?.saveSession(session)
+                            false
+                        }
                     }
-                    if (!session.active || session.sessionId != expectedSessionId || session.activeStationType != expectedStationType) {
+                    if (stale) {
                         publishUiState(loading = false, replenishing = false)
                         return@withLock
                     }
@@ -758,21 +780,47 @@ object YouRadioController {
         publishUiState(loading = false, replenishing = false, error = null)
     }
 
+    private suspend fun enrichCandidateEnergy(candidates: List<RadioCandidate>): List<RadioCandidate> {
+        val missing = candidates.filter { it.providerEnergy == null }.map { it.trackId }.distinct()
+        if (missing.isEmpty()) return candidates
+        val fetched = runCatching {
+            com.music.spotui.zeek.ZeekTempo.prefetchFeatures(missing, budgetMs = 3_500L)
+        }.getOrDefault(emptyMap())
+        if (fetched.isEmpty()) return candidates
+        return candidates.map { c ->
+            if (c.providerEnergy != null) c
+            else fetched[c.trackId]?.energy?.let { c.copy(providerEnergy = it) } ?: c
+        }
+    }
+
     private fun seedProfileFromListenHistory(base: UserTasteProfile): UserTasteProfile {
         var next = base
         ListenHistory.all().takeLast(200).forEach { listen ->
+            val resolvedLocal = if (listen.key.startsWith("local:")) {
+                val rawUri = listen.key.removePrefix("local:")
+                com.music.spotui.data.local.TrackIdentityResolver.cached(rawUri)
+            } else null
+            val offlineHit = if (listen.key.startsWith("local:")) {
+                val rawUri = listen.key.removePrefix("local:")
+                rawUri.toLongOrNull()?.let { com.music.spotui.data.offline.OfflineStore.byLocalId(it) }
+            } else null
             val id = when {
                 listen.key.startsWith("spotify:track:") -> listen.key.removePrefix("spotify:track:").substringBefore('|')
                 EnsembleProviderAdapter.isSpotifyId(listen.key) -> listen.key
+                resolvedLocal?.spotifyTrackId?.let(EnsembleProviderAdapter::isSpotifyId) == true -> resolvedLocal.spotifyTrackId
+                offlineHit?.trackId?.let(EnsembleProviderAdapter::isSpotifyId) == true -> offlineHit.trackId
                 else -> ""
             }
             if (id.isBlank()) return@forEach
+            val artists = resolvedLocal?.artistIds?.takeIf { it.isNotEmpty() }
+                ?: offlineHit?.artistIds?.takeIf { it.isNotEmpty() }
+                ?: com.music.spotui.zeek.ZeekSetStore.artistIdsFor(id)
             val (type, pct) = ListeningEventTracker.classifyListenEnd(listen.playedMs, 210_000L, wasSkipped = false)
             next = TasteProfileManager.applyEvent(
                 next,
                 ListeningEvent(
                     trackId = id,
-                    artistIds = emptyList(),
+                    artistIds = artists,
                     eventType = type,
                     playbackPositionMs = listen.playedMs,
                     durationMs = 210_000L,

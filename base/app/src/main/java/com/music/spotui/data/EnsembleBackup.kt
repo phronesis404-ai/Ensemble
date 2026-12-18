@@ -49,7 +49,7 @@ object EnsembleBackup {
         )
 
         // 3. Zeek voice studio settings (no recordings)
-        ZeekSpeechController.peek()?.let { root.put("voiceStudio", it.repository.exportJson()) }
+        ZeekSpeechController.get(app).let { root.put("voiceStudio", it.repository.exportJson()) }
 
         // 4. Zeek tempo & time-aware prefs (excludes user SonoVault API key for safety)
         root.put(
@@ -154,8 +154,10 @@ object EnsembleBackup {
         }
 
         root.optJSONObject("radioFavorites")?.let { rf ->
-            com.music.spotui.radio.RadioFavoritesStore.importJson(app, rf.toString())
-            count++
+            val ok = runCatching {
+                com.music.spotui.radio.RadioFavoritesStore.importJson(app, rf.toString())
+            }.isSuccess
+            if (ok) count++
         }
 
         root.optJSONObject("appUiPrefs")?.let { ui ->

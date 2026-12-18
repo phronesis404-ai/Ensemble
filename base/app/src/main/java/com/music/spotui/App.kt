@@ -52,6 +52,7 @@ fun App() {
 
     UpdatePrompt()
     com.music.spotui.ui.components.CommunityAnnouncement()
+    com.music.spotui.ui.screens.ObsidianPermissionDialog()
     // The playlists at the top of the library, fetched ahead on Wi-Fi (see PagePrefetch).
     LaunchedEffect(Unit) { com.music.spotui.data.api.PagePrefetch.start() }
 
@@ -76,19 +77,46 @@ fun App() {
     val geniusLang = com.music.spotui.ui.components.readerLanguage()
     val playingUri = com.music.spotui.di.SongPlayer.nowPlaying.value.uri
     val playingCover = com.music.spotui.di.Graph.currentSongState.coverUri.value
-    val liveCoverPalette = com.music.spotui.ui.look.rememberArtworkColors(playingCover.takeIf { it.isNotBlank() })
-    val targetTrackAccent = remember(liveCoverPalette, playingCover) {
-        if (playingCover.isBlank() || !liveCoverPalette.isFromCover) null
+    val resolvedCoverUrl = remember(playingCover) {
+        playingCover.takeIf { it.isNotBlank() }?.let { com.music.spotui.ui.components.spotifyImageUrl(it) ?: it }
+    }
+    val liveCoverPalette = com.music.spotui.ui.look.rememberArtworkColors(resolvedCoverUrl)
+    val targetTrackAccent = remember(liveCoverPalette, resolvedCoverUrl) {
+        if (resolvedCoverUrl.isNullOrBlank() || !liveCoverPalette.isFromCover) null
         else com.music.spotui.ui.immersive.Immersive.accentFromPalette(liveCoverPalette.colors)
     }
-    com.music.spotui.ui.immersive.Immersive.detectedCoverColors =
-        if (playingCover.isBlank() || !liveCoverPalette.isFromCover) emptyList() else liveCoverPalette.colors
-    val animatedTrackAccent by androidx.compose.animation.animateColorAsState(
-        targetValue = targetTrackAccent ?: androidx.compose.ui.graphics.Color(0xFFFF4F7B),
-        animationSpec = androidx.compose.animation.core.tween(750),
-        label = "appTrackAccent",
-    )
-    com.music.spotui.ui.immersive.Immersive.trackAccent = if (targetTrackAccent != null) animatedTrackAccent else null
+    val detectedColors = remember(liveCoverPalette, resolvedCoverUrl) {
+        if (resolvedCoverUrl.isNullOrBlank() || !liveCoverPalette.isFromCover) emptyList() else liveCoverPalette.colors
+    }
+    val accentAnim = remember { androidx.compose.animation.Animatable(androidx.compose.ui.graphics.Color(0xFFFF4F7B)) }
+    var snappedFirstCover by remember { mutableStateOf(false) }
+    val immersive = com.music.spotui.ui.navigation.isImmersive()
+    LaunchedEffect(targetTrackAccent, detectedColors, immersive) {
+        com.music.spotui.ui.immersive.Immersive.targetTrackAccent = targetTrackAccent
+        com.music.spotui.ui.immersive.Immersive.detectedCoverColors = detectedColors
+        if (targetTrackAccent != null) {
+            if (!snappedFirstCover) {
+                snappedFirstCover = true
+                accentAnim.snapTo(targetTrackAccent)
+                com.music.spotui.ui.immersive.Immersive.trackAccent = targetTrackAccent
+            } else {
+                accentAnim.animateTo(targetTrackAccent, androidx.compose.animation.core.tween(750))
+            }
+        } else if (snappedFirstCover && immersive) {
+            accentAnim.animateTo(androidx.compose.ui.graphics.Color(0xFFFF4F7B), androidx.compose.animation.core.tween(500))
+            com.music.spotui.ui.immersive.Immersive.trackAccent = null
+        } else {
+            accentAnim.stop()
+            com.music.spotui.ui.immersive.Immersive.trackAccent = null
+        }
+    }
+    LaunchedEffect(accentAnim) {
+        androidx.compose.runtime.snapshotFlow { accentAnim.value }.collect { col ->
+            if (com.music.spotui.ui.immersive.Immersive.targetTrackAccent != null || accentAnim.isRunning) {
+                com.music.spotui.ui.immersive.Immersive.trackAccent = col
+            }
+        }
+    }
     LaunchedEffect(playingUri) {
         if (!playingUri.startsWith("spotify:track:")) return@LaunchedEffect
         kotlinx.coroutines.delay(2_000) // the song's own loads first
@@ -117,7 +145,6 @@ fun App() {
 
     // The look (Settings > Display) switches the shell live. The nav host keeps one place in the
     // tree in both looks, so a switch keeps the back stack, the pages' state and the playback.
-    val immersive = com.music.spotui.ui.navigation.isImmersive()
     val haze = com.music.spotui.ui.immersive.shell.rememberImmersiveHazeState()
     // Liquid Glass (Settings > Display): the pages record themselves for the glass to refract.
     // Not provided while it is off or unsupported, so nothing is recorded for no reader.

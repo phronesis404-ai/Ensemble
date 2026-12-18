@@ -24,7 +24,7 @@ object RadioFavoritesStore {
     private const val VERSION = 1
     private var file: File? = null
     private val lock = Any()
-    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val mainHandler by lazy { runCatching { Handler(Looper.getMainLooper()) }.getOrNull() }
     private var started = false
 
@@ -47,12 +47,42 @@ object RadioFavoritesStore {
         applySnapshotOnMain(parsed)
     }
 
-    /** Atomically writes backup JSON and updates the in-memory Compose map so restores appear immediately. */
+    /** Validates and re-serializes backup JSON, updates in-memory state first, then writes atomically in FIFO order. */
     fun importJson(context: Context, text: String) {
+        val parsed = runCatching { parseFavoritesStrict(text) }
+            .getOrElse { throw IllegalArgumentException("Invalid radio favorites backup.", it) }
+        val sanitized = serializeFavorites(parsed.values)
         val f = synchronized(lock) { file ?: File(context.applicationContext.filesDir, "radio_favorites.json").also { file = it } }
-        val parsed = runCatching { parseFavorites(text) }.getOrNull().orEmpty()
-        synchronized(lock) { writeAtomically(f, text) }
-        applySnapshotOnMain(parsed)
+        val main = runCatching { Looper.getMainLooper() }.getOrNull()
+        val handler = if (main != null) mainHandler else null
+        if (main == null || runCatching { Looper.myLooper() }.getOrNull() == main || handler == null) {
+            synchronized(lock) {
+                favorites.clear()
+                favorites.putAll(parsed)
+            }
+            if (main == null) {
+                synchronized(lock) { writeAtomically(f, sanitized) }
+            } else {
+                ioScope.launch { synchronized(lock) { writeAtomically(f, sanitized) } }
+            }
+        } else {
+            val latch = java.util.concurrent.CountDownLatch(1)
+            val posted = handler.post {
+                try {
+                    synchronized(lock) {
+                        favorites.clear()
+                        favorites.putAll(parsed)
+                    }
+                    // Queue write inside the Main block so no tap can sneak in between update and enqueue.
+                    ioScope.launch { synchronized(lock) { writeAtomically(f, sanitized) } }
+                } finally {
+                    latch.countDown()
+                }
+            }
+            if (posted) {
+                latch.await(2, java.util.concurrent.TimeUnit.SECONDS)
+            }
+        }
     }
 
     fun isFavorite(stationUuid: String): Boolean = favorites.containsKey(stationUuid)
@@ -72,16 +102,37 @@ object RadioFavoritesStore {
     /** Newest-added first (a SnapshotStateMap keeps no insertion order, so by when each was saved). */
     fun list(): List<RadioStation> = favorites.values.sortedByDescending { it.addedAt }.map { it.station }
 
-    private fun applySnapshotOnMain(parsed: Map<String, RadioFavorite>) {
-        val apply = Runnable {
-            favorites.clear()
-            favorites.putAll(parsed)
-        }
+    private fun applySnapshotOnMain(parsed: Map<String, RadioFavorite>, await: Boolean = false) {
         val main = runCatching { Looper.getMainLooper() }.getOrNull()
         if (main == null || runCatching { Looper.myLooper() }.getOrNull() == main) {
-            apply.run()
+            favorites.clear()
+            favorites.putAll(parsed)
+            return
+        }
+        val handler = mainHandler
+        if (handler == null) {
+            favorites.clear()
+            favorites.putAll(parsed)
+            return
+        }
+        if (await) {
+            val latch = java.util.concurrent.CountDownLatch(1)
+            val posted = handler.post {
+                try {
+                    favorites.clear()
+                    favorites.putAll(parsed)
+                } finally {
+                    latch.countDown()
+                }
+            }
+            if (posted) {
+                latch.await(2, java.util.concurrent.TimeUnit.SECONDS)
+            }
         } else {
-            mainHandler?.post(apply) ?: apply.run()
+            handler.post {
+                favorites.clear()
+                favorites.putAll(parsed)
+            }
         }
     }
 
@@ -136,24 +187,30 @@ object RadioFavoritesStore {
         return RadioFavorite(station, o.optLong("added"))
     }
 
-    internal fun write(): String {
+    internal fun write(): String = serializeFavorites(favorites.values)
+
+    private fun serializeFavorites(items: Collection<RadioFavorite>): String {
         val arr = JSONArray()
-        favorites.values.forEach { arr.put(favoriteJson(it)) }
+        items.forEach { arr.put(favoriteJson(it)) }
         return JSONObject().put("version", VERSION).put("favorites", arr).toString()
     }
 
-    private fun parseFavorites(text: String): Map<String, RadioFavorite> {
+    private fun parseFavoritesStrict(text: String): Map<String, RadioFavorite> {
         val o = JSONObject(text)
-        if (o.optInt("version") != VERSION) return emptyMap()
+        require(o.optInt("version") == VERSION) { "Unsupported radio favorites version." }
         val arr = o.optJSONArray("favorites") ?: JSONArray()
         val out = LinkedHashMap<String, RadioFavorite>()
         for (i in 0 until arr.length()) {
-            runCatching { favoriteOf(arr.getJSONObject(i)) }.getOrNull()
+            val obj = arr.optJSONObject(i) ?: continue
+            runCatching { favoriteOf(obj) }.getOrNull()
                 ?.takeIf { RadioBrowserApi.playable(it.station.streamUrl) }
                 ?.let { out[it.station.stationUuid] = it }
         }
         return out
     }
+
+    private fun parseFavorites(text: String): Map<String, RadioFavorite> =
+        runCatching { parseFavoritesStrict(text) }.getOrDefault(emptyMap())
 
     /** Adds the favorites of [text]; one that is unreadable or no longer playable is left out. */
     internal fun read(text: String) {

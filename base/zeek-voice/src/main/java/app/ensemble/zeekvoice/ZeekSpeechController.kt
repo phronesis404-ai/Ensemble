@@ -21,10 +21,9 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * Lightweight, engine-agnostic speech controller for Zeek DJ, YouRadio, and player commentary.
  *
- * Separates three independent TTS providers:
- * 1. [TtsProvider.OFFLINE_SYSTEM] — built-in Android offline voices (no internet required).
- * 2. [TtsProvider.EDGE_TTS] — Microsoft Edge neural TTS via WebSocket (primary online, no API key).
- * 3. [TtsProvider.EIST_TTS] — Éist OpenAI-compatible API (`eist-1`, secondary online, BYO free key).
+ * Separates two independent online TTS providers:
+ * 1. [TtsProvider.EDGE_TTS] — Microsoft Edge neural TTS via WebSocket (primary online, no API key).
+ * 2. [TtsProvider.EIST_TTS] — Éist OpenAI-compatible API (`eist-1`, secondary online, BYO free key).
  *
  * No neural models are downloaded or executed locally. Remote audio streams directly to a bounded
  * disk LRU cache (`16 MB`, `64` entries) with in-flight deduplication and non-blocking playback.
@@ -58,10 +57,6 @@ class ZeekSpeechController private constructor(
     @Volatile
     private var duckHandler: (Float) -> Unit = duckCallback
 
-    private val systemEngine = SystemFallbackVoiceEngine(appContext) {
-        // Reload available offline voices once Android TextToSpeech finishes binding.
-        refreshSystemVoices()
-    }
     private val edgeProvider = EdgeTtsProvider(settingsProvider = { repository.edgeSettings.value })
     private val eistProvider = EistTtsProvider(settingsProvider = { repository.eistSettings.value })
 
@@ -69,9 +64,6 @@ class ZeekSpeechController private constructor(
         TtsProvider.EDGE_TTS to edgeProvider,
         TtsProvider.EIST_TTS to eistProvider,
     )
-
-    private val _systemVoices = MutableStateFlow<List<VoiceDescriptor>>(emptyList())
-    val systemVoices: StateFlow<List<VoiceDescriptor>> = _systemVoices.asStateFlow()
 
     private val _edgeVoices = MutableStateFlow<List<EdgeTtsVoice>>(EdgeTtsProvider.FALLBACK_VOICES)
     val edgeVoices: StateFlow<List<EdgeTtsVoice>> = _edgeVoices.asStateFlow()
@@ -97,7 +89,6 @@ class ZeekSpeechController private constructor(
     private val _status = MutableStateFlow(
         SpeechStatus(
             runtimeReady = true,
-            sherpaRuntimeBundled = false,
             activeVoiceName = resolveActiveVoiceLabel(),
             activeEngine = engineTypeFor(repository.provider.value),
             activeProvider = repository.provider.value,
@@ -110,12 +101,8 @@ class ZeekSpeechController private constructor(
     @Volatile private var lastUserInteractionAtMs: Long = 0L
 
     init {
-        refreshSystemVoices()
         scope.launch {
             repository.provider.collect { refreshStatusHeader() }
-        }
-        scope.launch {
-            repository.selectedSystemVoiceName.collect { refreshStatusHeader() }
         }
         scope.launch {
             repository.edgeSettings.collect { refreshStatusHeader() }
@@ -137,14 +124,6 @@ class ZeekSpeechController private constructor(
 
     /** Returns the user-friendly name of the currently active voice inside the active provider. */
     fun resolveActiveVoiceLabel(): String = when (repository.provider.value) {
-        TtsProvider.OFFLINE_SYSTEM -> {
-            val sysName = repository.selectedSystemVoiceName.value
-            if (sysName.isNotBlank()) {
-                _systemVoices.value.firstOrNull { it.systemVoiceName == sysName }?.name ?: sysName
-            } else {
-                "Device default"
-            }
-        }
         TtsProvider.EDGE_TTS -> {
             val id = repository.edgeSettings.value.voice
             _edgeVoices.value.firstOrNull { it.shortName == id }?.displayName ?: id
@@ -161,7 +140,6 @@ class ZeekSpeechController private constructor(
         _status.update {
             it.copy(
                 runtimeReady = true,
-                sherpaRuntimeBundled = false,
                 activeVoiceName = activeLabel,
                 activeEngine = engineTypeFor(provider),
                 activeProvider = provider,
@@ -170,7 +148,6 @@ class ZeekSpeechController private constructor(
     }
 
     private fun engineTypeFor(provider: TtsProvider): VoiceEngineType = when (provider) {
-        TtsProvider.OFFLINE_SYSTEM -> VoiceEngineType.SYSTEM_FALLBACK
         TtsProvider.EDGE_TTS -> VoiceEngineType.EDGE_TTS
         TtsProvider.EIST_TTS -> VoiceEngineType.EIST_TTS
     }
@@ -208,17 +185,6 @@ class ZeekSpeechController private constructor(
         lastUserInteractionAtMs = System.currentTimeMillis()
     }
 
-    fun installSystemVoiceDataIntent(): android.content.Intent = systemEngine.installVoiceDataIntent()
-
-    fun selectVoice(voice: VoiceDescriptor) = selectSystemVoice(voice)
-
-    fun selectSystemVoice(voice: VoiceDescriptor) {
-        stop()
-        val sysName = voice.systemVoiceName.orEmpty()
-        repository.selectSystemVoice(voice.id, sysName)
-        refreshStatusHeader()
-    }
-
     fun updateEdgeSettings(settings: EdgeTtsSettings, activateProvider: Boolean = false) {
         repository.updateEdgeSettings(settings, activateProvider = activateProvider)
         refreshStatusHeader()
@@ -233,22 +199,6 @@ class ZeekSpeechController private constructor(
     fun setPitch(value: Float) = repository.setPitch(value)
     fun setFrequency(value: CommentaryFrequency) = repository.setFrequency(value)
     fun setStyle(value: VoiceStyle) = repository.setStyle(value)
-
-    fun openSystemTtsSettings() {
-        runCatching {
-            val intent = android.content.Intent("com.android.settings.TTS_SETTINGS").apply {
-                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            appContext.startActivity(intent)
-        }
-    }
-
-    fun refreshSystemVoices() {
-        scope.launch {
-            _systemVoices.value = systemEngine.availableLocalVoices()
-            refreshStatusHeader()
-        }
-    }
 
     fun refreshEdgeVoices(force: Boolean = false) {
         if (_edgeVoicesLoading.value) return
@@ -329,7 +279,6 @@ class ZeekSpeechController private constructor(
             provider = repository.provider.value,
             style = style,
             allowFallback = repository.autoFallbackOnline.value,
-            systemVoiceOverride = null,
         )
     }
 
@@ -346,20 +295,6 @@ class ZeekSpeechController private constructor(
             provider = repository.provider.value,
             style = style,
             allowFallback = repository.autoFallbackOnline.value,
-            systemVoiceOverride = null,
-        )
-    }
-
-    /** Previews an Android offline system voice without mutating other providers. */
-    fun previewSystemVoice(voice: VoiceDescriptor, customLine: String? = null) {
-        val style = repository.style.value
-        val line = customLine ?: "Hey, this is ${voice.name} on offline device speech."
-        enqueueSpeech(
-            text = line,
-            provider = TtsProvider.OFFLINE_SYSTEM,
-            style = style,
-            allowFallback = false,
-            systemVoiceOverride = voice.systemVoiceName.orEmpty(),
         )
     }
 
@@ -373,7 +308,6 @@ class ZeekSpeechController private constructor(
             provider = TtsProvider.EDGE_TTS,
             style = style,
             allowFallback = false,
-            systemVoiceOverride = null,
             edgeSettingsOverride = ephemeral,
         )
     }
@@ -388,7 +322,6 @@ class ZeekSpeechController private constructor(
             provider = TtsProvider.EIST_TTS,
             style = style,
             allowFallback = false,
-            systemVoiceOverride = null,
             eistSettingsOverride = ephemeral,
         )
     }
@@ -398,7 +331,6 @@ class ZeekSpeechController private constructor(
         provider: TtsProvider,
         style: VoiceStyle,
         allowFallback: Boolean,
-        systemVoiceOverride: String?,
         edgeSettingsOverride: EdgeTtsSettings? = null,
         eistSettingsOverride: EistTtsSettings? = null,
     ) {
@@ -422,8 +354,8 @@ class ZeekSpeechController private constructor(
                     activeProvider = provider,
                     activeEngine = engineTypeFor(provider),
                     activeVoiceName = activeLabel,
-                    synthesizing = provider.isOnline,
-                    speaking = !provider.isOnline,
+                    synthesizing = true,
+                    speaking = false,
                     fromCache = false,
                     fallbackFrom = null,
                     lastError = null,
@@ -432,33 +364,6 @@ class ZeekSpeechController private constructor(
             }
 
             try {
-                if (!provider.isOnline) {
-                    val descriptor = systemVoiceDescriptor(
-                        systemVoiceOverride ?: repository.selectedSystemVoiceName.value,
-                    )
-                    audioOutput.withDucking {
-                        val res = systemEngine.synthesize(
-                            text = cleanText,
-                            voice = descriptor,
-                            speed = rate,
-                            pitch = pitch,
-                        )
-                        if (res is SynthesisResult.Error && seq == requestSeq.get()) {
-                            _status.update { it.copy(lastError = res.message) }
-                        }
-                    }
-                    if (seq == requestSeq.get()) {
-                        _status.update {
-                            it.copy(
-                                synthesizing = false,
-                                speaking = false,
-                                lastLatencyMs = SystemClock.elapsedRealtime() - startedMs,
-                            )
-                        }
-                    }
-                    return@launch
-                }
-
                 // Online providers synthesize BEFORE ducking so music is never muted on slow/failed requests.
                 val outcome = TtsProviderRouter.synthesizeOnline(
                     selected = provider,
@@ -531,26 +436,11 @@ class ZeekSpeechController private constructor(
         }
     }
 
-    private fun systemVoiceDescriptor(systemVoiceName: String): VoiceDescriptor {
-        if (systemVoiceName.isNotBlank()) {
-            _systemVoices.value.firstOrNull { it.systemVoiceName == systemVoiceName }?.let { return it }
-        }
-        return VoiceCatalog.systemVoiceDescriptor(
-            name = systemVoiceName,
-            localeLabel = java.util.Locale.getDefault().displayName,
-            quality = 300,
-            displayName = systemVoiceName.ifBlank { "Device default" },
-            languageTag = java.util.Locale.getDefault().toLanguageTag(),
-            detailText = "Built-in offline device voice",
-        )
-    }
-
     private fun cancelCurrentWork() {
         currentJob?.cancel()
         currentJob = null
         edgeProvider.cancelActive()
         eistProvider.cancelActive()
-        systemEngine.stop()
         audioOutput.stop()
     }
 

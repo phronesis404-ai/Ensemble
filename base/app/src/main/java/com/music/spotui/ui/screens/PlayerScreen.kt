@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.captionBarPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.width
@@ -463,7 +464,8 @@ fun PlayerScreen(navController: NavController) {
                 .mixSqueeze(mixPulse)
                 .mixWave(mixPulse, Color.White, androidx.compose.ui.geometry.Offset(0.5f, 0.3f))
                 .nestedScroll(pullToClose.connection)
-                .statusBarsPadding(),
+                .statusBarsPadding()
+                .captionBarPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
         item {
@@ -678,6 +680,7 @@ fun PlayerScreen(navController: NavController) {
                     artistCredit = com.music.spotui.ui.components.rememberArtistCredit(displayedTrackId, outgoing?.artist ?: songSinger, Color.White.copy(alpha = 0.7f)) { a ->
                         navController.navigate(com.music.spotui.ui.components.ArtistChooser.routeOf(a))
                     },
+                    navController = navController,
                 )
 
                 // Seek bar: follows the finger while dragging, seeks once on release.
@@ -981,7 +984,7 @@ private fun isLikedContext(uri: String) = LIKED_CONTEXT.matches(uri)
  * Liked Songs.
  */
 private fun contextRoute(np: SongPlayer.NowPlaying): String? {
-    if (com.music.spotui.zeek.ZeekSetStore.active.value) return null
+    if (com.music.spotui.zeek.ZeekSetStore.active.value) return Routes.Zeek.route
     if (com.music.spotui.youradio.YouRadioController.state.value.active) return Routes.YouRadio.route
     val parts = np.contextUri.split(":")
     val id = parts.getOrNull(2).orEmpty()
@@ -1170,6 +1173,7 @@ fun PlayerInfo(
     adPlaying: Boolean = false,
     /** The words' dip through a crossfade's switch (SongBlend.wordsAlpha), read at draw. */
     wordsAlpha: () -> Float = { 1f },
+    navController: NavController? = null,
 ) {
     // The + answers in a 48 dp square around its 28 dp glyph: the end paddings give back the 10 dp.
     Row(
@@ -1234,7 +1238,13 @@ fun PlayerInfo(
             }
         }
         // DJ button beside the + / like control so starting or refreshing a DJ set is one tap away.
-        if (!adPlaying) {
+        // Hidden during ads, podcasts/episodes, and radio. Tap toggles on/off (with toast),
+        // long-press opens Zeek.
+        val youRadioState by com.music.spotui.youradio.YouRadioController.state.collectAsStateWithLifecycle()
+        val djHidden = adPlaying || SongPlayer.isEpisode ||
+            youRadioState.active ||
+            com.music.spotui.radio.RadioPlayer.current() != null
+        if (!djHidden) {
             val djCtx = LocalContext.current
             val djActive by com.music.spotui.zeek.ZeekSetStore.active
             val djBusy = com.music.spotui.zeek.ZeekSetActions.building.value ||
@@ -1244,14 +1254,27 @@ fun PlayerInfo(
                 modifier = Modifier
                     .size(com.music.spotui.ui.components.MinTouch)
                     .clip(CircleShape)
-                    .clickable(
+                    .combinedClickable(
                         enabled = !djBusy,
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                    ) {
-                        com.music.spotui.di.Haptics.click()
-                        com.music.spotui.zeek.ZeekSetActions.buildOrReplaceQueue(djCtx)
-                    },
+                        onClick = {
+                            com.music.spotui.di.Haptics.click()
+                            if (djActive) {
+                                app.ensemble.zeekvoice.ZeekSpeechController.peek()?.stop()
+                                com.music.spotui.zeek.ZeekSetStore.setActive(false)
+                                android.widget.Toast.makeText(djCtx, "Zeek DJ off", android.widget.Toast.LENGTH_SHORT).show()
+                            } else {
+                                com.music.spotui.zeek.ZeekSetActions.buildOrReplaceQueue(djCtx)
+                            }
+                        },
+                        onLongClick = {
+                            com.music.spotui.di.Haptics.click()
+                            navController?.navigate(com.music.spotui.ui.navigation.Routes.Zeek.route) {
+                                launchSingleTop = true
+                            }
+                        },
+                    ),
             ) {
                 if (djBusy) {
                     androidx.compose.material3.CircularProgressIndicator(

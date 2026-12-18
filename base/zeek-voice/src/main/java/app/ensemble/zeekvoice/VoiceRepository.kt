@@ -2,6 +2,14 @@
 package app.ensemble.zeekvoice
 
 import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -9,7 +17,6 @@ import org.json.JSONObject
 
 /**
  * Persists Zeek Voice Studio preferences with strict per-provider separation across:
- * - [TtsProvider.OFFLINE_SYSTEM]
  * - [TtsProvider.EDGE_TTS] (primary online, no API key)
  * - [TtsProvider.EIST_TTS] (secondary online, device-local personal API key)
  *
@@ -22,17 +29,14 @@ class VoiceRepository(context: Context) {
     private val _enabled = MutableStateFlow(false)
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
 
-    private val _provider = MutableStateFlow(TtsProvider.OFFLINE_SYSTEM)
+    private val _provider = MutableStateFlow(TtsProvider.EDGE_TTS)
     val provider: StateFlow<TtsProvider> = _provider.asStateFlow()
 
-    private val _autoFallbackOnline = MutableStateFlow(false)
+    private val _autoFallbackOnline = MutableStateFlow(true)
     val autoFallbackOnline: StateFlow<Boolean> = _autoFallbackOnline.asStateFlow()
 
-    private val _selectedVoiceId = MutableStateFlow(VoiceCatalog.SYSTEM_DEFAULT_ID)
+    private val _selectedVoiceId = MutableStateFlow("edge:${EdgeTtsSettings.DEFAULT_VOICE}")
     val selectedVoiceId: StateFlow<String> = _selectedVoiceId.asStateFlow()
-
-    private val _selectedSystemVoiceName = MutableStateFlow("")
-    val selectedSystemVoiceName: StateFlow<String> = _selectedSystemVoiceName.asStateFlow()
 
     private val _rate = MutableStateFlow(DEFAULT_RATE)
     val rate: StateFlow<Float> = _rate.asStateFlow()
@@ -57,8 +61,7 @@ class VoiceRepository(context: Context) {
         cleanupLegacyOnlinePrefs()
 
         _enabled.value = prefs.getBoolean(KEY_ENABLED, false)
-        _autoFallbackOnline.value = prefs.getBoolean(KEY_AUTO_FALLBACK_ONLINE, false)
-        _selectedSystemVoiceName.value = prefs.getString(KEY_SYSTEM_VOICE, "").orEmpty()
+        _autoFallbackOnline.value = prefs.getBoolean(KEY_AUTO_FALLBACK_ONLINE, true)
         _rate.value = prefs.getFloat(KEY_RATE, DEFAULT_RATE).coerceIn(MIN_RATE, MAX_RATE)
         _pitch.value = prefs.getFloat(KEY_PITCH, DEFAULT_PITCH).coerceIn(MIN_PITCH, MAX_PITCH)
         _frequency.value = prefs.getString(KEY_FREQUENCY, CommentaryFrequency.MEDIUM.name)
@@ -78,7 +81,7 @@ class VoiceRepository(context: Context) {
         ).normalized()
 
         _eistSettings.value = EistTtsSettings(
-            apiKey = prefs.getString(KEY_EIST_API_KEY, "").orEmpty(),
+            apiKey = readEistApiKey(),
             voice = prefs.getString(KEY_EIST_VOICE, EistTtsSettings.DEFAULT_VOICE)
                 .orEmpty().ifBlank { EistTtsSettings.DEFAULT_VOICE },
             format = EistAudioFormat.fromApiValue(prefs.getString(KEY_EIST_FORMAT, EistAudioFormat.MP3.apiValue)),
@@ -90,6 +93,7 @@ class VoiceRepository(context: Context) {
         val savedVoiceId = prefs.getString(KEY_VOICE_ID, "").orEmpty()
         val effectiveVoiceId = when {
             savedVoiceId.startsWith("online:") ||
+                savedVoiceId.startsWith("system:") ||
                 savedVoiceId.startsWith("kokoro") ||
                 savedVoiceId.startsWith("piper:") ||
                 savedVoiceId.startsWith("custom:") -> {
@@ -108,16 +112,12 @@ class VoiceRepository(context: Context) {
         if (prefs.getBoolean(KEY_MIGRATED, false)) return
         val legacy = appContext.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
         if (legacy.all.isNotEmpty()) {
-            val legacyVoice = legacy.getString("local_voice", "").orEmpty()
-            val editor = prefs.edit()
+            prefs.edit()
                 .putBoolean(KEY_ENABLED, legacy.getBoolean("enabled", false))
-                .putString(KEY_SYSTEM_VOICE, legacyVoice)
                 .putFloat(KEY_RATE, legacy.getFloat("speech_rate", DEFAULT_RATE).coerceIn(MIN_RATE, MAX_RATE))
                 .putFloat(KEY_PITCH, legacy.getFloat("speech_pitch", DEFAULT_PITCH).coerceIn(MIN_PITCH, MAX_PITCH))
-            if (legacyVoice.isNotBlank()) {
-                editor.putString(KEY_VOICE_ID, "system:$legacyVoice")
-            }
-            editor.putBoolean(KEY_MIGRATED, true).apply()
+                .putBoolean(KEY_MIGRATED, true)
+                .apply()
         } else {
             prefs.edit().putBoolean(KEY_MIGRATED, true).apply()
         }
@@ -140,10 +140,6 @@ class VoiceRepository(context: Context) {
     }
 
     fun activeVoiceIdFor(provider: TtsProvider): String = when (provider) {
-        TtsProvider.OFFLINE_SYSTEM -> _selectedSystemVoiceName.value
-            .takeIf(String::isNotBlank)
-            ?.let { "system:$it" }
-            ?: VoiceCatalog.SYSTEM_DEFAULT_ID
         TtsProvider.EDGE_TTS -> "edge:${_edgeSettings.value.voice}"
         TtsProvider.EIST_TTS -> "eist:${_eistSettings.value.voice}"
     }
@@ -168,19 +164,6 @@ class VoiceRepository(context: Context) {
         prefs.edit().putBoolean(KEY_AUTO_FALLBACK_ONLINE, enabled).apply()
     }
 
-    fun selectSystemVoice(voiceId: String, systemVoiceName: String) {
-        val cleanName = systemVoiceName.trim()
-        val cleanId = if (voiceId.isNotBlank()) voiceId else VoiceCatalog.SYSTEM_DEFAULT_ID
-        _selectedSystemVoiceName.value = cleanName
-        _provider.value = TtsProvider.OFFLINE_SYSTEM
-        _selectedVoiceId.value = cleanId
-        prefs.edit()
-            .putString(KEY_PROVIDER, TtsProvider.OFFLINE_SYSTEM.id)
-            .putString(KEY_SYSTEM_VOICE, cleanName)
-            .putString(KEY_VOICE_ID, cleanId)
-            .apply()
-    }
-
     fun updateEdgeSettings(settings: EdgeTtsSettings, activateProvider: Boolean = false) {
         val clean = settings.normalized()
         _edgeSettings.value = clean
@@ -199,14 +182,14 @@ class VoiceRepository(context: Context) {
         editor.apply()
     }
 
-    /** Saves Éist settings locally. The API key is never written into JSON backups. */
+    /** Saves Éist settings locally (API key encrypted via Android Keystore). Never written into JSON backups. */
     fun updateEistSettings(settings: EistTtsSettings, activateProvider: Boolean = false) {
         val clean = settings.normalized()
         _eistSettings.value = clean
         val editor = prefs.edit()
-            .putString(KEY_EIST_API_KEY, clean.apiKey)
             .putString(KEY_EIST_VOICE, clean.voice)
             .putString(KEY_EIST_FORMAT, clean.format.apiValue)
+        writeEistApiKey(editor, clean.apiKey)
         if (activateProvider || _provider.value == TtsProvider.EIST_TTS) {
             val activeId = "eist:${clean.voice}"
             _provider.value = TtsProvider.EIST_TTS
@@ -244,7 +227,6 @@ class VoiceRepository(context: Context) {
         put("enabled", _enabled.value)
         put("provider", _provider.value.id)
         put("autoFallbackOnline", _autoFallbackOnline.value)
-        put("systemVoice", _selectedSystemVoiceName.value)
         put("rate", _rate.value.toDouble())
         put("pitch", _pitch.value.toDouble())
         put("frequency", _frequency.value.name)
@@ -260,12 +242,7 @@ class VoiceRepository(context: Context) {
     fun importJson(json: JSONObject) {
         if (json.has("enabled")) setEnabled(json.optBoolean("enabled", _enabled.value))
         if (json.has("autoFallbackOnline")) {
-            setAutoFallbackOnline(json.optBoolean("autoFallbackOnline", false))
-        }
-        if (json.has("systemVoice")) {
-            val importedSys = json.optString("systemVoice", "").trim()
-            _selectedSystemVoiceName.value = importedSys
-            prefs.edit().putString(KEY_SYSTEM_VOICE, importedSys).apply()
+            setAutoFallbackOnline(json.optBoolean("autoFallbackOnline", true))
         }
         if (json.has("rate")) setRate(json.optDouble("rate", DEFAULT_RATE.toDouble()).toFloat())
         if (json.has("pitch")) setPitch(json.optDouble("pitch", DEFAULT_PITCH.toDouble()).toFloat())
@@ -300,6 +277,77 @@ class VoiceRepository(context: Context) {
         }
     }
 
+    private fun readEistApiKey(): String {
+        val encrypted = prefs.getString(KEY_EIST_API_KEY_ENC, null)
+        if (!encrypted.isNullOrBlank()) {
+            return decryptEistKey(encrypted).orEmpty()
+        }
+        val legacyPlain = prefs.getString(KEY_EIST_API_KEY, "").orEmpty()
+        if (legacyPlain.isNotBlank()) {
+            val sealed = encryptEistKey(legacyPlain)
+            if (sealed != null) {
+                prefs.edit()
+                    .putString(KEY_EIST_API_KEY_ENC, sealed)
+                    .remove(KEY_EIST_API_KEY)
+                    .apply()
+            }
+        }
+        return legacyPlain
+    }
+
+    private fun writeEistApiKey(editor: android.content.SharedPreferences.Editor, apiKey: String) {
+        if (apiKey.isBlank()) {
+            editor.remove(KEY_EIST_API_KEY_ENC).remove(KEY_EIST_API_KEY)
+            return
+        }
+        val sealed = encryptEistKey(apiKey)
+        if (sealed != null) {
+            editor.putString(KEY_EIST_API_KEY_ENC, sealed).remove(KEY_EIST_API_KEY)
+        } else {
+            // Preserve the user's key if Keystore is unavailable in this environment.
+            editor.putString(KEY_EIST_API_KEY, apiKey)
+        }
+    }
+
+    private fun keystoreKey(create: Boolean): SecretKey? = runCatching {
+        val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+        (ks.getKey(KEYSTORE_ALIAS, null) as? SecretKey)?.let { return@runCatching it }
+        if (!create) return@runCatching null
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+        gen.init(
+            KeyGenParameterSpec.Builder(
+                KEYSTORE_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build(),
+        )
+        gen.generateKey()
+    }.getOrNull()
+
+    private fun encryptEistKey(plain: String): String? = runCatching {
+        val key = keystoreKey(create = true) ?: return@runCatching null
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val ivB64 = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+        val ctB64 = Base64.encodeToString(cipher.doFinal(plain.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+        "$ENC_PREFIX$ivB64:$ctB64"
+    }.getOrNull()
+
+    private fun decryptEistKey(encoded: String): String? = runCatching {
+        if (!encoded.startsWith(ENC_PREFIX)) return@runCatching null
+        val parts = encoded.removePrefix(ENC_PREFIX).split(':', limit = 2)
+        if (parts.size != 2) return@runCatching null
+        val key = keystoreKey(create = false) ?: return@runCatching null
+        val iv = Base64.decode(parts[0], Base64.NO_WRAP)
+        val ct = Base64.decode(parts[1], Base64.NO_WRAP)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+        String(cipher.doFinal(ct), Charsets.UTF_8)
+    }.getOrNull()
+
     companion object {
         const val PREFS = "zeek_voice_studio"
         private const val LEGACY_PREFS = "zeek_voice"
@@ -308,7 +356,6 @@ class VoiceRepository(context: Context) {
         private const val KEY_PROVIDER = "tts_provider"
         private const val KEY_AUTO_FALLBACK_ONLINE = "auto_fallback_online"
         private const val KEY_VOICE_ID = "selected_voice_id"
-        private const val KEY_SYSTEM_VOICE = "selected_system_voice"
         private const val KEY_RATE = "speech_rate"
         private const val KEY_PITCH = "speech_pitch"
         private const val KEY_FREQUENCY = "commentary_frequency"
@@ -318,6 +365,11 @@ class VoiceRepository(context: Context) {
         private const val KEY_EDGE_RATE_PERCENT = "edge_rate_percent"
         private const val KEY_EDGE_PITCH_HZ = "edge_pitch_hz"
         private const val KEY_EIST_API_KEY = "eist_api_key"
+        private const val KEY_EIST_API_KEY_ENC = "eist_api_key_enc"
+        private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+        private const val KEYSTORE_ALIAS = "ensemble_eist_api_key_v1"
+        private const val ENC_PREFIX = "v1:"
+        private const val GCM_TAG_BITS = 128
         private const val KEY_EIST_VOICE = "eist_voice"
         private const val KEY_EIST_FORMAT = "eist_format"
 

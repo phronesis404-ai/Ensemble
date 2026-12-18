@@ -652,22 +652,24 @@ object ZeekSetActions {
                     repeat(ZeekSetStore.MAX_SET_SIZE) { index ->
                         if (remaining.isEmpty()) return@repeat
                         val progress = (index + 1).toDouble() / ZeekSetStore.MAX_SET_SIZE
-                        val ranked = app.myspoti.automix.DjSetPlanner.rankNext(
+                        val pick = rankAndPickNextDjCandidate(
                             current = previous,
-                            candidates = djPool(remaining.map { it.third }, previous, artistUse),
+                            candidates = remaining.map { it.third },
+                            artistUse = artistUse,
                             vibe = activeVibe,
                             alreadyPlayed = selectedIds,
+                            recentEnergy = recentEnergies,
                             recentArtistIds = artistUse.keys + previous.artistIds,
                             olderArtistIds = olderArtists,
-                            recentEnergy = recentEnergies,
                             feedback = activeFeedback,
                             mixItUp = round > 0,
                             modeProgress = progress,
                             allowHalfDouble = allowHalfDouble,
                             customVibe = activeCustom,
                             discoveryBias = discoveryBias,
-                        )
-                        val pick = pickWeightedCandidate(ranked, scoreOf = { it.score }, spread = spread, random = rng) ?: return@repeat
+                            spread = spread,
+                            random = rng,
+                        ) ?: return@repeat
                         val chosen = remaining.firstOrNull { it.third.id == pick.track.id } ?: return@repeat
                         selected += chosen.second
                         selectedGenres[pick.track.id] = chosen.first.genres

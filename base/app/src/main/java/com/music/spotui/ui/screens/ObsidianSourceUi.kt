@@ -313,3 +313,98 @@ fun ObsidianSettingsDialog(onDismiss: () -> Unit) {
         },
     )
 }
+
+/** Permission review prompt shown before installing Obsidian from `ensemble-extensions`. */
+@Composable
+internal fun ObsidianPermissionDialog() {
+    val installState by ObsidianSource.installState.collectAsStateWithLifecycle()
+    val pending = installState.pending ?: return
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = { ObsidianSource.dismissPendingInstall() },
+        containerColor = tone(0xFF1F1B2B),
+        title = {
+            Text(
+                "Install Obsidian ${pending.version}?",
+                color = AppText,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "This third-party extension is downloaded from phronesis404-ai/ensemble-extensions.",
+                    color = AppMuted,
+                    fontSize = 13.sp,
+                )
+                if (pending.showThirdPartyNotice) {
+                    Text(
+                        "Third-party extensions run outside Ensemble's built-in Spotify client. Only install if you trust this source.",
+                        color = AppText,
+                        fontSize = 12.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(alpha = 0.06f))
+                            .padding(10.dp),
+                    )
+                }
+                if (pending.permissions.isNotEmpty()) {
+                    Text(
+                        "Requested permissions:",
+                        color = AppMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                pending.permissions.forEach { ask ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(alpha = 0.06f))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            "${ask.key} (${ask.level.name.lowercase()})",
+                            color = if (ask.critical) Color(0xFFFFAB91) else Color(0xFFB794F6),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (ask.why.isNotBlank()) {
+                            Text(ask.why, color = AppText, fontSize = 12.sp)
+                        }
+                        if (ask.hosts.isNotEmpty()) {
+                            Text(
+                                ask.hosts.take(6).joinToString(", ") + if (ask.hosts.size > 6) " +${ask.hosts.size - 6}" else "",
+                                color = AppMuted,
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { scope.launch { ObsidianSource.confirmPendingInstall() } },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C4DFF), contentColor = Color.White),
+            ) {
+                Text("Install & Allow", fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { ObsidianSource.dismissPendingInstall() }) {
+                Text("Cancel", color = AppMuted)
+            }
+        },
+    )
+}

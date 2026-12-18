@@ -567,7 +567,9 @@ fun SettingsScreen(navController: NavController) {
                 checked = com.music.spotui.data.preferences.DynamicColorPref.on,
                 onChecked = { com.music.spotui.data.preferences.DynamicColorPref.set(ctx, it) },
             )
-            if (!com.music.spotui.data.preferences.DynamicColorPref.active) AccentRow(com.music.spotui.data.preferences.Look.CLASSIC)
+            if (!com.music.spotui.data.preferences.DynamicColorPref.active ||
+                com.music.spotui.data.api.SupportReminder.accentOf(com.music.spotui.data.preferences.Look.CLASSIC).isAdaptive
+            ) AccentRow(com.music.spotui.data.preferences.Look.CLASSIC)
             OptionRow(
                 label = stringResource(R.string.settings_system_font_title),
                 detail = stringResource(R.string.settings_system_font_detail),

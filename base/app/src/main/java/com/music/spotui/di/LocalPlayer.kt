@@ -564,6 +564,7 @@ object LocalPlayer {
         listUri = contextUri
         lastPublishedQueueKey = null
         active.value = true
+        if (!isStation) com.music.spotui.radio.RadioPlayer.clearStarted()
         endFade()
         val p = player()
         p.shuffleModeEnabled = false
@@ -1254,7 +1255,7 @@ object LocalPlayer {
             if (d.playWhenReady && MixPreparation.preserveOutgoing(d.isPlaying, a.isPlaying)) {
                 if (!run.bufferedHold) com.music.spotui.automix.AutoMix.journal("incoming deck buffering: keeping the outgoing song")
                 run.bufferedHold = true
-                a.volume = (a.volume + 0.04f).coerceAtMost(1f); d.volume = 0f
+                a.volume = (a.volume + 0.04f).coerceAtMost(targetVolume()); d.volume = 0f
                 run.eqA?.neutral()
                 segueStages[a]?.release()
                 return true
@@ -1325,8 +1326,8 @@ object LocalPlayer {
             } else {
                 val lv = plan.levels(x)
                 val recovery = if (run.recoveryStartedAt == 0L) 1f else ((android.os.SystemClock.uptimeMillis() - run.recoveryStartedAt) / 400f).coerceIn(0f, 1f)
-                a.volume = lv.gainA.toFloat() * (run.recoveryGainA + (1f - run.recoveryGainA) * recovery)
-                d.volume = lv.gainB.toFloat()
+                a.volume = lv.gainA.toFloat() * (run.recoveryGainA + (1f - run.recoveryGainA) * recovery) * targetVolume()
+                d.volume = lv.gainB.toFloat() * targetVolume()
                 if (com.music.spotui.automix.AutoMix.djEq) { run.eqA?.set(lv.lowA, lv.highA); run.eq?.set(lv.lowB, lv.highB) }
                 // B low in the mix, or a cut (B whole at once, A out within two beats): corrected fast.
                 if (run.recoveryStartedAt == 0L) glide(run, a, x)
@@ -1588,8 +1589,8 @@ object LocalPlayer {
             val p = exo ?: return
             if (outgoing != null && mix == null) {
                 val t = CrossfadeRamp.progress(p.currentPosition, fadeMs)
-                p.volume = CrossfadeRamp.incomingGain(t)
-                outgoing?.volume = CrossfadeRamp.outgoingGain(t)
+                p.volume = CrossfadeRamp.incomingGain(t) * targetVolume()
+                outgoing?.volume = CrossfadeRamp.outgoingGain(t) * targetVolume()
                 if (t >= 1f) endFade() else handler.postDelayed(this, 40)
                 return
             }
@@ -1721,8 +1722,36 @@ object LocalPlayer {
         val clamped = gain.coerceIn(0.15f, 1f)
         voiceDuckGain = clamped
         val apply = Runnable {
-            if (outgoing == null && mix == null) {
-                exo?.volume = targetVolume()
+            val target = targetVolume()
+            val p = exo
+            val out = outgoing
+            val run = mix
+            if (out == null && run == null) {
+                p?.volume = target
+            } else if (p != null && out != null && run == null) {
+                val t = CrossfadeRamp.progress(p.currentPosition, fadeMs)
+                p.volume = CrossfadeRamp.incomingGain(t) * target
+                out.volume = CrossfadeRamp.outgoingGain(t) * target
+            } else if (p != null && run != null) {
+                val a = run.a
+                if (run.state == MixState.MIXING && a != null) {
+                    if (run.plan.segue != null) {
+                        a.volume = target
+                        run.deck.volume = target
+                    } else if (run.bufferedHold) {
+                        a.volume = a.volume.coerceAtMost(target)
+                    } else {
+                        val x = run.progress()
+                        val lv = run.plan.levels(x)
+                        val recovery = if (run.recoveryStartedAt == 0L) 1f else ((android.os.SystemClock.uptimeMillis() - run.recoveryStartedAt) / 400f).coerceIn(0f, 1f)
+                        a.volume = lv.gainA.toFloat() * (run.recoveryGainA + (1f - run.recoveryGainA) * recovery) * target
+                        run.deck.volume = lv.gainB.toFloat() * target
+                    }
+                } else if (run.state == MixState.RESTORING) {
+                    run.deck.volume = run.plan.gainAfter(run.deck.currentPosition / 1000.0).toFloat() * target
+                } else {
+                    p.volume = target
+                }
             }
         }
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
@@ -1935,16 +1964,23 @@ object LocalPlayer {
         continues = false
         forgetRadio()
         if (trimUpcoming) {
-            val p = exo ?: return
-            val cur = p.currentMediaItemIndex
-            if (cur >= 0 && cur + 1 < tracks.size) {
-                if (cur + 1 < p.mediaItemCount) p.removeMediaItems(cur + 1, p.mediaItemCount)
-                val removed = tracks.subList(cur + 1, tracks.size).toSet()
-                tracks.subList(cur + 1, tracks.size).clear()
-                queued.removeAll(removed)
-                unshuffled = unshuffled?.filterNot { it in removed }
-                prefetchNext(p)
-                publish()
+            val trim = Runnable {
+                val p = exo ?: return@Runnable
+                val cur = p.currentMediaItemIndex
+                if (cur >= 0 && cur + 1 < tracks.size) {
+                    if (cur + 1 < p.mediaItemCount) p.removeMediaItems(cur + 1, p.mediaItemCount)
+                    val removed = tracks.subList(cur + 1, tracks.size).toSet()
+                    tracks.subList(cur + 1, tracks.size).clear()
+                    queued.removeAll(removed)
+                    unshuffled = unshuffled?.filterNot { it in removed }
+                    prefetchNext(p)
+                    publish()
+                }
+            }
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                trim.run()
+            } else {
+                handler.post(trim)
             }
         }
     }

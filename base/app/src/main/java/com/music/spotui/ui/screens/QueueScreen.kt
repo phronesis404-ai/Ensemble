@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.AutoAwesome
 import kotlinx.coroutines.launch
@@ -166,7 +167,7 @@ fun QueueScreen(navController: NavController) {
                 )
             } else {
                 Icon(
-                    imageVector = Icons.Filled.Equalizer,
+                    imageVector = Icons.Rounded.GraphicEq,
                     contentDescription = stringResource(R.string.zeek_queue_action),
                     tint = if (com.music.spotui.zeek.ZeekSetStore.active.value) AppPalette else AppText,
                     modifier = Modifier.size(24.dp).clickable(

@@ -753,6 +753,7 @@ private fun ShimmerText(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun CircleGlyph(
     icon: ImageVector,
@@ -760,29 +761,59 @@ internal fun CircleGlyph(
     onClick: () -> Unit,
     active: Boolean = false,
     busy: Boolean = false,
+    prominent: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
 ) {
+    val playerTint = LocalPlayerTint.current
+    val strongActive = active && prominent
     val discAlpha by animateFloatAsState(
-        targetValue = if (active) 0.40f else 0.24f,
+        targetValue = when {
+            strongActive -> 0.88f
+            active -> 0.40f
+            else -> 0.24f
+        },
         label = "glyphDisc",
     )
+    val contentTint = if (strongActive) {
+        com.music.spotui.ui.theme.onAccentColor(playerTint)
+    } else {
+        playerTint
+    }
+    val clickModifier = if (onLongClick != null) {
+        Modifier.combinedClickable(
+            enabled = !busy,
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = {
+                Haptics.click()
+                onClick()
+            },
+            onLongClick = {
+                Haptics.click()
+                onLongClick()
+            },
+        )
+    } else {
+        Modifier.clickable(
+            enabled = !busy,
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+        ) {
+            Haptics.click()
+            onClick()
+        }
+    }
     Box(
         modifier = Modifier
             .size(34.dp)
             .clip(CircleShape)
-            .background(LocalPlayerTint.current.copy(alpha = discAlpha))
-            .clickable(
-                enabled = !busy,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-            ) {
-                Haptics.click()
-                onClick()
-            },
+            .background(playerTint.copy(alpha = discAlpha))
+            .then(clickModifier),
         contentAlignment = Alignment.Center,
     ) {
         if (busy) {
             androidx.compose.material3.CircularProgressIndicator(
-                color = LocalPlayerTint.current,
+                color = contentTint,
                 strokeWidth = 2.dp,
                 modifier = Modifier.size(16.dp),
             )
@@ -795,7 +826,7 @@ internal fun CircleGlyph(
                 Icon(
                     imageVector = glyph,
                     contentDescription = contentDescription,
-                    tint = LocalPlayerTint.current,
+                    tint = contentTint,
                     modifier = Modifier.size(19.dp),
                 )
             }

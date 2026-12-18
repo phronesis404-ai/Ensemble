@@ -18,6 +18,7 @@
     <string name="no_devices">No devices found</string>
     <string name="sleep_minutes">%1$d minutes</string>
     <string name="playing_on">Playing on:\u0020</string>
+    <string name="playing_from">Playing from:\u0020</string>
     <string name="next_in_queue">Next in queue</string>
     <string name="next_from">Next from: %1$s</string>
     <string name="next_up">Next up</string>

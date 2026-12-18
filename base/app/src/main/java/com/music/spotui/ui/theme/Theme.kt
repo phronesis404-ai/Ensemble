@@ -9,10 +9,15 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+
+/** Picks high-contrast foreground text/icon color for any preset, adaptive, or custom accent. */
+internal fun onAccentColor(accent: Color): Color =
+    if (accent.luminance() < 0.35f) Color.White else Color.Black
 
 /**
  * Spotify's dark palette, so the Material components that read the scheme (switches,
@@ -22,15 +27,15 @@ import androidx.core.view.WindowCompat
  */
 private fun spotifyColorScheme(accent: Color) = darkColorScheme(
     primary = accent,
-    onPrimary = Color.Black,
+    onPrimary = onAccentColor(accent),
     primaryContainer = accent,
-    onPrimaryContainer = Color.Black,
+    onPrimaryContainer = onAccentColor(accent),
     secondary = Color.White,
     onSecondary = Color.Black,
     secondaryContainer = Color(0xFF1F1F24),
     onSecondaryContainer = Color(0xFFF5F5F7),
     tertiary = accent,
-    onTertiary = Color.Black,
+    onTertiary = onAccentColor(accent),
     background = AppBackground,
     onBackground = Color(0xFFF5F5F7),
     surface = AppBackground,

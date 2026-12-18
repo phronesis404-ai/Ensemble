@@ -28,10 +28,18 @@ object ObsidianSource {
     private const val PREFS = "obsidian_source_prefs"
     private const val KEY_PREFER_DJ = "prefer_for_dj_mode"
 
+    data class PendingInstall(
+        val version: String,
+        val permissions: List<app.myspoti.extensions.Ask>,
+        val showThirdPartyNotice: Boolean,
+        val fetched: ExtensionUpdates.Fetched,
+    )
+
     data class InstallState(
         val installing: Boolean = false,
         val status: String? = null,
         val error: String? = null,
+        val pending: PendingInstall? = null,
     )
 
     @Volatile private var loaded = false
@@ -161,11 +169,11 @@ object ObsidianSource {
     }
 
     /**
-     * Downloads, SHA-256 verifies, installs, enables, and promotes Obsidian from
-     * `phronesis404-ai/ensemble-extensions`. Safe to call from Setup, Settings, or Zeek DJ.
+     * Downloads and verifies Obsidian from `phronesis404-ai/ensemble-extensions`, then pauses
+     * for explicit user permission confirmation before calling `Extensions.install`.
      */
     suspend fun installFromOfficialRepo(): Result<Unit> {
-        if (_installState.value.installing) return Result.success(Unit)
+        if (_installState.value.installing || _installState.value.pending != null) return Result.success(Unit)
         _installState.value = InstallState(installing = true, status = "Checking ensemble-extensions…", error = null)
         return try {
             val catalog = Extensions.catalog(ExtensionStore.OFFICIAL_REPO, fresh = true)
@@ -173,18 +181,23 @@ object ObsidianSource {
                 ?: throw ExtensionException("Obsidian is not currently listed in ensemble-extensions.")
             _installState.value = InstallState(installing = true, status = "Downloading Obsidian ${entry.version}…", error = null)
             val fetched = Extensions.fetch(ExtensionStore.OFFICIAL_REPO, entry)
-            _installState.value = InstallState(installing = true, status = "Installing & verifying SHA-256…", error = null)
-            Extensions.install(
-                zip = fetched.zip,
-                p = fetched.pkg,
-                granted = Grants.keys(fetched.pkg.manifest),
-                source = ExtensionStore.OFFICIAL_REPO,
-                noticeAccepted = true,
-                origin = fetched.origin,
-                accepted = true,
+            val asks = fetched.pkg.manifest.asks()
+            val needsNotice = fetched.pkg.manifest.welcome != null ||
+                !Extensions.registry.value.noticeAccepted.contains(ID)
+            if (asks.isEmpty() && !needsNotice) {
+                return finishInstall(fetched)
+            }
+            _installState.value = InstallState(
+                installing = false,
+                status = "Review permissions to finish installing Obsidian ${fetched.pkg.manifest.version}.",
+                error = null,
+                pending = PendingInstall(
+                    version = fetched.pkg.manifest.version,
+                    permissions = asks,
+                    showThirdPartyNotice = needsNotice,
+                    fetched = fetched,
+                ),
             )
-            makePrimary()
-            _installState.value = InstallState(installing = false, status = "Obsidian ${fetched.pkg.manifest.version} installed & ready for Zeek DJ", error = null)
             Result.success(Unit)
         } catch (ce: CancellationException) {
             _installState.value = InstallState()
@@ -194,6 +207,47 @@ object ObsidianSource {
             _installState.value = InstallState(installing = false, status = null, error = msg)
             Result.failure(e)
         }
+    }
+
+    /** Completes a pending official install after the user reviews and accepts its requested permissions. */
+    suspend fun confirmPendingInstall(): Result<Unit> {
+        val pending = _installState.value.pending ?: return Result.success(Unit)
+        _installState.value = InstallState(installing = true, status = "Installing Obsidian ${pending.version}…", error = null)
+        return try {
+            finishInstall(pending.fetched)
+        } catch (ce: CancellationException) {
+            _installState.value = InstallState()
+            throw ce
+        } catch (e: Throwable) {
+            val msg = e.message?.takeIf { it.isNotBlank() } ?: "Could not install Obsidian. Check your connection and try again."
+            _installState.value = InstallState(installing = false, status = null, error = msg)
+            Result.failure(e)
+        }
+    }
+
+    fun dismissPendingInstall() {
+        if (_installState.value.pending != null) {
+            _installState.value = InstallState()
+        }
+    }
+
+    private suspend fun finishInstall(fetched: ExtensionUpdates.Fetched): Result<Unit> {
+        Extensions.install(
+            zip = fetched.zip,
+            p = fetched.pkg,
+            granted = Grants.keys(fetched.pkg.manifest),
+            source = ExtensionStore.OFFICIAL_REPO,
+            noticeAccepted = true,
+            origin = fetched.origin,
+            accepted = true,
+        )
+        makePrimary()
+        _installState.value = InstallState(
+            installing = false,
+            status = "Obsidian ${fetched.pkg.manifest.version} installed & ready for Zeek DJ",
+            error = null,
+        )
+        return Result.success(Unit)
     }
 
     fun clearInstallError() {

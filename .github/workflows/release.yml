@@ -77,10 +77,6 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
-      - name: Fetch static-linked sherpa-onnx runtime
-        working-directory: .
-        run: bash tools/fetch_sherpa_onnx.sh
-
       - name: Prepare signing mode
         env:
           SINGLE_KEYSTORE: ${{ secrets.ENSEMBLE_KEYSTORE_BASE64 }}

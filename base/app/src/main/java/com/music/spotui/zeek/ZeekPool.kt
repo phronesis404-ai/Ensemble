@@ -173,3 +173,40 @@ internal fun pickMixRankIndex(size: Int, position: Int, mixRound: Int): Int {
     if (mixRound <= 0 || size <= 1 || position > 0) return 0
     return Math.floorMod(mixRound, minOf(3, size))
 }
+
+/** Shared pool-filter, rank, and weighted pick step used by ZeekViewModel, ZeekSetActions, and ZeekDjReplenisher. */
+internal fun rankAndPickNextDjCandidate(
+    current: DjTrackCandidate,
+    candidates: List<DjTrackCandidate>,
+    artistUse: Map<String, Int>,
+    vibe: app.myspoti.automix.DjVibe,
+    alreadyPlayed: Set<String>,
+    recentEnergy: List<Double> = emptyList(),
+    recentArtistIds: Set<String>,
+    olderArtistIds: Set<String>,
+    feedback: app.myspoti.automix.ZeekFeedback,
+    mixItUp: Boolean,
+    modeProgress: Double,
+    allowHalfDouble: Boolean,
+    customVibe: app.myspoti.automix.DjVibeSpec?,
+    discoveryBias: Double,
+    spread: Double,
+    random: Random?,
+): app.myspoti.automix.DjRecommendation? {
+    val ranked = app.myspoti.automix.DjSetPlanner.rankNext(
+        current = current,
+        candidates = djPool(candidates, current, artistUse),
+        vibe = vibe,
+        alreadyPlayed = alreadyPlayed,
+        recentEnergy = recentEnergy,
+        recentArtistIds = recentArtistIds,
+        olderArtistIds = olderArtistIds,
+        feedback = feedback,
+        mixItUp = mixItUp,
+        modeProgress = modeProgress,
+        allowHalfDouble = allowHalfDouble,
+        customVibe = customVibe,
+        discoveryBias = discoveryBias,
+    )
+    return pickWeightedCandidate(ranked, scoreOf = { it.score }, spread = spread, random = random)
+}

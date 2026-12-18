@@ -66,10 +66,6 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
-      - name: Fetch static-linked sherpa-onnx runtime
-        working-directory: .
-        run: bash tools/fetch_sherpa_onnx.sh
-
       - name: Prepare signing mode
         env:
           SINGLE_KEYSTORE: ${{ secrets.ENSEMBLE_KEYSTORE_BASE64 }}
@@ -129,8 +125,8 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          VERSION="1.2.1-nightly.${RUN_NUM}"
-          VERSION_CODE="$((101500 + RUN_NUM))"
+          VERSION="1.2.2-nightly.${RUN_NUM}"
+          VERSION_CODE="$((102500 + RUN_NUM))"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
           echo "TAG=v${VERSION}" >> "$GITHUB_ENV"

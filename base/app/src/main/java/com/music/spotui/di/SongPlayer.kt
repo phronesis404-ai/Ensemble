@@ -1407,6 +1407,16 @@ object SongPlayer {
      * [alone]: no list at all, not even the one that registered the track (a search hit), so
      * Spotify goes on with its own autoplay of related songs instead of, say, Liked Songs.
      */
+    /** Deactivates Zeek DJ Mode and YouRadio so explicit playlist/album playback takes over cleanly. */
+    fun stopAutoModes() {
+        AutoModeGuard.stopIfActive(
+            djActive = com.music.spotui.zeek.ZeekSetStore.active.value,
+            radioActive = com.music.spotui.youradio.YouRadioController.state.value.active,
+            stopDj = { com.music.spotui.zeek.ZeekSetStore.setActive(false) },
+            stopRadio = { com.music.spotui.youradio.YouRadioController.stopRadio() },
+        )
+    }
+
     fun playSong(
         song: String, context: Context? = null, contextUri: String? = null, order: List<String>? = null, positionMs: Long? = null,
         songs: List<SongsModel>? = null, askExtensions: Boolean = true, alone: Boolean = false,
@@ -1414,6 +1424,9 @@ object SongPlayer {
     ) {
         userActed()
         MixedPlaylistQueue.clear()
+        if (AutoModeGuard.shouldStopForPlaySong(contextUri, alone)) {
+            stopAutoModes()
+        }
         // A song of another provider (the catalog's): played as its Spotify recording once found, alone.
         val catalogSong = song.startsWith(com.music.spotui.data.catalog.CatalogRuntime.PLAY_PREFIX)
         val spoken = song.startsWith("episode:") || song.startsWith("chapter:")
@@ -1893,8 +1906,11 @@ object SongPlayer {
 
     /** When the user last skipped, went back, paused, played or picked a song (elapsedRealtime). */
     @Volatile private var userActedAt = 0L
+    @Volatile private var pendingQueueHandoff: kotlinx.coroutines.Job? = null
     private fun userActed() {
         userActedAt = android.os.SystemClock.elapsedRealtime()
+        pendingQueueHandoff?.cancel()
+        pendingQueueHandoff = null
         if (MyspotiRuntime.isStarted) runCatching { MyspotiRuntime.spotify.player.noteUserAction() }
         invalidateHandoff()
     }
@@ -3740,10 +3756,10 @@ object SongPlayer {
      * out then, as a Spotify local file nothing matched and a greyed song are. The two queues
      * are separate, so a mixed list is split between them, each part in order.
      */
-    fun queueSongs(songs: List<SongsModel>, next: Boolean, replaceExisting: Boolean = false, done: (Int) -> Unit) {
+    fun queueSongs(songs: List<SongsModel>, next: Boolean, replaceExisting: Boolean = false, forceSpotify: Boolean = false, done: (Int) -> Unit) {
         Haptics.confirm()
         scope.launch {
-            val local = LocalPlayer.active.value
+            val local = !forceSpotify && LocalPlayer.active.value
             val rows = songs.filter { it.playable && !it.isUnmatchedLocal }
             val files = if (local && rows.any { it.isDeviceFile })
                 runCatching { com.music.spotui.data.local.LocalMusic.tracks(Graph.app) }.getOrDefault(emptyList()).associateBy { com.music.spotui.data.local.LocalFileMatch.key(it) }
@@ -3852,7 +3868,7 @@ object SongPlayer {
                 contextName = "",
                 fallback = {
                     playSong(trackId, context = context, askExtensions = false, alone = true)
-                    queueSongs(upcoming, next = false, replaceExisting = replaceExisting) {}
+                    queueAfterPlayHandOff(trackId, upcoming, replaceExisting = replaceExisting, forceSpotify = true)
                 },
                 songs = batch,
                 contextUri = "",
@@ -3862,7 +3878,31 @@ object SongPlayer {
             return
         }
         playSong(trackId, context = context, songs = listOf(first), alone = true)
-        queueSongs(upcoming, next = false, replaceExisting = replaceExisting) {}
+        queueAfterPlayHandOff(trackId, upcoming, replaceExisting = replaceExisting, forceSpotify = false)
+    }
+
+    private fun queueAfterPlayHandOff(
+        startedTrackId: String,
+        upcoming: List<SongsModel>,
+        replaceExisting: Boolean,
+        forceSpotify: Boolean,
+    ) {
+        if (upcoming.isEmpty()) return
+        pendingQueueHandoff?.cancel()
+        val job = scope.launch {
+            val deadline = SystemClock.elapsedRealtime() + 2_000L
+            while (SystemClock.elapsedRealtime() < deadline) {
+                if (coroutineContext[kotlinx.coroutines.Job]?.isActive == false) return@launch
+                val localActive = LocalPlayer.active.value
+                val localPlayingStarted = localActive && LocalPlayer.current()?.let(LocalPlayer::spotifyIdOf) == startedTrackId
+                val spotifyReady = !localActive && currentTrackId == startedTrackId
+                if (if (forceSpotify) spotifyReady else (localPlayingStarted || spotifyReady)) break
+                kotlinx.coroutines.delay(50)
+            }
+            queueSongs(upcoming, next = false, replaceExisting = replaceExisting, forceSpotify = forceSpotify) {}
+        }
+        pendingQueueHandoff = job
+        job.invokeOnCompletion { if (pendingQueueHandoff === job) pendingQueueHandoff = null }
     }
 
     /** Removes an upcoming track matching [trackId] from whichever player queue is active. */
@@ -4241,6 +4281,10 @@ object SongPlayer {
     private fun localSong(t: com.music.spotui.data.local.LocalTrack, dur: Long = t.durationMs): SongsModel {
         val trackId = LocalPlayer.spotifyIdOf(t)
         val meta = if (trackId.isNotBlank()) com.music.spotui.data.local.TrackIdentityResolver.cached(t.uri.toString()) else null
+        val offlineMeta = com.music.spotui.data.offline.OfflineStore.byLocalId(t.id)
+        val resolvedArtists = meta?.artistIds?.takeIf { it.isNotEmpty() }
+            ?: offlineMeta?.artistIds?.takeIf { it.isNotEmpty() }
+            ?: if (trackId.isNotBlank()) com.music.spotui.zeek.ZeekSetStore.artistIdsFor(trackId) else emptyList()
         return SongsModel(
             id = if (trackId.isNotBlank()) songIdFor(trackId, "") else ("local:" + t.id).hashCode() and 0x7fffffff,
             title = t.title,
@@ -4251,7 +4295,7 @@ object SongPlayer {
             durationMs = dur.toInt(),
             spotifyTrackId = trackId,
             albumId = meta?.albumId.orEmpty(),
-            artistIds = meta?.artistIds.orEmpty(),
+            artistIds = resolvedArtists,
         )
     }
 

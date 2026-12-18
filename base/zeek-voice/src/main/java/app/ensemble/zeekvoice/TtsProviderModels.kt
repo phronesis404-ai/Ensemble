@@ -18,13 +18,6 @@ enum class TtsProvider(
     val subtitle: String,
     val isOnline: Boolean,
 ) {
-    OFFLINE_SYSTEM(
-        id = "system",
-        displayName = "Offline / System TTS",
-        shortLabel = "Offline",
-        subtitle = "Built-in Android voices · works offline",
-        isOnline = false,
-    ),
     EDGE_TTS(
         id = "edge",
         displayName = "Microsoft Edge TTS",
@@ -43,7 +36,7 @@ enum class TtsProvider(
 
     companion object {
         fun fromId(id: String?): TtsProvider =
-            entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) } ?: OFFLINE_SYSTEM
+            entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) } ?: EDGE_TTS
     }
 }
 

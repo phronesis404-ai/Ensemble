@@ -246,10 +246,10 @@ class TtsProvidersTest {
     }
 
     @Test
-    fun routerNeverFallsBackToOfflineAndOnlyUsesOtherOnlineWhenEnabled() = runTest {
-        assertTrue(
-            TtsProviderRouter.candidateOrder(TtsProvider.OFFLINE_SYSTEM, true) { true }.isEmpty(),
-        )
+    fun routerOnlyUsesOtherOnlineWhenEnabledAndMapsLegacySystemToEdge() = runTest {
+        assertEquals(TtsProvider.EDGE_TTS, TtsProvider.fromId("system"))
+        assertEquals(TtsProvider.EDGE_TTS, TtsProvider.fromId(null))
+        assertEquals(TtsProvider.EDGE_TTS, TtsProvider.fromId("unknown"))
         assertEquals(
             listOf(TtsProvider.EDGE_TTS),
             TtsProviderRouter.candidateOrder(TtsProvider.EDGE_TTS, false) { true },
