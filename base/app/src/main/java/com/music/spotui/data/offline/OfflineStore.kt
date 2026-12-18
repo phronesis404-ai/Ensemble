@@ -455,6 +455,39 @@ object OfflineStore {
         }
     }
 
+    /**
+     * Drops offline index entries whose underlying public or custom-folder audio file was deleted
+     * externally (e.g. via the Offline screen's "Modify Files" bulk delete).
+     */
+    fun pruneDeletedLocalFiles(deletedTracks: List<LocalTrack>) {
+        if (deletedTracks.isEmpty() || tracks.isEmpty()) return
+        val deletedUris = deletedTracks.mapTo(HashSet()) { it.uri.toString() }
+        val deletedNames = buildSet {
+            deletedTracks.forEach { t ->
+                if (t.displayName.isNotBlank()) add(t.displayName)
+                t.uri.lastPathSegment?.substringAfterLast('/')?.takeIf(String::isNotBlank)?.let(::add)
+            }
+        }
+        synchronized(lock) {
+            val gone = ArrayList<OfflineTrack>()
+            for ((id, t) in tracks.entries.toList()) {
+                val matchesTree = t.treeUri != null && t.treeUri in deletedUris
+                val matchesPublic = t.public && t.file.isNotBlank() && t.file in deletedNames && !audioFile(t).exists()
+                if (matchesTree || matchesPublic) {
+                    tracks.remove(id)
+                    status.remove(id)
+                    if (t.cover.isNotBlank()) runCatching { File(coverDir, t.cover).delete() }
+                    runCatching { lyricsFile(id)?.delete() }
+                    gone += t
+                }
+            }
+            if (gone.isNotEmpty()) {
+                runCatching { writeIndex() }
+                deleted(gone)
+            }
+        }
+    }
+
     fun removeAll() {
         synchronized(lock) {
             val all = tracks.values.toList()

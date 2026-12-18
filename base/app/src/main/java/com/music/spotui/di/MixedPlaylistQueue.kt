@@ -170,6 +170,49 @@ object MixedPlaylistQueue {
         lastAdvancedKey = ""
     }
 
+    /**
+     * Drops deleted device files (identified by [LocalFileMatch.key], e.g. `local:<uri>`) from the
+     * active mixed playlist plan. Returns `true` if the currently playing mixed entry was deleted
+     * and playback was already advanced or cleared here. Must be called on the main thread.
+     */
+    fun removeDeviceKeys(keys: Set<String>): Boolean {
+        if (keys.isEmpty()) return false
+        deviceFiles = deviceFiles - keys
+        val p = plan ?: return false
+        val oldCur = p.current()
+        val oldIndex = p.index
+        var removedBefore = 0
+        val kept = ArrayList<SongsModel>(p.entries.size)
+        p.entries.forEachIndexed { i, entry ->
+            if (entry.isDeviceFile && entry.url in keys) {
+                if (i < oldIndex) removedBefore++
+            } else {
+                kept += entry
+            }
+        }
+        if (kept.size == p.entries.size) return false
+        val curRemoved = oldCur != null && oldCur.isDeviceFile && oldCur.url in keys
+        if (kept.isEmpty()) {
+            plan = null
+            spotifyRunUris = emptySet()
+            sawPlayingCurrentSpotify = false
+            lastAdvancedKey = ""
+            if (curRemoved) LocalPlayer.stop()
+            SongPlayer.refreshQueueDisplay()
+            return curRemoved
+        }
+        val nextIndex = (oldIndex - removedBefore).coerceIn(0, kept.lastIndex)
+        val nextPlan = MixedQueuePlan(p.contextUri, p.contextName, kept, nextIndex)
+        plan = nextPlan
+        lastAdvancedKey = ""
+        if (curRemoved) {
+            playCurrent(nextPlan)
+            return true
+        }
+        SongPlayer.refreshQueueDisplay()
+        return false
+    }
+
     fun toEngineQueue(): SongPlayer.EngineQueue? {
         val p = plan ?: return null
         val cur = p.current() ?: return null

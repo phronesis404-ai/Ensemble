@@ -1995,6 +1995,85 @@ object LocalPlayer {
         }
     }
 
+    /**
+     * Removes deleted device files from the active local queue. If the currently playing file was
+     * deleted, skips cleanly to the next surviving item (or calls [stop] when nothing remains).
+     * Must be called on the main thread.
+     */
+    fun removeDeletedTracks(
+        ids: Set<Long>,
+        uris: Set<String>,
+        handleCurrentPlayback: Boolean = true,
+    ) {
+        if (ids.isEmpty() && uris.isEmpty()) return
+        fun isGone(t: LocalTrack): Boolean = !t.isRadio && (t.id in ids || t.uri.toString() in uris)
+        val p = exo
+        if (p == null) {
+            tracks.removeAll(::isGone)
+            queued.removeAll(::isGone)
+            radioSongs.removeAll(::isGone)
+            unshuffled = unshuffled?.filterNot(::isGone)
+            if (playingQueued?.let(::isGone) == true) playingQueued = null
+            return
+        }
+        val cur = p.currentMediaItemIndex
+        val curTrack = tracks.getOrNull(cur)
+        val curGone = curTrack != null && isGone(curTrack)
+        val wasPlaying = p.isPlaying || p.playWhenReady
+        var droppedBefore = 0
+        var changed = false
+        for (i in tracks.indices.reversed()) {
+            if (i == cur || !isGone(tracks[i])) continue
+            if (i < p.mediaItemCount) p.removeMediaItem(i)
+            val removed = tracks.removeAt(i)
+            queued -= removed
+            radioSongs -= removed
+            unshuffled = unshuffled?.filterNot { it === removed }
+            if (playingQueued === removed) playingQueued = null
+            if (i < cur) droppedBefore++
+            changed = true
+        }
+        if (curGone) {
+            val newCur = tracks.indexOfFirst { it === curTrack }
+            if (tracks.size <= 1) {
+                if (handleCurrentPlayback) {
+                    stop()
+                } else {
+                    if (newCur in tracks.indices) {
+                        if (newCur < p.mediaItemCount) p.removeMediaItem(newCur)
+                        tracks.removeAt(newCur)
+                    }
+                    queued.clear(); radioSongs.clear(); unshuffled = null; playingQueued = null
+                    updateSnapshot(null)
+                    publish()
+                }
+                return
+            }
+            if (newCur in tracks.indices) {
+                if (newCur < p.mediaItemCount) p.removeMediaItem(newCur)
+                val removed = tracks.removeAt(newCur)
+                queued -= removed
+                radioSongs -= removed
+                unshuffled = unshuffled?.filterNot { it === removed }
+                if (playingQueued === removed) playingQueued = null
+            }
+            changed = true
+            if (noFadeFor >= 0) noFadeFor = -1
+            if (handleCurrentPlayback && active.value) {
+                p.prepare()
+                if (wasPlaying) p.play() else p.pause()
+            }
+            updateSnapshot(current())
+        } else if (noFadeFor >= 0) {
+            noFadeFor = (noFadeFor - droppedBefore).coerceAtLeast(-1)
+        }
+        if (changed) {
+            prefetchNext(p)
+            if (tracks.isNotEmpty()) continueIfLast(p)
+            publish()
+        }
+    }
+
     fun remove(index: Int) {
         val p = exo ?: return
         if (index !in tracks.indices || index == p.currentMediaItemIndex) return
