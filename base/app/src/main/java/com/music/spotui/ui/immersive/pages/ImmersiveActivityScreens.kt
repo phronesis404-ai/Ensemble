@@ -291,10 +291,11 @@ fun ImmersiveLocalFilesScreen(navController: NavController) {
                     navController.popBackStack()
                 }
             },
+            modifier = if (selecting) Modifier.padding(bottom = selectionBarBottomPadding + 84.dp) else Modifier,
             actions = if (granted && !selecting) {
                 { ImmersiveBarAction(Icons.Rounded.Folder, stringResource(R.string.local_folders_button), onClick = { choosingFolders = true }) }
             } else null,
-            bottomPadding = if (selecting) selectionBarBottomPadding + 84.dp else Immersive.BottomChrome,
+            bottomPadding = if (selecting) 0.dp else Immersive.BottomChrome,
         ) {
             when {
                 !granted -> item(key = "permission") {
@@ -346,11 +347,7 @@ fun ImmersiveLocalFilesScreen(navController: NavController) {
                                     .background(Immersive.Raised)
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                             ) {
-                                Text(
-                                    text = "${selectedIds.size} selected",
-                                    style = Immersive.Subhead.copy(color = Immersive.Text, fontWeight = FontWeight.SemiBold),
-                                    modifier = Modifier.weight(1f),
-                                )
+                                Spacer(Modifier.weight(1f))
                                 Text(
                                     text = if (allShownSelected) "Clear" else "Select all",
                                     style = Immersive.Subhead.copy(color = Immersive.Accent, fontWeight = FontWeight.SemiBold),
