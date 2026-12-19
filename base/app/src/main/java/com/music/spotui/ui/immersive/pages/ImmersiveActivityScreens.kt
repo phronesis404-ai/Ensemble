@@ -272,14 +272,18 @@ fun ImmersiveLocalFilesScreen(navController: NavController) {
 
     val title = if (selecting) "${selectedIds.size} selected" else stringResource(R.string.local_files_title)
     val n = tracks?.size ?: 0
-    // When scrolling folds the tabs into a pill beside the mini player, dock the bulk action
-    // just above that compact chrome instead of leaving it at the full-height 170 dp position.
     val chromeMinimized = com.music.spotui.ui.immersive.shell.LocalImmersiveChrome.current?.minimized == true
     val compactChromeInset = com.music.spotui.ui.immersive.shell.ImmersiveBarInsets
         .asPaddingValues().calculateBottomPadding()
+    val miniPlayerVisible = np.uri.isNotBlank() || playingLocal || SongPlayer.currentTrackId.isNotBlank()
+    val oneRowChrome = com.music.spotui.ui.components.windowSize().chromeInOneRow
+    // Anchor the action bar to the chrome's actual footprint, not the larger generic 170 dp
+    // content reserve: 56 dp tabs + safe inset, with the mini player and 8 dp gap when stacked.
+    val expandedChromeHeight = 56.dp + compactChromeInset + 2.dp +
+        if (miniPlayerVisible && !oneRowChrome) 64.dp else 0.dp
     val selectionBarBottomPadding = if (chromeMinimized) {
         56.dp + compactChromeInset + 10.dp
-    } else Immersive.BottomChrome + 8.dp
+    } else expandedChromeHeight + 12.dp
     Box(Modifier.fillMaxSize()) {
         ImmersivePage(
             title = title,
