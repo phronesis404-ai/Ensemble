@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -271,6 +272,14 @@ fun ImmersiveLocalFilesScreen(navController: NavController) {
 
     val title = if (selecting) "${selectedIds.size} selected" else stringResource(R.string.local_files_title)
     val n = tracks?.size ?: 0
+    // When scrolling folds the tabs into a pill beside the mini player, dock the bulk action
+    // just above that compact chrome instead of leaving it at the full-height 170 dp position.
+    val chromeMinimized = com.music.spotui.ui.immersive.shell.LocalImmersiveChrome.current?.minimized == true
+    val compactChromeInset = com.music.spotui.ui.immersive.shell.ImmersiveBarInsets
+        .asPaddingValues().calculateBottomPadding()
+    val selectionBarBottomPadding = if (chromeMinimized) {
+        56.dp + compactChromeInset + 10.dp
+    } else Immersive.BottomChrome + 8.dp
     Box(Modifier.fillMaxSize()) {
         ImmersivePage(
             title = title,
@@ -285,7 +294,7 @@ fun ImmersiveLocalFilesScreen(navController: NavController) {
             actions = if (granted && !selecting) {
                 { ImmersiveBarAction(Icons.Rounded.Folder, stringResource(R.string.local_folders_button), onClick = { choosingFolders = true }) }
             } else null,
-            bottomPadding = Immersive.BottomChrome + if (selecting) 84.dp else 0.dp,
+            bottomPadding = if (selecting) selectionBarBottomPadding + 84.dp else Immersive.BottomChrome,
         ) {
             when {
                 !granted -> item(key = "permission") {
@@ -454,7 +463,7 @@ fun ImmersiveLocalFilesScreen(navController: NavController) {
                 surfaceColor = Immersive.Raised,
                 borderColor = Immersive.Text,
                 horizontalPadding = Immersive.Gutter,
-                bottomPadding = Immersive.BottomChrome + 8.dp,
+                bottomPadding = selectionBarBottomPadding,
                 onDelete = {
                     val targets = sortedTracks.filter { it.id in selectedIds }
                     deleteController.requestDelete(targets)

@@ -2,6 +2,13 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.2.3
+
+A focused follow-up to **1.2.2** for a smoother Zeek and Offline experience.
+
+- **Set the Mood avoids duplicate discovery:** when Zeek has already loaded recommendations for the current track, tapping Set the Mood starts from that pool instead of searching for the same DJ queue again. It searches once on tap only when no usable recommendations are cached.
+- **Offline bulk-delete bar follows the folded player:** the Delete from device action now docks above the compact Immersive mini-player/tab pill while scrolling, with the list's end spacing adjusted so the last tracks remain reachable.
+
 ## 1.2.2
 
 A major polish and quality-of-life release on top of **1.2.1** — fixing Éist TTS playback, adding independent Zeek voice volume & contextual DJ commentary, refreshing the Zeek and Immersive Home headers, clearing stale queues on main Play, adding Offline bulk file management, renaming the visible download folder to `Download/Ensemble`, and trimming APK size.
