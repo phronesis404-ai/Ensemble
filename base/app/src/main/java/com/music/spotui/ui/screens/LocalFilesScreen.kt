@@ -176,7 +176,10 @@ fun LocalFilesScreen(navController: NavController) {
                 subtitle = stringResource(R.string.local_files_none_subtitle),
                 button = null,
             ) {}
-            else -> LazyColumn(Modifier.fillMaxSize()) {
+            else -> LazyColumn(
+                Modifier.padding(bottom = if (selecting) com.music.spotui.ui.components.bottomBarsSpace() + 84.dp else 0.dp)
+                    .fillMaxSize(),
+            ) {
                 item {
                     Column(
                         Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(headerTint(Color(0xFF2E5C46), 0f), AppBackground)))
@@ -355,7 +358,7 @@ fun LocalFilesScreen(navController: NavController) {
                         }
                     }
                 }
-                item { Spacer(Modifier.height(com.music.spotui.ui.components.bottomBarsSpace() + if (selecting) 84.dp else 0.dp)) }
+                if (!selecting) item { Spacer(Modifier.height(com.music.spotui.ui.components.bottomBarsSpace())) }
             }
         }
         Box(

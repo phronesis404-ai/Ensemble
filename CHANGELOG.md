@@ -2,6 +2,13 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.2.4
+
+A focused Offline selection polish release.
+
+- **Delete bar no longer covers tracks:** Classic and Immersive Local Files now reserve a dedicated footer lane for the fixed **Delete from device** action, so rows stay visible and the final track remains reachable above the player/navigation chrome.
+- **Cleaner Immersive selection header:** removed the second, repeated selected-count label; the count remains in the page title.
+
 ## 1.2.3
 
 A focused follow-up to **1.2.2** for a smoother Zeek and Offline experience.
