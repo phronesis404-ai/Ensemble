@@ -96,6 +96,7 @@ class ZeekViewModel : ViewModel() {
         SongPlayer.setVoiceDuckGain(gain)
     }
     private var discoveryJob: Job? = null
+    private var pendingStartDjJob: Job? = null
     private var discoveryGeneration = 0L
     private var rerankJob: Job? = null
     private var steerJob: Job? = null
@@ -368,6 +369,22 @@ class ZeekViewModel : ViewModel() {
             latestCandidates.isNotEmpty() &&
             ZeekSetStore.contextTrackId == playing.id &&
             ZeekSetStore.tracks.isNotEmpty()
+        if (!hasReadySet && loading.value) {
+            val pendingDiscovery = discoveryJob?.takeIf { it.isActive }
+            if (pendingDiscovery != null) {
+                // Page entry already started discovery for the preview. If Start DJ is tapped
+                // before it finishes, wait for that same pool instead of cancelling and fetching it again.
+                if (pendingStartDjJob?.isActive != true) {
+                    val appContext = context.applicationContext
+                    pendingStartDjJob = viewModelScope.launch {
+                        pendingDiscovery.join()
+                        pendingStartDjJob = null
+                        if (!ZeekSetStore.active.value) startDjMode(appContext)
+                    }
+                }
+                return
+            }
+        }
         if (hasReadySet) SongPlayer.clearPlaybackContext(trimUpcoming = true)
         val savedFeedback = feedbackStore.snapshot()
         feedback.value = savedFeedback
@@ -402,6 +419,8 @@ class ZeekViewModel : ViewModel() {
     }
 
     fun stopDjMode() {
+        pendingStartDjJob?.cancel()
+        pendingStartDjJob = null
         discoveryGeneration++
         rankGeneration++
         discoveryJob?.cancel()
