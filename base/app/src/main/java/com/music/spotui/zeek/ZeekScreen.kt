@@ -72,6 +72,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -111,6 +113,8 @@ import com.music.spotui.di.Graph
 import com.music.spotui.di.Haptics
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.ui.components.bottomBarsSpace
+import com.music.spotui.ui.immersive.Immersive
+import com.music.spotui.ui.look.rememberArtworkColors
 import com.music.spotui.ui.immersive.lyrics.QueueDragMath
 import sh.calvin.reorderable.ReorderableItem
 
@@ -158,6 +162,15 @@ fun ZeekScreen(navController: NavController) {
     val context = LocalContext.current
     val bottomPadding = bottomBarsSpace() + 16.dp
     val backgroundColor = if (EnergySettings.oledBlack) Color.Black else DjBackground
+    val coverPalette = rememberArtworkColors(current.cover)
+    val coverAccent = remember(coverPalette) {
+        if (coverPalette.isFromCover) Immersive.accentFromPalette(coverPalette.colors) else null
+    } ?: DjAccentFallback
+    val coverAccentLight = androidx.compose.ui.graphics.lerp(coverAccent, Color.White, 0.28f)
+    val coverAccentSoft = androidx.compose.ui.graphics.lerp(DjSurface, coverAccent, 0.20f)
+    val coverRaised = androidx.compose.ui.graphics.lerp(DjRaisedFallback, coverAccent, 0.09f)
+    val coverBorder = androidx.compose.ui.graphics.lerp(DjBorderFallback, coverAccent, 0.14f)
+    val coverGlow = androidx.compose.ui.graphics.lerp(DjGlowFallback, coverAccent, 0.24f)
 
     val listState = rememberLazyListState()
     val drag = rememberDjQueueDrag(listState, bottomPadding, djActive)
@@ -358,6 +371,14 @@ fun ZeekScreen(navController: NavController) {
         )
     }
 
+    CompositionLocalProvider(
+        LocalDjAccent provides coverAccent,
+        LocalDjAccentLight provides coverAccentLight,
+        LocalDjAccentSoft provides coverAccentSoft,
+        LocalDjRaised provides coverRaised,
+        LocalDjBorder provides coverBorder,
+        LocalDjGlowTop provides coverGlow,
+    ) {
     Box(
         Modifier
             .fillMaxSize()
@@ -526,10 +547,10 @@ fun ZeekScreen(navController: NavController) {
                         }
                         val ctaShape = RoundedCornerShape(26.dp)
                         val ctaBrush = when {
-                            busy -> Brush.horizontalGradient(listOf(Color(0xFF4B387A), Color(0xFF6B48B8)))
+                            busy -> Brush.horizontalGradient(listOf(DjAccent.copy(alpha = 0.72f), DjAccent))
                             !ctaEnabled -> Brush.horizontalGradient(listOf(Color(0xFF1D1A24), Color(0xFF1D1A24)))
                             djActive -> Brush.horizontalGradient(listOf(DjRaised, DjRaised))
-                            else -> Brush.horizontalGradient(listOf(Color(0xFF7B4DFF), DjAccent, Color(0xFFB56BFF)))
+                            else -> Brush.horizontalGradient(listOf(DjAccent, DjAccentLight, DjAccent))
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -977,6 +998,7 @@ fun ZeekScreen(navController: NavController) {
             }
         }
     }
+    }
 }
 
 @Composable
@@ -1290,15 +1312,26 @@ private fun ZeekMiniPill(
 
 // Darker shade of Ensemble's General UI (#121212 / #1F1F1F / #282828) with a violet Zeek accent.
 private val DjBackground = Color(0xFF09080C)
-private val DjGlowTop = Color(0xFF171028)
+private val DjGlowFallback = Color(0xFF171028)
 internal val DjSurface = Color(0xFF121018)
-private val DjRaised = Color(0xFF1B1726)
-private val DjBorder = Color(0xFF2B253A)
+private val DjRaisedFallback = Color(0xFF1B1726)
+private val DjBorderFallback = Color(0xFF2B253A)
 internal val DjText = Color(0xFFF5F3F9)
 internal val DjMuted = Color(0xFF9F99AD)
-private val DjAccent = Color(0xFF9B6BFF)
-internal val DjAccentLight = Color(0xFFC3A6FF)
-private val DjAccentSoft = Color(0xFF221838)
+private val DjAccentFallback = Color(0xFF9B6BFF)
+private val DjAccentSoftFallback = Color(0xFF221838)
+private val LocalDjAccent = staticCompositionLocalOf { DjAccentFallback }
+private val LocalDjAccentLight = staticCompositionLocalOf { Color(0xFFC3A6FF) }
+private val LocalDjAccentSoft = staticCompositionLocalOf { DjAccentSoftFallback }
+private val LocalDjRaised = staticCompositionLocalOf { DjRaisedFallback }
+private val LocalDjBorder = staticCompositionLocalOf { DjBorderFallback }
+private val LocalDjGlowTop = staticCompositionLocalOf { DjGlowFallback }
+private val DjAccent: Color @Composable get() = LocalDjAccent.current
+internal val DjAccentLight: Color @Composable get() = LocalDjAccentLight.current
+private val DjAccentSoft: Color @Composable get() = LocalDjAccentSoft.current
+private val DjRaised: Color @Composable get() = LocalDjRaised.current
+private val DjBorder: Color @Composable get() = LocalDjBorder.current
+private val DjGlowTop: Color @Composable get() = LocalDjGlowTop.current
 
 @Composable
 private fun ZeekLogo(modifier: Modifier = Modifier, contentDescription: String?) {

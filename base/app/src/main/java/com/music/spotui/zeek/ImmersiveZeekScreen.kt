@@ -48,6 +48,8 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -79,6 +82,7 @@ import app.myspoti.engine.R
 import com.music.spotui.di.Graph
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.ui.immersive.Immersive
+import com.music.spotui.ui.look.rememberArtworkColors
 import com.music.spotui.ui.immersive.components.ImmersiveButton
 import com.music.spotui.ui.immersive.components.ImmersiveCircleButton
 import com.music.spotui.ui.immersive.components.ImmersiveCover
@@ -96,6 +100,8 @@ import com.music.spotui.ui.immersive.shell.immersiveHazeSource
 import com.music.spotui.ui.immersive.shell.immersiveTopContentPadding
 import com.music.spotui.di.Haptics
 import sh.calvin.reorderable.ReorderableItem
+
+private val LocalZeekAccent = staticCompositionLocalOf { Immersive.Accent }
 
 /**
  * Zeek in the Immersive look: the Apple Music language (a large title over a glass top bar, a big
@@ -151,12 +157,31 @@ fun ImmersiveZeekScreen(navController: NavController) {
     val customVibes by CustomVibeStore.vibes.collectAsState()
     val activeCustomId by CustomVibeStore.activeCustomId.collectAsState()
     val voiceRate by vm.voiceRate
+    val coverPalette = rememberArtworkColors(current.cover)
+    val coverAccent = remember(coverPalette) {
+        if (coverPalette.isFromCover) Immersive.accentFromPalette(coverPalette.colors) else null
+    } ?: Immersive.Accent
 
+    CompositionLocalProvider(LocalZeekAccent provides coverAccent) {
     ImmersivePageFrame {
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(top = immersiveTopContentPadding(), bottom = bottomPadding),
-            modifier = Modifier.fillMaxSize().immersiveHazeSource().immersiveChromeScroll(),
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            LocalZeekAccent.current.copy(alpha = 0.22f),
+                            LocalZeekAccent.current.copy(alpha = 0.09f),
+                            Color.Transparent,
+                        ),
+                        startY = 0f,
+                        endY = 900f,
+                    ),
+                )
+                .immersiveHazeSource()
+                .immersiveChromeScroll(),
         ) {
             item(key = "title", contentType = "title") {
                 ImmersiveLargeTitle(
@@ -231,7 +256,7 @@ fun ImmersiveZeekScreen(navController: NavController) {
                         Spacer(Modifier.height(6.dp))
                         androidx.compose.material3.LinearProgressIndicator(
                             modifier = Modifier.fillMaxWidth().clip(CircleShape),
-                            color = Immersive.Accent,
+                            color = LocalZeekAccent.current,
                             trackColor = Immersive.Raised,
                         )
                     }
@@ -478,6 +503,7 @@ fun ImmersiveZeekScreen(navController: NavController) {
         )
 
     }
+    }
 
     if (showAutomixPrompt) {
         ZeekAutomixRecommendationDialog(
@@ -512,7 +538,7 @@ fun ImmersiveZeekScreen(navController: NavController) {
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "Tempo data by GetSongBPM.com",
-                        style = Immersive.Caption.copy(color = Immersive.Accent),
+                        style = Immersive.Caption.copy(color = LocalZeekAccent.current),
                         modifier = Modifier.immersiveClickable(onClick = {
                             runCatching { uriHandler.openUri("https://getsongbpm.com") }
                         }),
@@ -527,9 +553,9 @@ fun ImmersiveZeekScreen(navController: NavController) {
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Immersive.Text,
                             unfocusedTextColor = Immersive.Text,
-                            focusedBorderColor = Immersive.Accent,
+                            focusedBorderColor = LocalZeekAccent.current,
                             unfocusedBorderColor = Immersive.Separator,
-                            cursorColor = Immersive.Accent,
+                            cursorColor = LocalZeekAccent.current,
                         ),
                     )
                     if (hadKey) {
@@ -554,7 +580,7 @@ fun ImmersiveZeekScreen(navController: NavController) {
                     }
                     showGetSongBpmDialog = false
                 }) {
-                    Text("Save", color = Immersive.Accent, fontWeight = FontWeight.SemiBold)
+                    Text("Save", color = LocalZeekAccent.current, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -582,9 +608,9 @@ fun ImmersiveZeekScreen(navController: NavController) {
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Immersive.Text,
                             unfocusedTextColor = Immersive.Text,
-                            focusedBorderColor = Immersive.Accent,
+                            focusedBorderColor = LocalZeekAccent.current,
                             unfocusedBorderColor = Immersive.Separator,
-                            cursorColor = Immersive.Accent,
+                            cursorColor = LocalZeekAccent.current,
                         ),
                     )
                     if (hadKey) {
@@ -609,7 +635,7 @@ fun ImmersiveZeekScreen(navController: NavController) {
                     }
                     showKeyDialog = false
                 }) {
-                    Text("Save", color = Immersive.Accent, fontWeight = FontWeight.SemiBold)
+                    Text("Save", color = LocalZeekAccent.current, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -684,7 +710,7 @@ private fun NowPlayingHero(
         tempoLabel(current)?.let { label ->
             Text(
                 label,
-                style = Immersive.Caption.copy(color = Immersive.Accent, fontWeight = FontWeight.SemiBold),
+                style = Immersive.Caption.copy(color = LocalZeekAccent.current, fontWeight = FontWeight.SemiBold),
                 modifier = Modifier
                     .padding(top = 10.dp)
                     .clip(CircleShape)
@@ -701,7 +727,7 @@ private fun NowPlayingHero(
                 contentDescription = "Dislike",
                 onClick = { if (canRate) onDislike() },
                 modifier = Modifier.alpha(if (canRate) 1f else 0.4f),
-                tint = if (disliked) Immersive.Accent else Immersive.TextSecondary,
+                tint = if (disliked) LocalZeekAccent.current else Immersive.TextSecondary,
             )
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Box(
@@ -709,7 +735,7 @@ private fun NowPlayingHero(
                         .size(56.dp)
                         .alpha(if (canSetMood) 1f else 0.45f)
                         .clip(CircleShape)
-                        .background(Immersive.Accent.copy(alpha = 0.18f))
+                        .background(LocalZeekAccent.current.copy(alpha = 0.18f))
                         .immersiveClickable(onClick = { Haptics.click(); onSetMood() }, enabled = canSetMood),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -732,7 +758,7 @@ private fun NowPlayingHero(
                 contentDescription = "Like",
                 onClick = { if (canRate) onLike() },
                 modifier = Modifier.alpha(if (canRate) 1f else 0.4f),
-                tint = if (liked) Immersive.Accent else Immersive.TextSecondary,
+                tint = if (liked) LocalZeekAccent.current else Immersive.TextSecondary,
             )
         }
     }
@@ -776,7 +802,7 @@ private fun VibeChips(
                 ),
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(if (chosen) Immersive.Accent else Immersive.Raised)
+                    .background(if (chosen) LocalZeekAccent.current else Immersive.Raised)
                     .immersiveClickable(onClick = { onSelect(option) }, role = Role.Tab)
                     .padding(horizontal = 16.dp, vertical = 9.dp),
             )
@@ -791,7 +817,7 @@ private fun VibeChips(
                 ),
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(if (chosen) Immersive.Accent else Immersive.Raised)
+                    .background(if (chosen) LocalZeekAccent.current else Immersive.Raised)
                     .immersiveClickable(onClick = { onSelectCustom(spec) }, role = Role.Tab)
                     .padding(horizontal = 16.dp, vertical = 9.dp),
             )
@@ -804,8 +830,8 @@ private fun VibeChips(
                 .immersiveClickable(onClick = onCreateCustom)
                 .padding(horizontal = 13.dp, vertical = 9.dp),
         ) {
-            Icon(Icons.Rounded.Add, contentDescription = null, tint = Immersive.Accent, modifier = Modifier.size(16.dp))
-            Text(" Custom", style = Immersive.Subhead.copy(color = Immersive.Accent, fontWeight = FontWeight.SemiBold))
+            Icon(Icons.Rounded.Add, contentDescription = null, tint = LocalZeekAccent.current, modifier = Modifier.size(16.dp))
+            Text(" Custom", style = Immersive.Subhead.copy(color = LocalZeekAccent.current, fontWeight = FontWeight.SemiBold))
         }
     }
 }
@@ -825,7 +851,7 @@ private fun StatusLine(loading: Boolean, hasTrack: Boolean, djActive: Boolean, n
             Spacer(Modifier.height(8.dp))
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth().clip(CircleShape),
-                color = Immersive.Accent,
+                color = LocalZeekAccent.current,
                 trackColor = Immersive.Raised,
             )
         }
@@ -862,7 +888,7 @@ private fun UpNextRow(
             if (tags.isNotEmpty()) {
                 Text(
                     tags.joinToString(" · "),
-                    style = Immersive.Caption.copy(color = Immersive.Accent),
+                    style = Immersive.Caption.copy(color = LocalZeekAccent.current),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -872,7 +898,7 @@ private fun UpNextRow(
             Icon(
                 Icons.Rounded.DragHandle,
                 contentDescription = "Reorder ${item.song.title}",
-                tint = if (isDragging) Immersive.Accent else Immersive.TextTertiary,
+                tint = if (isDragging) LocalZeekAccent.current else Immersive.TextTertiary,
                 modifier = Modifier.size(22.dp),
             )
         }
