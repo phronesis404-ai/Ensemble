@@ -2,6 +2,28 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.2.2
+
+A major polish and quality-of-life release on top of **1.2.1** — fixing Éist TTS playback, adding independent Zeek voice volume & contextual DJ commentary, refreshing the Zeek and Immersive Home headers, clearing stale queues on main Play, adding Offline bulk file management, renaming the visible download folder to `Download/Ensemble`, and trimming APK size.
+
+### Zeek Voice & DJ Commentary
+- **Éist TTS playback fix:** evicts failed cached audio and refreshes cache size, routes per-request format overrides properly (`mp3`/`opus`/`wav`/`pcm`), sends a permissive `Accept` header, rejects non-audio HTTP 200 responses (`text/*`, `application/json`), validates magic bytes, patches streamed WAV header sizes (`0`/`0xFFFFFFFF`), opens files via `FileDescriptor`, and adds richer playback diagnostics.
+- **Independent voice volume & ducking:** added a persisted `0%–100%` **Volume** slider in Zeek Voice Studio (included in backups), applied live and pre-start on `MediaPlayer` and `AudioTrack` (`USAGE_MEDIA`), and added safe ducking/restore for both local playback and the local Spotify Web Player without overwriting manual volume changes.
+- **Contextual DJ commentary:** added `SESSION_START` openers when starting DJ mode (with a 20 s rapid-toggle guard), wired debounced `VIBE_SHIFT` and `STYLE_SHIFT` commentary on genuine mood/tempo/energy shifts (`|BPM| ≥ 18` or `|energy| ≥ 0.30`), and tightened commentary copy.
+- **Smaller APKs & cleaner voice defaults:** removed the unused `sherpa-onnx` AAR and dead offline TTS code (defaulting to Edge TTS with online voice fallback enabled).
+
+### Zeek DJ & Immersive UI
+- **Set the Mood & Mix It Up redesign (Immersive & Classic):** tapping the center Zeek logo now runs **Set the Mood** — picking a fresh opener for your active vibe/custom vibe (never repeating the current song), rebuilding the queue, and enabling DJ mode automatically. Moved **Mix It Up** to a circular vinyl-shuffle icon button beside the **Start DJ / Stop DJ** pill.
+- **Dynamic Home header (Immersive):** scrolling fades out the inline filter row and smoothly swaps the floating glass header into compact horizontally scrollable category chips (with a subtle right-edge fade) and a pinned far-right profile avatar with `14 dp` bottom corners, honoring Reduce Motion.
+- **Player DJ & queue polish:** added tap-to-toggle & long-press on the DJ button, moved the active `Zeek DJ · <vibe>` label above the title in Immersive Player (with reactive custom vibe names), boosted DJ button contrast while keeping the liked Star subtle, reactively hid the DJ button during YouRadio/Live Radio, swapped the queue mood-chip fade to offscreen `BlendMode.DstIn`, tucked the collapsed provider pill inline beside `Queue`, and fixed portrait-tablet double-indentation.
+- **Mood-matched discovery:** added mood-matched liked seeds in Zeek DJ.
+
+### Playback, Queue & Offline
+- **Main PLAY clears queue:** pressing the main Play button on an album or playlist (Classic & Immersive) clears queued tracks across local playback, mixed playlists, and Spotify without re-adopting stale remote-queued tracks; pause/resume and single-track taps keep your queue intact. Playing a playlist or album also stops active Zeek DJ and YouRadio sessions.
+- **Offline Modify Files & bulk delete (Classic & Immersive):** added **Modify Files** (and long-press multi-select) with count, **Select all / Clear**, **Cancel**, Back-to-exit, confirmation dialog with sample names, and scoped-storage deletion (`MediaStore.createDeleteRequest` on Android 11+, `RecoverableSecurityException` / `DocumentsContract` on Android 10). Automatically refreshes `LocalMusic` and prunes deleted files from local playlists, `LocalLibraryBridge`, `OfflineStore`, `MixedPlaylistQueue`, and active queues.
+- **`Download/Ensemble` folder:** new visible downloads now save to `Download/Ensemble` (with backwards-compatible read fallback to `Download/Revera`, `Download/Orpheon`, and `Music/Orpheon` so existing downloads keep playing untouched).
+- **Stability & security:** broad batch of playback, radio, backup, theme, Obsidian, and security fixes.
+
 ## 1.2.1
 
 A stability and tuning update on top of **1.2.0** covering Zeek DJ anti-repeat & discovery refinements, Voice Studio audio-focus and EQ compatibility, YouRadio queue/feedback fixes, hardened backup & restore, Immersive accent & player DJ controls, dynamic launcher shortcuts, and externalized extensions.
