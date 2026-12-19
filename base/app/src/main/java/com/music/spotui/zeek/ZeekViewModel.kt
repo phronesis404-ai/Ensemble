@@ -426,6 +426,100 @@ class ZeekViewModel : ViewModel() {
         )
     }
 
+    /** Starts Set the Mood from the already-discovered cards instead of hitting discovery twice. */
+    private fun startTheMoodFromCachedSuggestions(
+        context: Context,
+        playing: PlayingTrack,
+        wasActive: Boolean,
+    ): Boolean {
+        val currentId = playing.id.takeIf(::isSpotifyId)
+        val currentSig = trackSignature(playing.title, playing.artist)
+        val cached = suggestions.toList()
+            .filter { suggestion ->
+                val id = suggestion.song.spotifyTrackId
+                id != currentId && isSpotifyId(id) &&
+                    (currentSig.isBlank() || trackSignature(suggestion.song.title, suggestion.song.singer) != currentSig)
+            }
+            .distinctBy { it.song.spotifyTrackId }
+        if (cached.isEmpty()) return false
+
+        val appContext = context.applicationContext
+        val activeVibe = vibe.value
+        val activeCustom = CustomVibeStore.activeCustomVibe()
+        val vibeLabel = activeCustom?.displayName?.takeIf { it.isNotBlank() } ?: activeVibe.displayName
+        val savedFeedback = feedbackStore.snapshot()
+        discoveryJob?.cancel()
+        rerankJob?.cancel()
+        steerJob?.cancel()
+        val myGen = ++discoveryGeneration
+        rankGeneration++
+        discoveryJob = viewModelScope.launch {
+            loading.value = true
+            statusLabel.value = "Setting the mood…"
+            try {
+                val opener = cached.first().song
+                val openerId = opener.spotifyTrackId
+                val upcomingSongs = cached.drop(1).take(ZeekSetStore.MAX_SET_SIZE).map { it.song }
+
+                ZeekSetStore.replaceReasonTags(cached.associate { it.song.spotifyTrackId to it.reasons })
+                if (wasActive) {
+                    ZeekSetStore.clearExternalTrack()
+                    ZeekSetStore.setSeedTrack(openerId)
+                    ZeekSetStore.standaloneContext.value = true
+                } else {
+                    ZeekSetStore.setActive(true)
+                    ZeekSetStore.beginSession(
+                        currentTrackId = openerId,
+                        initialTracks = upcomingSongs,
+                        persistedFeedback = savedFeedback,
+                        enterStandalone = true,
+                    )
+                    feedback.value = ZeekSetStore.feedback.value
+                }
+                ZeekSetStore.replace(upcomingSongs, forTrackId = openerId)
+                ZeekSetStore.registerQueueTracks(upcomingSongs.map { it.spotifyTrackId })
+                if (activeCustom == null) ZeekSetStore.setVibe(activeVibe, startTrackId = openerId)
+                feedbackStore.recordSuggested(listOf(opener) + upcomingSongs)
+                cached.take(ZeekSetStore.MAX_SET_SIZE + 1).forEach { suggestion ->
+                    ZeekSetStore.rememberTrack(
+                        suggestion.song.spotifyTrackId,
+                        genres = suggestion.candidate.genres,
+                        artistIds = suggestion.song.artistIds,
+                    )
+                }
+                lastTrackId = openerId
+                lastMixTrackId = openerId
+
+                com.music.spotui.extensions.ObsidianSource.activateForDjMode()
+                SongPlayer.clearPlaybackContext(trimUpcoming = true)
+                SongPlayer.clearAllQueued()
+                SongPlayer.playAndQueue(first = opener, upcoming = upcomingSongs, context = appContext, replaceExisting = true)
+                speechController.speakEvent(
+                    CommentaryContext(
+                        trigger = if (wasActive) CommentaryTrigger.VIBE_SHIFT else CommentaryTrigger.SESSION_START,
+                        trackTitle = opener.title,
+                        artistName = opener.singer,
+                        vibeName = vibeLabel,
+                        isPaused = false,
+                    ),
+                )
+                Toast.makeText(appContext, "Setting the mood · $vibeLabel", Toast.LENGTH_SHORT).show()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                if (myGen == discoveryGeneration) {
+                    Toast.makeText(appContext, R.string.zeek_mix_failed, Toast.LENGTH_SHORT).show()
+                }
+            } finally {
+                if (myGen == discoveryGeneration) {
+                    loading.value = false
+                    statusLabel.value = ""
+                }
+            }
+        }
+        return true
+    }
+
     /**
      * Re-evaluates the active vibe/custom vibe and discovery steering, picks a brand-new opening
      * song (never immediately repeating the currently playing track), starts playing it right away,
@@ -441,6 +535,12 @@ class ZeekViewModel : ViewModel() {
         val vibeLabel = activeCustom?.displayName?.takeIf { it.isNotBlank() } ?: activeVibe.displayName
         val discoveryBias = ZeekSetStore.discoveryBias.value
         val wasActive = ZeekSetStore.active.value
+
+        // loadIfNeeded already filled these cards for this track. Start from that pool instead of
+        // throwing it away and repeating the same discovery request after the user taps.
+        if (!loading.value && lastTrackId == playing.id &&
+            startTheMoodFromCachedSuggestions(appContext, playing, wasActive)
+        ) return
 
         discoveryJob?.cancel()
         rerankJob?.cancel()
