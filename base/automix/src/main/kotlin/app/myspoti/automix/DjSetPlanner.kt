@@ -226,8 +226,21 @@ data class DjTrackCandidate(
     val externalDanceability: Double? = null,
     val externalValence: Double? = null,
     val externalAcousticness: Double? = null,
+    val externalInstrumentalness: Double? = null,
+    val externalSpeechiness: Double? = null,
+    val externalLoudnessDb: Double? = null,
     val externalFeaturesSource: String? = null,
 ) {
+    /** Available song-level catalogue descriptors; absent fields remain unknown, never guessed. */
+    fun sonicFeatures(): SonicFeatures = SonicFeatures(
+        energy = effectiveEnergy,
+        danceability = externalDanceability,
+        valence = externalValence,
+        acousticness = externalAcousticness,
+        instrumentalness = externalInstrumentalness,
+        speechiness = externalSpeechiness,
+        loudnessDb = externalLoudnessDb,
+    )
     /** The tempo to rank on: the analyzer's when there is one, else the catalogue's. */
     val tempo: Double? get() = bpm ?: externalBpm
 
@@ -251,6 +264,9 @@ data class DjTrackCandidate(
         require(externalDanceability == null || (externalDanceability.isFinite() && externalDanceability in 0.0..1.0)) { "external danceability must be in 0..1" }
         require(externalValence == null || (externalValence.isFinite() && externalValence in 0.0..1.0)) { "external valence must be in 0..1" }
         require(externalAcousticness == null || (externalAcousticness.isFinite() && externalAcousticness in 0.0..1.0)) { "external acousticness must be in 0..1" }
+        require(externalInstrumentalness == null || (externalInstrumentalness.isFinite() && externalInstrumentalness in 0.0..1.0)) { "external instrumentalness must be in 0..1" }
+        require(externalSpeechiness == null || (externalSpeechiness.isFinite() && externalSpeechiness in 0.0..1.0)) { "external speechiness must be in 0..1" }
+        require(externalLoudnessDb == null || (externalLoudnessDb.isFinite() && externalLoudnessDb in -60.0..10.0)) { "external loudness must be in -60..10 dBFS" }
         require(source == DjTrackSource.LOCAL_AUDIO || (bpm == null && key == null)) {
             "Spotify audio features are not available to the local analyzer"
         }
@@ -265,6 +281,8 @@ data class ZeekFeedback(
     val dislikedArtists: Set<String> = emptySet(),
     val likedGenres: Set<String> = emptySet(),
     val dislikedGenres: Set<String> = emptySet(),
+    /** Persistent local song-feature preference, intentionally weaker than explicit track feedback. */
+    val sonicTaste: SonicTasteProfile = SonicTasteProfile.empty(),
 )
 
 data class DjRecommendation(
@@ -470,6 +488,13 @@ object DjSetPlanner {
                 if (vibeAligned && overlap >= 0.5) reasons += "shares a genre with what's playing"
             }
 
+            feedback.sonicTaste.match(candidate.sonicFeatures())?.let { learned ->
+                // Learned traits nudge rather than dominate the deliberate BPM/key/energy sequence.
+                val learnedWeight = SONIC_TASTE_WEIGHT * learned.confidence
+                if (learnedWeight > 0.0) parts += learned.score to learnedWeight
+                if (learned.confidence >= 0.40 && learned.score >= 0.76) reasons += "matches learned sonic preferences"
+                else if (learned.confidence >= 0.40 && learned.score <= 0.24) reasons += "differs from previously disliked sonic traits"
+            }
             feedbackFit(setOf(candidate.id), feedback.likedTracks, feedback.dislikedTracks)?.let { parts += it to 0.16 }
             feedbackFit(candidate.artistIds, feedback.likedArtists, feedback.dislikedArtists)?.let { parts += it to 0.08 }
             feedbackFit(candidateGenres, feedback.likedGenres.map(::normalizeGenre).toSet(), feedback.dislikedGenres.map(::normalizeGenre).toSet())?.let { parts += it to 0.10 }
@@ -550,6 +575,7 @@ object DjSetPlanner {
     private const val EXTERNAL_TEMPO_BOOST = 1.6
     private const val EXTERNAL_FEATURE_SCALE = 0.90
     private const val MOOD_FEATURE_WEIGHT = 0.12
+    private const val SONIC_TASTE_WEIGHT = 0.18
     private const val GRADUAL_TEMPO_WEIGHT = 0.18
     private const val STEADY_TEMPO_WEIGHT = 0.12
     private const val MAX_GRADUAL_BPM_STEP = 18.0

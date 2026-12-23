@@ -288,6 +288,9 @@ object ZeekDjReplenisher {
                                 externalDanceability = feats?.danceability,
                                 externalValence = feats?.valence,
                                 externalAcousticness = feats?.acousticness,
+                                externalInstrumentalness = feats?.instrumentalness,
+                                externalSpeechiness = feats?.speechiness,
+                                externalLoudnessDb = feats?.loudness,
                                 externalFeaturesSource = feats?.source,
                             ),
                         )
@@ -309,6 +312,9 @@ object ZeekDjReplenisher {
                             externalDanceability = anchorFeats?.danceability,
                             externalValence = anchorFeats?.valence,
                             externalAcousticness = anchorFeats?.acousticness,
+                            externalInstrumentalness = anchorFeats?.instrumentalness,
+                            externalSpeechiness = anchorFeats?.speechiness,
+                            externalLoudnessDb = anchorFeats?.loudness,
                             externalFeaturesSource = anchorFeats?.source,
                         )
                         val spread = (0.08 + discoveryBias.coerceAtLeast(0.0) * 0.10).coerceIn(0.06, 0.16)

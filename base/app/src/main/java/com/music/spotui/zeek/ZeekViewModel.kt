@@ -12,6 +12,7 @@ import app.ensemble.zeekvoice.CommentaryTrigger
 import app.ensemble.zeekvoice.ZeekSpeechController
 import app.myspoti.automix.DjSetPlanner
 import app.myspoti.automix.DjTrackCandidate
+import app.myspoti.automix.SonicFeatures
 import app.myspoti.automix.DjTrackSource
 import app.myspoti.automix.DjVibe
 import app.myspoti.automix.DjVibeSpec
@@ -1028,38 +1029,20 @@ class ZeekViewModel : ViewModel() {
         }
     }
 
-    /** Session-only feedback about what's playing; it gently weights matching artists and genres. */
+    /** Learn only from this song and cached catalogue features; never disrupt the active queue. */
     fun rateCurrent(liked: Boolean, context: Context) {
         val playing = syncCurrent()
         val trackId = playing.id.ifBlank {
-            if (playing.title.isBlank()) ""
-            else "local:${playing.title.trim().lowercase()}|${playing.artist.trim().lowercase()}"
+            if (playing.title.isBlank()) "" else "local:${playing.title.trim().lowercase()}|${playing.artist.trim().lowercase()}"
         }
         if (trackId.isBlank()) return
-        val prior = feedback.value
-        val likedTracks = prior.likedTracks.toMutableSet()
-        val dislikedTracks = prior.dislikedTracks.toMutableSet()
-        val likedArtists = prior.likedArtists.toMutableSet()
-        val dislikedArtists = prior.dislikedArtists.toMutableSet()
-        val likedGenres = prior.likedGenres.toMutableSet()
-        val dislikedGenres = prior.dislikedGenres.toMutableSet()
-        val chosenTracks = if (liked) likedTracks else dislikedTracks
-        val otherTracks = if (liked) dislikedTracks else likedTracks
-        val chosenArtists = if (liked) likedArtists else dislikedArtists
-        val otherArtists = if (liked) dislikedArtists else likedArtists
-        val chosenGenres = if (liked) likedGenres else dislikedGenres
-        val otherGenres = if (liked) dislikedGenres else likedGenres
-        chosenTracks += trackId
-        otherTracks -= trackId
-        chosenArtists += playing.artistIds
-        otherArtists -= playing.artistIds.toSet()
-        chosenGenres += currentGenres
-        otherGenres -= currentGenres
-        feedbackStore.rateTrack(trackId, playing.artistIds, liked, currentGenres)
-        feedback.value = ZeekFeedback(likedTracks, dislikedTracks, likedArtists, dislikedArtists, likedGenres, dislikedGenres)
+        val sonicFeatures = ZeekTempo.cachedFeatures(trackId)
+            ?.takeIf { ZeekTempoPrefs.enabled }
+            ?.let { f -> SonicFeatures(f.energy, f.danceability, f.valence, f.acousticness, f.instrumentalness, f.speechiness, f.loudness) }
+        feedbackStore.rateTrackOnly(trackId, liked)
+        feedbackStore.recordSonicFeedback(trackId, liked, sonicFeatures)
+        feedback.value = feedbackStore.snapshot()
         ZeekSetStore.feedback.value = feedback.value
-        // Silent, non-disruptive taste update: refresh upcoming recommendation cards without
-        // speaking or tearing down/rebuilding the live playing queue on every like/dislike tap.
         rerankAsync()
     }
 
@@ -1151,6 +1134,9 @@ class ZeekViewModel : ViewModel() {
             externalDanceability = playingFeats?.danceability,
             externalValence = playingFeats?.valence,
             externalAcousticness = playingFeats?.acousticness,
+            externalInstrumentalness = playingFeats?.instrumentalness,
+            externalSpeechiness = playingFeats?.speechiness,
+            externalLoudnessDb = playingFeats?.loudness,
             externalFeaturesSource = playingFeats?.source,
         )
         val remaining = candidates.map { pooled ->
@@ -1167,6 +1153,9 @@ class ZeekViewModel : ViewModel() {
                 externalDanceability = feats?.danceability,
                 externalValence = feats?.valence,
                 externalAcousticness = feats?.acousticness,
+                externalInstrumentalness = feats?.instrumentalness,
+                externalSpeechiness = feats?.speechiness,
+                externalLoudnessDb = feats?.loudness,
                 externalFeaturesSource = feats?.source,
             )
         }.toMutableList()
