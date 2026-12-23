@@ -2,6 +2,13 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.2.7
+
+A small update fix for people moving from a recent nightly build to the stable app.
+
+- Stable releases now use a higher Android version number than their nightly builds, so the signed stable APK can install as an update instead of being rejected as older.
+- The next nightly builds will use the next version line, keeping update numbers in the right order.
+
 ## 1.2.6
 
 Zeek now gently learns what kinds of songs you like from your song-by-song feedback.
