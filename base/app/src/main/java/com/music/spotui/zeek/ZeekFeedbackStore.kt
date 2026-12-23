@@ -2,6 +2,9 @@
 package com.music.spotui.zeek
 
 import android.content.Context
+import app.myspoti.automix.SonicFeatures
+import app.myspoti.automix.SonicFeedbackExample
+import app.myspoti.automix.SonicTasteProfile
 import app.myspoti.automix.ZeekFeedback
 import com.music.spotui.data.entity.SongsModel
 import org.json.JSONArray
@@ -23,48 +26,64 @@ class ZeekFeedbackStore(context: Context) {
         dislikedArtists = read(KEY_DISLIKED_ARTISTS),
         likedGenres = read(KEY_LIKED_GENRES),
         dislikedGenres = read(KEY_DISLIKED_GENRES),
+        sonicTaste = SonicTasteProfile.fromExamples(readSonicFeedback()),
     )
 
     /** Reversing a vote removes the opposite signal; voting never changes playback or queue state. */
     @Synchronized
     fun rate(song: SongsModel, liked: Boolean, genres: Set<String> = emptySet()) {
         val trackId = song.spotifyTrackId.takeIf(String::isNotBlank) ?: song.url.substringAfterLast(':').takeIf(String::isNotBlank) ?: return
-        rateTrack(trackId, song.artistIds, liked, genres)
+        rateTrackOnly(trackId, liked)
     }
 
+    /**
+     * Legacy call shape retained for source compatibility. New votes are track-specific; metadata
+     * arguments are deliberately not promoted into artist-wide or genre-wide preferences.
+     */
+    @Suppress("UNUSED_PARAMETER")
     @Synchronized
     fun rateTrack(trackId: String, artistIds: List<String>, liked: Boolean, genres: Set<String> = emptySet()) {
+        rateTrackOnly(trackId, liked)
+    }
+
+    /**
+     * A thumbs vote on a song stays song-level: it must not automatically become an artist or genre vote.
+     * Broader traits are learned gradually from the cached sonic descriptors instead.
+     */
+    @Synchronized
+    fun rateTrackOnly(trackId: String, liked: Boolean) {
         if (trackId.isBlank()) return
-        val artists = artistIds.filter(String::isNotBlank).toSet()
-        val normalizedGenres = genres.map { it.trim().lowercase() }.filter(String::isNotBlank).toSet()
         val positiveTracks = readOrderedList(KEY_LIKED_TRACKS_V2, KEY_LIKED_TRACKS).toMutableList()
         val negativeTracks = read(KEY_DISLIKED_TRACKS).toMutableSet()
-        val positiveArtists = read(KEY_LIKED_ARTISTS).toMutableSet()
-        val negativeArtists = read(KEY_DISLIKED_ARTISTS).toMutableSet()
-        val positiveGenres = read(KEY_LIKED_GENRES).toMutableSet()
-        val negativeGenres = read(KEY_DISLIKED_GENRES).toMutableSet()
-        val (chosenArtists, otherArtists) = if (liked) positiveArtists to negativeArtists else negativeArtists to positiveArtists
-        val (chosenGenres, otherGenres) = if (liked) positiveGenres to negativeGenres else negativeGenres to positiveGenres
         if (liked) {
             positiveTracks.remove(trackId)
-            positiveTracks.add(trackId) // newest at the end so lastOrNull() is truly the latest like
+            positiveTracks.add(trackId)
             negativeTracks.remove(trackId)
         } else {
             negativeTracks.add(trackId)
             positiveTracks.remove(trackId)
         }
-        chosenArtists.addAll(artists); otherArtists.removeAll(artists)
-        chosenGenres.addAll(normalizedGenres); otherGenres.removeAll(normalizedGenres)
         val boundedLikes = positiveTracks.takeLast(MAX_SIGNALS)
         prefs.edit()
             .putString(KEY_LIKED_TRACKS_V2, encodeList(boundedLikes))
             .putStringSet(KEY_LIKED_TRACKS, boundedLikes.toSet())
             .putStringSet(KEY_DISLIKED_TRACKS, bounded(negativeTracks))
-            .putStringSet(KEY_LIKED_ARTISTS, bounded(positiveArtists))
-            .putStringSet(KEY_DISLIKED_ARTISTS, bounded(negativeArtists))
-            .putStringSet(KEY_LIKED_GENRES, bounded(positiveGenres))
-            .putStringSet(KEY_DISLIKED_GENRES, bounded(negativeGenres))
             .apply()
+    }
+
+    /** Store or replace this track's one explicit feature example; all state remains on-device. */
+    @Synchronized
+    fun recordSonicFeedback(trackId: String, liked: Boolean, features: SonicFeatures?, nowMs: Long = System.currentTimeMillis()) {
+        if (trackId.isBlank()) return
+        val existing = readSonicFeedback()
+        val priorFeatures = existing.firstOrNull { it.trackId == trackId }?.features
+        val updated = existing.filterNot { it.trackId == trackId }.toMutableList()
+        val usableFeatures = features?.takeUnless { it.isEmpty } ?: priorFeatures
+        if (usableFeatures != null && !usableFeatures.isEmpty) {
+            updated += SonicFeedbackExample(trackId, liked, usableFeatures, nowMs)
+        }
+        val boundedExamples = updated.takeLast(MAX_SONIC_EXAMPLES)
+        prefs.edit().putString(KEY_SONIC_FEEDBACK, encodeSonicFeedback(boundedExamples)).apply()
     }
 
     /** History of what Zeek surfaced (newest first with timestamps), for time-based anti-repeat cooldowns. */
@@ -139,16 +158,17 @@ class ZeekFeedbackStore(context: Context) {
     @Synchronized
     fun removeTrack(trackId: String, liked: Boolean) {
         if (trackId.isBlank()) return
+        val editor = prefs.edit()
         if (liked) {
             val updated = readOrderedList(KEY_LIKED_TRACKS_V2, KEY_LIKED_TRACKS).toMutableList().apply { remove(trackId) }
-            prefs.edit()
-                .putString(KEY_LIKED_TRACKS_V2, encodeList(updated))
+            editor.putString(KEY_LIKED_TRACKS_V2, encodeList(updated))
                 .putStringSet(KEY_LIKED_TRACKS, updated.toSet())
-                .apply()
         } else {
             val updated = read(KEY_DISLIKED_TRACKS).toMutableSet().apply { remove(trackId) }
-            prefs.edit().putStringSet(KEY_DISLIKED_TRACKS, bounded(updated)).apply()
+            editor.putStringSet(KEY_DISLIKED_TRACKS, bounded(updated))
         }
+        val sonic = readSonicFeedback().filterNot { it.trackId == trackId }
+        editor.putString(KEY_SONIC_FEEDBACK, encodeSonicFeedback(sonic)).apply()
     }
 
     @Synchronized
@@ -156,6 +176,49 @@ class ZeekFeedbackStore(context: Context) {
 
     private fun read(key: String): Set<String> = prefs.getStringSet(key, emptySet()).orEmpty().toSet()
     private fun bounded(values: Set<String>): Set<String> = values.toList().takeLast(MAX_SIGNALS).toSet()
+
+    private fun readSonicFeedback(): List<SonicFeedbackExample> = runCatching {
+        val raw = prefs.getString(KEY_SONIC_FEEDBACK, null) ?: return emptyList()
+        val array = JSONArray(raw)
+        buildList {
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val id = item.optString("id").takeIf(String::isNotBlank) ?: continue
+                val vector = item.optJSONObject("features") ?: continue
+                fun value(key: String): Double? = if (!vector.has(key) || vector.isNull(key)) null else {
+                    vector.optDouble(key, Double.NaN).takeIf(Double::isFinite)
+                }
+                val features = runCatching {
+                    SonicFeatures.fromValues(SonicFeatures.DIMENSIONS.associateWith(::value))
+                }.getOrNull() ?: continue
+                val timestamp = item.optLong("at", 0L)
+                if (!features.isEmpty && timestamp >= 0L) add(
+                    SonicFeedbackExample(
+                        trackId = id,
+                        liked = item.optBoolean("liked"),
+                        features = features,
+                        timestampMs = timestamp,
+                    ),
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    private fun encodeSonicFeedback(examples: List<SonicFeedbackExample>): String {
+        val array = JSONArray()
+        examples.takeLast(MAX_SONIC_EXAMPLES).forEach { example ->
+            val vector = JSONObject()
+            example.features.values().forEach { (key, value) -> vector.put(key, value) }
+            array.put(
+                JSONObject()
+                    .put("id", example.trackId)
+                    .put("liked", example.liked)
+                    .put("at", example.timestampMs)
+                    .put("features", vector),
+            )
+        }
+        return array.toString()
+    }
 
     private fun readOrderedList(jsonKey: String, legacyKey: String): List<String> {
         val raw = prefs.getString(jsonKey, null)
@@ -196,6 +259,7 @@ class ZeekFeedbackStore(context: Context) {
     private companion object {
         const val PREFS = "zeek_local_preferences"
         const val MAX_SIGNALS = 500
+        const val MAX_SONIC_EXAMPLES = 240
         const val MAX_SUGGESTED = 96
         const val MAX_SUGGESTED_ARTISTS = 40
         const val SUGGESTED_TTL_MS = 72L * 3_600_000L
@@ -206,6 +270,7 @@ class ZeekFeedbackStore(context: Context) {
         const val KEY_DISLIKED_ARTISTS = "disliked_artists"
         const val KEY_LIKED_GENRES = "liked_genres"
         const val KEY_DISLIKED_GENRES = "disliked_genres"
+        const val KEY_SONIC_FEEDBACK = "sonic_feedback_v1"
         const val KEY_SUGGESTED_TRACKS = "suggested_tracks"
         const val KEY_SUGGESTED_TRACKS_V2 = "suggested_tracks_v2"
         const val KEY_SUGGESTED_ARTISTS = "suggested_artists"

@@ -2,6 +2,14 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.2.6
+
+Zeek now gently learns what kinds of songs you like from your song-by-song feedback.
+
+- A like or dislike applies to that song; Zeek does not assume it applies to every song by the same artist.
+- When cached audio details are available, Zeek uses them to softly guide later picks. Missing details stay unknown.
+- The learning stays on your device and does not replace Zeek’s careful set flow, transitions, or queue choices.
+
 ## 1.2.5
 
 A small Immersive Local Files layout refinement.

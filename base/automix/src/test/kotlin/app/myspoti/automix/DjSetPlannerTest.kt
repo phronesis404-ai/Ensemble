@@ -318,6 +318,48 @@ class DjSetPlannerTest {
         assertEquals("deep", ranked.first().track.id)
     }
 
+    @Test fun songLevelSonicFeedbackLearnsTraitsWithoutNeedingArtistOrGenreMatches() {
+        val now = 1_700_000_000_000L
+        val examples = buildList {
+            repeat(5) { i -> add(SonicFeedbackExample("liked-$i", true, SonicFeatures(instrumentalness = 0.92, speechiness = 0.08), now)) }
+            repeat(3) { i -> add(SonicFeedbackExample("disliked-$i", false, SonicFeatures(instrumentalness = 0.12, speechiness = 0.84), now)) }
+        }
+        val taste = SonicTasteProfile.fromExamples(examples, now)
+        val sameArtistSameGenreLikedSonic = DjTrackCandidate(
+            id = "match", title = "Different song A", artist = "Same Artist", source = DjTrackSource.SPOTIFY_STREAM,
+            genres = setOf("alternative r&b"), externalEnergy = 0.5,
+            externalInstrumentalness = 0.90, externalSpeechiness = 0.10,
+        )
+        val sameArtistSameGenreRejectedSonic = DjTrackCandidate(
+            id = "contrast", title = "Different song B", artist = "Same Artist", source = DjTrackSource.SPOTIFY_STREAM,
+            genres = setOf("alternative r&b"), externalEnergy = 0.5,
+            externalInstrumentalness = 0.10, externalSpeechiness = 0.82,
+        )
+
+        val ranked = DjSetPlanner.rankNext(
+            current = null,
+            candidates = listOf(sameArtistSameGenreRejectedSonic, sameArtistSameGenreLikedSonic),
+            vibe = DjVibe.CHILL,
+            feedback = ZeekFeedback(sonicTaste = taste),
+        )
+
+        assertEquals("match", ranked.first().track.id)
+        assertTrue(ranked.first().reasons.contains("matches learned sonic preferences"))
+    }
+
+    @Test fun oneSonicVoteIsLowConfidenceAndUnknownFeaturesStayNeutral() {
+        val now = 1_700_000_000_000L
+        val taste = SonicTasteProfile.fromExamples(
+            listOf(SonicFeedbackExample("one-vote", true, SonicFeatures(valence = 0.9), now)),
+            now,
+        )
+        val oneVote = taste.match(SonicFeatures(valence = 0.9))!!
+
+        assertTrue("one example must remain a soft signal", oneVote.confidence < 0.1)
+        assertEquals(null, SonicTasteProfile.empty().match(SonicFeatures(valence = 0.9)))
+        assertEquals(null, taste.match(SonicFeatures(energy = 0.8)))
+    }
+
     @Test fun compoundGenreHintsOverrideCoarseParentKeywords() {
         assertEquals(0.28, genreEnergyHint("deep house")!!, 0.001)
         assertEquals(0.28, genreEnergyHint("lo-fi hip hop")!!, 0.001)
