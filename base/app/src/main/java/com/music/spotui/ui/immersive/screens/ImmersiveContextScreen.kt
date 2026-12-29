@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -1324,6 +1325,27 @@ private fun ContextHeader(
                         onClick = onToggleSmart,
                         tint = if (smart) Immersive.Accent else Immersive.Text,
                     )
+                    // Add a playlist-bound Zeek continuation after the playlist's existing tracks.
+                    // Tapping it again removes only that continuation from the queue.
+                    if (p.type == "playlist" && p.complete && !p.isBlend) {
+                        val continuationController = com.music.spotui.zeek.ZeekContinuationController
+                        val continuationBusy by continuationController.busyContext
+                        val continuationCount = continuationController.generatedCount(p.uri)
+                        val continuationQueued = continuationCount > 0
+                        ImmersiveCircleButton(
+                            icon = Icons.Rounded.GraphicEq,
+                            contentDescription = stringResource(
+                                if (continuationQueued) R.string.zeek_continuation_remove else R.string.zeek_continuation_add,
+                            ),
+                            onClick = {
+                                if (continuationBusy != p.uri) {
+                                    if (continuationQueued) continuationController.clear(context, p.uri)
+                                    else continuationController.generate(context, p)
+                                }
+                            },
+                            tint = if (continuationQueued || continuationBusy == p.uri) Immersive.Accent else Immersive.Text,
+                        )
+                    }
                     if (moving != null) ImmersiveCircleButton(
                         icon = Icons.Rounded.DragHandle,
                         contentDescription = stringResource(if (moving) R.string.done else R.string.edit_playlist_items_move_chip),
