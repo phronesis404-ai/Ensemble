@@ -335,6 +335,8 @@ object ZeekDjReplenisher {
                             discoveryBias = discoveryBias,
                             spread = spread,
                             random = rng,
+                            albumReference = ZeekAlbumReference.plannerReference(),
+                            albumProgress = ZeekSetStore.arcProgressForAppend(upcoming),
                         )
                         val next = rankedRec?.track?.id
                         val tags = if (rankedRec != null && next != null) next to compactReasonTags(rankedRec.reasons) else null

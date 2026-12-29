@@ -146,6 +146,8 @@ fun ImmersiveZeekScreen(navController: NavController) {
     var showGetSongBpmDialog by remember { mutableStateOf(false) }
     var showMoreSettings by remember { mutableStateOf(false) }
     var showVoiceDialog by remember { mutableStateOf(false) }
+    var showAlbumReference by remember { mutableStateOf(false) }
+    val albumReference = ZeekAlbumReference.current
     var showCustomVibeBuilder by remember { mutableStateOf(false) }
     var editingCustomVibe by remember { mutableStateOf<DjVibeSpec?>(null) }
     var showTasteManager by remember { mutableStateOf(false) }
@@ -280,6 +282,7 @@ fun ImmersiveZeekScreen(navController: NavController) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     listOf(
+                        (albumReference?.let { "Album · ${it.title}" } ?: "Album reference") to { showAlbumReference = true },
                         "More familiar" to { vm.steerDiscovery(-0.25, context) },
                         "More obscure" to { vm.steerDiscovery(0.25, context) },
                         "Reset curve" to { vm.resetCurve(context) },
@@ -503,6 +506,14 @@ fun ImmersiveZeekScreen(navController: NavController) {
         )
 
     }
+    }
+
+    if (showAlbumReference) {
+        ZeekAlbumReferenceDialog(
+            onDismiss = { showAlbumReference = false },
+            onSaved = { showAlbumReference = false; vm.refresh(mixItUp = false, requeueInContext = context.takeIf { ZeekSetStore.active.value }, statusText = "Sequencing from album reference…") },
+            onClear = { ZeekAlbumReference.clear(context); vm.refresh(mixItUp = false, requeueInContext = context.takeIf { ZeekSetStore.active.value }) },
+        )
     }
 
     if (showAutomixPrompt) {

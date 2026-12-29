@@ -127,14 +127,9 @@ jobs:
           set -euo pipefail
           # Keep nightlies on the next version line. Stable releases reserve the top
           # 9,999 codes in their patch block so nightly installs can move to stable.
-          NIGHTLY_BASE="1.2.8"
+          NIGHTLY_BASE="1.2.9"
           VERSION="${NIGHTLY_BASE}-nightly.${RUN_NUM}"
-          IFS=. read -r MAJOR MINOR PATCH <<< "$NIGHTLY_BASE"
-          if (( RUN_NUM < 1 || RUN_NUM > 9998 )); then
-            echo "Nightly run number must stay within its reserved 9,998-code block; bump NIGHTLY_BASE." >&2
-            exit 1
-          fi
-          VERSION_CODE="$((MAJOR * 100000000 + MINOR * 1000000 + PATCH * 10000 + RUN_NUM))"
+          VERSION_CODE="$(python3 ../tools/version_code.py "$VERSION")"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
           echo "TAG=v${VERSION}" >> "$GITHUB_ENV"

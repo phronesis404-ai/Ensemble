@@ -371,6 +371,71 @@ class DjSetPlannerTest {
         assertEquals(0.20, genreEnergyHint("classical")!!, 0.001)
     }
 
+    @Test fun albumReferenceUsesOrderedMultiDimensionalTrackTraitsAndKeepsMissingMetadataNeutral() {
+        val reference = DjAlbumReference(
+            albumId = "release-id",
+            title = "Reference album",
+            mode = AlbumReferenceMode.DISCOVERY,
+            tracks = listOf(
+                stream("ref-1").copy(externalBpm = 92.0, externalBpmSource = "ReccoBeats", externalEnergy = 0.28, externalKey = 8,
+                    externalDanceability = 0.42, externalValence = 0.35, externalAcousticness = 0.72, genres = setOf("dream pop"), artistIds = setOf("artist-a")),
+                stream("ref-2").copy(externalBpm = 118.0, externalBpmSource = "ReccoBeats", externalEnergy = 0.64, externalKey = 9,
+                    externalDanceability = 0.70, externalValence = 0.62, externalAcousticness = 0.25, genres = setOf("indie pop"), artistIds = setOf("artist-b")),
+            ),
+        )
+        val firstArcMatch = stream("match-first").copy(externalBpm = 93.0, externalBpmSource = "Deezer", externalEnergy = 0.30, externalKey = 8,
+            externalDanceability = 0.43, externalValence = 0.36, externalAcousticness = 0.70, genres = setOf("dream pop"), artistIds = setOf("artist-a"))
+        val laterArcMatch = stream("match-later").copy(externalBpm = 119.0, externalBpmSource = "Deezer", externalEnergy = 0.65, externalKey = 9,
+            externalDanceability = 0.69, externalValence = 0.61, externalAcousticness = 0.26, genres = setOf("indie pop"), artistIds = setOf("artist-b"))
+        val offProfile = stream("off-profile").copy(externalBpm = 153.0, externalBpmSource = "Deezer", externalEnergy = 0.96, externalKey = 21,
+            externalDanceability = 0.95, externalValence = 0.92, externalAcousticness = 0.03, genres = setOf("hard techno"), artistIds = setOf("artist-z"))
+        val first = DjSetPlanner.rankNext(null, listOf(offProfile, laterArcMatch, firstArcMatch), DjVibe.NIGHT_DRIVE,
+            albumReference = reference, albumProgress = 0.0)
+        val later = DjSetPlanner.rankNext(null, listOf(firstArcMatch, offProfile, laterArcMatch), DjVibe.NIGHT_DRIVE,
+            albumReference = reference, albumProgress = 1.0)
+
+        assertEquals("match-first", first.first().track.id)
+        assertTrue(first.first().reasons.any { it.contains("album's musical identity") })
+        assertEquals("match-later", later.first().track.id)
+
+        val sparse = stream("sparse-only-tempo").copy(externalBpm = 92.0, externalBpmSource = "Deezer")
+        val sparseRank = DjSetPlanner.rankNext(null, listOf(sparse, offProfile), DjVibe.NIGHT_DRIVE,
+            albumReference = reference, albumProgress = 0.0)
+        assertTrue("single available trait is only a soft reference nudge", sparseRank.first().score < first.first().score)
+    }
+
+    @Test fun longPlaylistSamplingSpansTheWholeOrderAndKeepsAnExactEndingWindow() {
+        val indices = DjPlaylistReference.sampleIndices(trackCount = 6_000, limit = 96, tailCount = 12)
+        assertEquals(96, indices.size)
+        assertEquals((5_988 until 6_000).toList(), indices.takeLast(12))
+        assertTrue(indices.first() == 0)
+        assertTrue(indices[40] > 2_000)
+        assertTrue(indices[80] > 4_500)
+        assertEquals((0 until 4).toList(), DjPlaylistReference.sampleIndices(4, 96, 12))
+    }
+
+    @Test fun playlistContinuationWeightsTheEndingWhileRetainingWiderIdentity() {
+        val early = (0 until 5).map { i ->
+            stream("early-$i").copy(externalEnergy = 0.22, externalKey = 1, externalDanceability = 0.3, genres = setOf("ambient"))
+        }
+        val closing = (0 until 3).map { i ->
+            stream("closing-$i").copy(externalEnergy = 0.78, externalKey = 8, externalDanceability = 0.72, genres = setOf("indie dance"))
+        }
+        val reference = DjPlaylistReference("playlist-id", "Long mixed playlist", early + closing, closingTrackCount = 3)
+        val followsEnding = stream("ending-fit").copy(externalEnergy = 0.77, externalKey = 8, externalDanceability = 0.70, genres = setOf("indie dance"))
+        val matchesOpening = stream("opening-fit").copy(externalEnergy = 0.23, externalKey = 1, externalDanceability = 0.31, genres = setOf("ambient"))
+
+        val ranked = DjSetPlanner.rankNext(
+            current = closing.last(),
+            candidates = listOf(matchesOpening, followsEnding),
+            vibe = DjVibe.NIGHT_DRIVE,
+            playlistReference = reference,
+        )
+
+        assertEquals("ending-fit", ranked.first().track.id)
+        assertTrue(ranked.first().reasons.any { it.contains("playlist") })
+    }
+
     private fun stream(id: String, externalBpm: Double? = null) = DjTrackCandidate(
         id, id, "Artist", DjTrackSource.SPOTIFY_STREAM,
         externalBpm = externalBpm, externalBpmSource = externalBpm?.let { "Deezer" },

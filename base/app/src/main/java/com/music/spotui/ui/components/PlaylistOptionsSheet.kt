@@ -100,6 +100,8 @@ fun PlaylistOptionsSheet(
     onProfile: (String) -> Unit,
     /** "Add to this playlist" (search and suggestions), on your own playlists. */
     onAddSongs: (() -> Unit)? = null,
+    onContinueWithZeek: (() -> Unit)? = null,
+    onClearZeekContinuation: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -224,6 +226,14 @@ fun PlaylistOptionsSheet(
             if (!mine && !page.isBlend && page.ownerUri.startsWith("spotify:user:")) {
                 OptionRow(Icons.Outlined.Person, stringResource(R.string.go_to_profile)) {
                     onDismiss(); onProfile(page.ownerUri.substringAfterLast(':'))
+                }
+            }
+            if (!page.isBlend) {
+                onContinueWithZeek?.let { continueWithZeek ->
+                    OptionRow(Icons.Outlined.AddCircleOutline, "Continue this playlist with Zeek") { onDismiss(); continueWithZeek() }
+                }
+                onClearZeekContinuation?.let { clear ->
+                    OptionRow(Icons.Outlined.Delete, "Clear Zeek continuation") { onDismiss(); clear() }
                 }
             }
             // Entries from extensions (menu.items), after the app's own.

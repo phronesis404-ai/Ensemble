@@ -554,6 +554,8 @@ private fun ActiveVoiceCard(
             labelWidth = 50.dp,
             onChange = onVoiceVolume,
         )
+        Text("Volume above 100% uses digital gain with a soft limiter to reduce clipping.",
+            color = VsMuted, fontSize = 10.sp, modifier = Modifier.padding(start = 58.dp, top = 2.dp, bottom = 4.dp))
         SliderRow(
             label = "Pace",
             valueLabel = String.format(Locale.US, "%.2f×", rate),

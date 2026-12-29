@@ -2,6 +2,16 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.2.8-beta.1
+
+A beta focused on more dependable Zeek mixes, context-aware album and playlist continuation, and safer voice ducking.
+
+- **Album and playlist continuation:** Zeek analyzes the source order, especially its ending, and appends a curated follow-on without replacing the original tracks. Long playlists are sampled across their full run while retaining the final section; continuations can be regenerated or cleared.
+- **More reliable Automix and queue handling:** validates a prepared transition against the live next slot and avoids duplicate continuation inserts when the queue changes during analysis.
+- **Safer voice-volume restoration:** temporary Web Player ducking restores the captured volume, survives overlap and interruption, and respects manual volume changes.
+- **More context-aware Zeek picks:** uses available song-level features, musical transitions, artist variety, and feedback without treating every skip as a dislike; missing metadata stays neutral.
+- **Ordered beta, nightly, and stable builds:** version codes now reserve ordered ranges so later builds can install over earlier builds on the same version line.
+
 ## 1.2.7
 
 A small update fix for people moving from a recent nightly build to the stable app.

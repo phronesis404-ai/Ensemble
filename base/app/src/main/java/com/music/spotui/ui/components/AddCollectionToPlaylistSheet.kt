@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -183,7 +184,14 @@ fun AddCollectionToPlaylistSheet(sourceUri: String, title: String, onDismiss: ()
 /** The ⋯ menu of an album page (or Liked Songs): play it next, queue it, and the album's "Add to playlist". */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AlbumOptionsSheet(albumUri: String, name: String, known: com.music.spotui.data.entity.ContextPageModel? = null, onDismiss: () -> Unit) {
+fun AlbumOptionsSheet(
+    albumUri: String,
+    name: String,
+    known: com.music.spotui.data.entity.ContextPageModel? = null,
+    onDismiss: () -> Unit,
+    onContinueWithZeek: (() -> Unit)? = null,
+    onClearZeekContinuation: (() -> Unit)? = null,
+) {
     var adding by remember { mutableStateOf(false) }
     if (adding) { AddCollectionToPlaylistSheet(albumUri, name, onDismiss); return }
     val linkContext = LocalContext.current
@@ -192,6 +200,12 @@ fun AlbumOptionsSheet(albumUri: String, name: String, known: com.music.spotui.da
             Text(name, color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(20.dp, 0.dp, 20.dp, 8.dp))
             QueueListRows(albumUri, known, onDismiss)
+            onContinueWithZeek?.let { continueWithZeek ->
+                OptionRow(Icons.Outlined.AddCircleOutline, "Continue this album with Zeek") { onDismiss(); continueWithZeek() }
+            }
+            onClearZeekContinuation?.let { clear ->
+                OptionRow(Icons.Outlined.Delete, "Clear Zeek continuation") { onDismiss(); clear() }
+            }
             // Liked Songs has no playlist to copy from: only the albums.
             if (albumUri.startsWith("spotify:album:")) OptionRow(Icons.Outlined.AddCircleOutline, stringResource(R.string.context_menu_add_to_playlist)) { adding = true }
             // Shared as a playlist is: its Spotify Code and its link (reported: only songs could be shared).

@@ -28,6 +28,7 @@ import com.music.spotui.data.local.ListenHistory
 import com.music.spotui.di.Graph
 import com.music.spotui.di.LocalPlayer
 import com.music.spotui.di.SongPlayer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -903,6 +904,18 @@ class ZeekViewModel : ViewModel() {
 
                 // Fetch now-playing tempo and candidate discovery in parallel to cut mood-switch latency.
                 val (playingTempo, found) = coroutineScope {
+                    val albumFeaturesDeferred = async(Dispatchers.IO) {
+                        val reference = ZeekAlbumReference.current
+                        if (ZeekTempoPrefs.enabled && reference != null) {
+                            try {
+                                ZeekTempo.prefetchFeatures(reference.tracks.map { it.spotifyTrackId }, budgetMs = if (fast) 1_500L else 3_000L)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                // Album metadata enrichment is best-effort; the normal candidate discovery still ranks.
+                            }
+                        }
+                    }
                     val tempoDeferred = if (playing.bpm == null && ZeekTempoPrefs.enabled) {
                         async(Dispatchers.IO) {
                             if (fast) {
@@ -927,7 +940,10 @@ class ZeekViewModel : ViewModel() {
                             focusGenres = focusGenres,
                         )
                     }
-                    tempoDeferred?.await() to discoveryDeferred.await()
+                    val tempo = tempoDeferred?.await()
+                    val discovered = discoveryDeferred.await()
+                    albumFeaturesDeferred.await()
+                    tempo to discovered
                 }
                 val playingNow = if (playingTempo == null) playing else playing.copy(tempo = playingTempo.bpm, tempoSource = playingTempo.source)
                 if (current.value.id == playing.id) current.value = playingNow
@@ -940,7 +956,21 @@ class ZeekViewModel : ViewModel() {
                     val suggestedOrdered = feedbackStore.suggestedTrackIdsOrdered()
                     val olderArtists = feedbackStore.suggestedArtistIds()
                     val seenSigs = HashSet<String>(excludedSigs)
-                    val basePool = found.asSequence()
+                    val selectedAlbum = ZeekAlbumReference.current?.takeIf { it.mode == app.myspoti.automix.AlbumReferenceMode.PRIMARY }
+                    val albumStart = selectedAlbum?.tracks?.indexOfFirst { it.spotifyTrackId == playing.id }?.let { if (it >= 0) it + 1 else 0 } ?: 0
+                    val albumCuts = selectedAlbum?.tracks.orEmpty().drop(albumStart).take(4).mapNotNull { song ->
+                        val id = song.spotifyTrackId.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                        val audio = ZeekTempo.cachedFeatures(id)
+                        ZeekDiscovery.Candidate(
+                            song = song,
+                            artistAffinity = 0.5,
+                            genres = ZeekSetStore.genresFor(id),
+                            tempo = audio?.let { feats -> feats.bpm?.let { bpm -> ZeekTempo.Tempo(bpm, feats.source) } },
+                            features = audio,
+                        )
+                    }
+                    val candidateSource = (found + albumCuts).distinctBy { it.song.spotifyTrackId }
+                    val basePool = candidateSource.asSequence()
                         .filter { cand ->
                             val id = cand.song.spotifyTrackId
                             if (!cand.song.playable || !isSpotifyId(id) || id in hardExclude) return@filter false
@@ -1121,6 +1151,7 @@ class ZeekViewModel : ViewModel() {
     ): RankResult {
         val useExternalTempo = ZeekTempoPrefs.enabled
         val allowHalfDouble = ZeekTempoPrefs.halfDouble
+        val albumReference = ZeekAlbumReference.plannerReference()
         val playingFeats = ZeekTempo.cachedFeatures(playing.id).takeIf { useExternalTempo }
         var previous = DjTrackCandidate(
             id = playing.id, title = playing.title, artist = playing.artist, source = currentSource,
@@ -1190,6 +1221,8 @@ class ZeekViewModel : ViewModel() {
                 discoveryBias = discoveryBias,
                 spread = spread,
                 random = rng,
+                albumReference = albumReference,
+                albumProgress = progress,
             ) ?: return@repeat
             val pair = remaining.firstOrNull { it.second.id == next.track.id } ?: return@repeat
             rankedSet += Suggestion(pair.first, next.track, next.reasons, next.score)

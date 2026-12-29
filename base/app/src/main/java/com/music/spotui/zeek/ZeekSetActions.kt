@@ -675,6 +675,8 @@ object ZeekSetActions {
                             discoveryBias = discoveryBias,
                             spread = spread,
                             random = rng,
+                            albumReference = ZeekAlbumReference.plannerReference(),
+                            albumProgress = progress,
                         ) ?: return@repeat
                         val chosen = remaining.firstOrNull { it.third.id == pick.track.id } ?: return@repeat
                         selected += chosen.second

@@ -366,10 +366,16 @@ private fun ImmersiveContextContent(
             TrackOrder.save(context, p.uri, it)
         },
     )
-    if (albumMenu) com.music.spotui.ui.components.AlbumOptionsSheet(p.uri, p.name, known = p) { albumMenu = false }
+    if (albumMenu) com.music.spotui.ui.components.AlbumOptionsSheet(
+        albumUri = p.uri, name = p.name, known = p, onDismiss = { albumMenu = false },
+        onContinueWithZeek = if (p.type == "album" && p.complete) ({ com.music.spotui.zeek.ZeekContinuationController.generate(context, p) }) else null,
+        onClearZeekContinuation = if (p.type == "album") ({ com.music.spotui.zeek.ZeekContinuationController.clear(context, p.uri) }) else null,
+    )
     if (playlistMenu) com.music.spotui.ui.components.PlaylistOptionsSheet(
         page = p,
         onAddSongs = if (p.type == "playlist" && vm.editableContext.value && !p.isBlend) ({ addingSongs = true }) else null,
+        onContinueWithZeek = if (p.type == "playlist" && p.complete && !p.isBlend) ({ com.music.spotui.zeek.ZeekContinuationController.generate(context, p) }) else null,
+        onClearZeekContinuation = if (p.type == "playlist" && !p.isBlend) ({ com.music.spotui.zeek.ZeekContinuationController.clear(context, p.uri) }) else null,
         onDismiss = { playlistMenu = false },
         onChanged = { vm.reload() },
         onEdited = { name, description -> vm.showDetails(name, description) },

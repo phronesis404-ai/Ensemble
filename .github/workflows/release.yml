@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 1
+          fetch-depth: 0
       - name: Check release trigger and tag
         id: check
         working-directory: .
@@ -137,10 +137,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${TAG#v}"
-          IFS=. read -r MAJOR MINOR PATCH <<< "$VERSION"
-          # Keep stable codes above nightlies for the same patch line, so Android permits
-          # updating a nightly install to this signed stable release.
-          VERSION_CODE="$((MAJOR * 100000000 + MINOR * 1000000 + PATCH * 10000 + 9999))"
+          VERSION_CODE="$(python3 ../tools/version_code.py "$VERSION")"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"

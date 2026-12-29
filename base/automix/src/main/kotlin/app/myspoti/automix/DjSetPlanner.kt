@@ -294,6 +294,48 @@ data class DjRecommendation(
     val reasons: List<String>,
 )
 
+enum class AlbumReferenceMode(val rankWeight: Double) { PRIMARY(0.38), DISCOVERY(0.18) }
+
+/** Ordered, track-level musical reference. Missing descriptors stay absent and never become negative matches. */
+data class DjAlbumReference(
+    val albumId: String,
+    val title: String,
+    val tracks: List<DjTrackCandidate>,
+    val mode: AlbumReferenceMode,
+    /** Optional fixed ending anchor for album continuation; ordinary steering follows session progress. */
+    val anchorIndex: Int? = null,
+) {
+    init { require(albumId.isNotBlank() && tracks.isNotEmpty()) }
+}
+
+/** Ordered, sampled playlist profile. [tracks] span the whole playlist; the last [closingTrackCount]
+ * are kept contiguous so continuation ranking can emphasize the ending without discarding wider identity. */
+data class DjPlaylistReference(
+    val playlistId: String,
+    val title: String,
+    val tracks: List<DjTrackCandidate>,
+    val closingTrackCount: Int = 8,
+) {
+    init { require(playlistId.isNotBlank() && tracks.isNotEmpty() && closingTrackCount > 0) }
+
+    companion object {
+        /** Stratified sample over the full sequence, reserving [tailCount] exact ending tracks. */
+        fun sampleIndices(trackCount: Int, limit: Int, tailCount: Int): List<Int> {
+            if (trackCount <= 0 || limit <= 0) return emptyList()
+            if (trackCount <= limit) return (0 until trackCount).toList()
+            val tail = tailCount.coerceIn(1, limit)
+            val prefixCount = limit - tail
+            val prefixEnd = trackCount - tail
+            val indices = linkedSetOf<Int>()
+            repeat(prefixCount) { slot ->
+                indices += ((slot.toDouble() * prefixEnd) / prefixCount.coerceAtLeast(1)).toInt().coerceIn(0, prefixEnd - 1)
+            }
+            (prefixEnd until trackCount).forEach(indices::add)
+            return indices.sorted()
+        }
+    }
+}
+
 /**
  * Ranks the unplayed candidates supplied by the caller. This is the local DJ's *selection* layer;
  * the existing AutoMix analyzer and playback decks remain responsible for analysis and transitions.
@@ -333,6 +375,9 @@ object DjSetPlanner {
         discoveryBias: Double = 0.0,
         jitter: Double = 0.0,
         random: kotlin.random.Random? = null,
+        albumReference: DjAlbumReference? = null,
+        albumProgress: Double = modeProgress,
+        playlistReference: DjPlaylistReference? = null,
     ): List<DjRecommendation> {
         val targetEnergy = customVibe?.energyAt(modeProgress) ?: vibe.energyAt(modeProgress)
         val targetBpm = customVibe?.bpmAt(modeProgress) ?: vibe.bpmAt(modeProgress)
@@ -345,6 +390,11 @@ object DjSetPlanner {
         val referenceEnergy = history.lastOrNull() ?: current?.effectiveEnergy
         val recentMean = history.takeLast(3).takeIf { it.isNotEmpty() }?.average()
         val currentAlbum = current?.album?.trim()?.lowercase().orEmpty()
+        val albumAnchor = albumReference?.takeIf { it.tracks.isNotEmpty() }?.let { reference ->
+            val at = reference.anchorIndex?.coerceIn(0, reference.tracks.lastIndex)
+                ?: (albumProgress.coerceIn(0.0, 1.0) * (reference.tracks.size - 1)).toInt()
+            reference.tracks[at]
+        }
         val seen = HashSet<String>()
         val eligible = candidates.filter {
             it.id !in alreadyPlayed && it.id !in feedback.dislikedTracks && seen.add(it.id)
@@ -381,6 +431,25 @@ object DjSetPlanner {
                     if (rawEnergyJump > MAX_ENERGY_JUMP) {
                         energyJumpPenalty = ((rawEnergyJump - MAX_ENERGY_JUMP) / 0.65).coerceAtMost(0.10)
                     }
+                }
+            }
+
+            albumAnchor?.let { anchor ->
+                albumReferenceFit(anchor, candidate, albumReference!!.mode)?.let { (fit, confidence) ->
+                    parts += fit to (albumReference.mode.rankWeight * confidence)
+                    reasons += if (albumReference.mode == AlbumReferenceMode.PRIMARY) {
+                        "follows the selected album's track-by-track musical arc"
+                    } else {
+                        "discovery aligned with the selected album's musical identity"
+                    }
+                }
+            }
+            playlistReference?.let { reference ->
+                playlistReferenceFit(reference, candidate)?.let { (fit, confidence) ->
+                    val weight = PLAYLIST_REFERENCE_WEIGHT * confidence
+                    if (weight > 0.0) parts += fit to weight
+                    reasons += if (confidence >= 0.55) "continues the playlist's recent musical direction"
+                    else "fits the playlist's wider sonic identity"
                 }
             }
 
@@ -535,6 +604,68 @@ object DjSetPlanner {
         }.sortedWith(compareByDescending<DjRecommendation> { it.score }.thenBy { it.track.id })
     }
 
+    /** Playlist identity is broad, but its ending has more say in the first continuation picks. */
+    private fun playlistReferenceFit(reference: DjPlaylistReference, candidate: DjTrackCandidate): Pair<Double, Double>? {
+        val fits = reference.tracks.mapIndexedNotNull { index, track ->
+            albumReferenceFit(track, candidate, AlbumReferenceMode.DISCOVERY)?.let { (score, confidence) ->
+                Triple(index, score, confidence)
+            }
+        }
+        if (fits.isEmpty()) return null
+        val tailStart = (reference.tracks.size - reference.closingTrackCount).coerceAtLeast(0)
+        val tail = fits.filter { it.first >= tailStart }
+        val overall = fits.map { it.second }.average()
+        val bestBand = fits.sortedByDescending { it.second }.take((fits.size * 0.25).toInt().coerceAtLeast(1))
+            .map { it.second }.average()
+        // The top band lets a coherent multi-genre playlist retain secondary influences; the mean
+        // keeps an isolated odd track from defining the playlist. The ending remains the strongest cue.
+        val identity = overall * 0.65 + bestBand * 0.35
+        val tailFit = tail.takeIf { it.isNotEmpty() }?.let { ending ->
+            val weighted = ending.map { item ->
+                val recency = (item.first - tailStart + 1).toDouble()
+                item.second * recency to recency
+            }
+            weighted.sumOf { it.first } / weighted.sumOf { it.second }
+        } ?: identity
+        val tailConfidence = tail.takeIf { it.isNotEmpty() }?.map { it.third }?.average() ?: 0.0
+        val identityConfidence = fits.map { it.third }.average()
+        val confidence = (0.70 * tailConfidence + 0.30 * identityConfidence).coerceIn(0.0, 1.0)
+        return (0.72 * tailFit + 0.28 * identity).coerceIn(0.0, 1.0) to confidence
+    }
+
+    /** Distance from the album track at this session position, normalized over what is actually known. */
+    private fun albumReferenceFit(reference: DjTrackCandidate, candidate: DjTrackCandidate, mode: AlbumReferenceMode): Pair<Double, Double>? {
+        if (mode == AlbumReferenceMode.PRIMARY && reference.id == candidate.id) return 1.0 to 1.0
+        val components = mutableListOf<Pair<Double, Double>>()
+        reference.tempo?.let { ref -> candidate.tempo?.let { components += tempoFit(ref, it) to 1.0 } }
+        reference.effectiveEnergy?.let { ref -> candidate.effectiveEnergy?.let { components += (1.0 - abs(ref - it)).coerceIn(0.0, 1.0) to 1.0 } }
+        reference.effectiveKey?.let { ref -> candidate.effectiveKey?.let { key -> components += (1.0 - keyDistance(ref, key) / 2.0).coerceIn(0.0, 1.0) to 0.8 } }
+
+        val refFeatures = reference.sonicFeatures().values()
+        val candidateFeatures = candidate.sonicFeatures().values()
+        val shared = refFeatures.keys intersect candidateFeatures.keys
+        if (shared.isNotEmpty()) components += shared.map { key ->
+            (1.0 - abs(refFeatures.getValue(key) - candidateFeatures.getValue(key))).coerceIn(0.0, 1.0) to 0.65
+        }
+        val refGenres = reference.genres.map(::normalizeGenre).filter(String::isNotBlank).toSet()
+        val candidateGenres = candidate.genres.map(::normalizeGenre).filter(String::isNotBlank).toSet()
+        if (refGenres.isNotEmpty() && candidateGenres.isNotEmpty()) {
+            val union = refGenres union candidateGenres
+            components += (refGenres intersect candidateGenres).size.toDouble() / union.size.coerceAtLeast(1) to 0.6
+        }
+        if (reference.artistIds.isNotEmpty() && candidate.artistIds.isNotEmpty()) {
+            val overlap = reference.artistIds.intersect(candidate.artistIds).isNotEmpty()
+            components += (if (overlap) 1.0 else 0.35) to 0.5
+        }
+        if (components.isEmpty()) return null
+        val weight = components.sumOf { it.second }
+        val raw = components.sumOf { it.first * it.second } / weight
+        // One lone catalogue field is weak evidence; shrink toward neutral until several dimensions agree.
+        val confidence = (components.size / 4.0).coerceIn(0.25, 1.0)
+        val score = 0.5 + (raw - 0.5) * confidence
+        return score.coerceIn(0.0, 1.0) to confidence
+    }
+
     private fun feedbackFit(ids: Set<String>, liked: Set<String>, disliked: Set<String>): Double? {
         if (ids.isEmpty()) return null
         val positive = ids.intersect(liked).size
@@ -576,6 +707,7 @@ object DjSetPlanner {
     private const val EXTERNAL_FEATURE_SCALE = 0.90
     private const val MOOD_FEATURE_WEIGHT = 0.12
     private const val SONIC_TASTE_WEIGHT = 0.18
+    private const val PLAYLIST_REFERENCE_WEIGHT = 0.24
     private const val GRADUAL_TEMPO_WEIGHT = 0.18
     private const val STEADY_TEMPO_WEIGHT = 0.12
     private const val MAX_GRADUAL_BPM_STEP = 18.0

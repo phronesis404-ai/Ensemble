@@ -751,8 +751,18 @@ private fun PanelRow(
     }
 
     val appearance = com.music.spotui.ui.components.rememberLyricsAppearance()
+    val reduceMotion = rememberReduceMotion()
+    val bounceEasing = when (appearance.easing) {
+        com.music.spotui.data.preferences.LyricsAppearancePref.Easing.LINEAR -> androidx.compose.animation.core.LinearEasing
+        com.music.spotui.data.preferences.LyricsAppearancePref.Easing.SPRING -> androidx.compose.animation.core.CubicBezierEasing(0.34f, 1.4f, 0.64f, 1f)
+        com.music.spotui.data.preferences.LyricsAppearancePref.Easing.SOFT -> androidx.compose.animation.core.FastOutSlowInEasing
+    }
     val baseStyle = if (synced) Immersive.Lyric else Immersive.Lyric.copy(fontSize = 26.sp, lineHeight = 33.sp)
-    val style = baseStyle.copy(fontSize = baseStyle.fontSize * appearance.scale, lineHeight = baseStyle.lineHeight * appearance.scale)
+    val style = baseStyle.copy(
+        fontSize = baseStyle.fontSize * appearance.scale,
+        lineHeight = baseStyle.lineHeight * appearance.scale * appearance.lineSpacing,
+        fontFamily = appearance.fontFamily ?: baseStyle.fontFamily,
+    )
     val lane = endLane(row, duet)
     val lineStyle = remember(style, row.text, lane) { voiceStyle(style, row.text, lane) }
     // The stack sits fractionally back and the playing line comes forward to meet you. Rows
@@ -770,12 +780,12 @@ private fun PanelRow(
     val scale = animateFloatAsState(
         targetValue = when {
             pressed -> PRESSED_SCALE
-            isActive || !synced -> 1f
+            isActive || !synced -> 1f + if (isActive && !reduceMotion) appearance.bounceIntensity else 0f
             else -> INACTIVE_SCALE
         },
         animationSpec = tween(
-            durationMillis = if (pressed) 120 else LYRIC_SETTLE_MS,
-            easing = LYRIC_EASING,
+            durationMillis = if (pressed) 120 else appearance.bounceDurationMs,
+            easing = if (pressed) LYRIC_EASING else bounceEasing,
         ),
         label = "lyricScale",
     )
@@ -879,7 +889,7 @@ private fun PanelRow(
             val romanized = row.romanization.takeIf { romanizing }
             if (row.background != null) {
                 PanelBackground(
-                    row = row, clock = clock, style = secondaryStyle(BACKGROUND_STYLE.copy(fontSize = BACKGROUND_STYLE.fontSize * appearance.scale, lineHeight = BACKGROUND_STYLE.lineHeight * appearance.scale), lane),
+                    row = row, clock = clock, style = secondaryStyle(BACKGROUND_STYLE.copy(fontSize = BACKGROUND_STYLE.fontSize * appearance.scale, lineHeight = BACKGROUND_STYLE.lineHeight * appearance.scale * appearance.lineSpacing, fontFamily = appearance.fontFamily ?: BACKGROUND_STYLE.fontFamily), lane),
                     isActive = isActive, sung = sung, synced = synced, lane = lane,
                     modifier = Modifier.fillMaxWidth().padding(start = GLOW_ROOM, end = GLOW_ROOM, bottom = if (romanized != null || translation != null) 4.dp else GLOW_ROOM),
                 )
@@ -887,7 +897,7 @@ private fun PanelRow(
             if (romanized != null) {
                 Text(
                     text = romanized,
-                    style = secondaryStyle(ROMANIZATION_STYLE.copy(fontSize = ROMANIZATION_STYLE.fontSize * appearance.scale, lineHeight = ROMANIZATION_STYLE.lineHeight * appearance.scale), lane),
+                    style = secondaryStyle(ROMANIZATION_STYLE.copy(fontSize = ROMANIZATION_STYLE.fontSize * appearance.scale, lineHeight = ROMANIZATION_STYLE.lineHeight * appearance.scale * appearance.lineSpacing, fontFamily = appearance.fontFamily ?: ROMANIZATION_STYLE.fontFamily), lane),
                     color = Immersive.TextSecondary,
                     modifier = Modifier.fillMaxWidth().padding(start = GLOW_ROOM, end = GLOW_ROOM, bottom = if (translation != null) 10.dp else GLOW_ROOM),
                 )
@@ -895,7 +905,7 @@ private fun PanelRow(
             if (translation != null) {
                 Text(
                     text = translation,
-                    style = secondaryStyle(TRANSLATION_STYLE.copy(fontSize = TRANSLATION_STYLE.fontSize * appearance.scale, lineHeight = TRANSLATION_STYLE.lineHeight * appearance.scale), lane),
+                    style = secondaryStyle(TRANSLATION_STYLE.copy(fontSize = TRANSLATION_STYLE.fontSize * appearance.scale, lineHeight = TRANSLATION_STYLE.lineHeight * appearance.scale * appearance.lineSpacing, fontFamily = appearance.fontFamily ?: TRANSLATION_STYLE.fontFamily), lane),
                     color = Immersive.TextSecondary,
                     modifier = Modifier.fillMaxWidth().padding(start = GLOW_ROOM, end = GLOW_ROOM, bottom = GLOW_ROOM),
                 )
