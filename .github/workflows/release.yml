@@ -1,6 +1,8 @@
 name: Release APK
 
 on:
+  push:
+    tags: ["v*-beta.*"]
   workflow_dispatch:
     inputs:
       tag:
@@ -40,6 +42,8 @@ jobs:
           tag=""
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
             tag="$INPUT_TAG"
+          elif [[ "${{ github.event_name }}" == "push" && "$GITHUB_REF" == refs/tags/v*-beta.* ]]; then
+            tag="$GITHUB_REF_NAME"
           elif [[ "${{ github.event_name }}" == "pull_request" && "${{ github.event.pull_request.head.repo.full_name }}" == "${{ github.repository }}" ]]; then
             msg=$(git log -1 --pretty=%B)
             if [[ "$msg" =~ \[release:(v[0-9]+\.[0-9]+\.[0-9]+)\] ]]; then
