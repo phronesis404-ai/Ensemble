@@ -956,7 +956,7 @@ class ZeekViewModel : ViewModel() {
                     val suggestedOrdered = feedbackStore.suggestedTrackIdsOrdered()
                     val olderArtists = feedbackStore.suggestedArtistIds()
                     val seenSigs = HashSet<String>(excludedSigs)
-                    val selectedAlbum = ZeekAlbumReference.current?.takeIf { it.mode == app.myspoti.automix.AlbumReferenceMode.PRIMARY }
+                    val selectedAlbum = ZeekAlbumReference.current?.takeIf { it.referenceMode == app.myspoti.automix.AlbumReferenceMode.PRIMARY }
                     val albumStart = selectedAlbum?.tracks?.indexOfFirst { it.spotifyTrackId == playing.id }?.let { if (it >= 0) it + 1 else 0 } ?: 0
                     val albumCuts = selectedAlbum?.tracks.orEmpty().drop(albumStart).take(4).mapNotNull { song ->
                         val id = song.spotifyTrackId.takeIf(String::isNotBlank) ?: return@mapNotNull null

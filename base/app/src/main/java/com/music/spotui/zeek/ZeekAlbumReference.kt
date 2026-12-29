@@ -24,7 +24,10 @@ data class SavedZeekAlbumReference(
     val artist: String,
     val mode: String,
     val tracks: List<SongsModel>,
-)
+) {
+    val referenceMode: AlbumReferenceMode
+        get() = runCatching { AlbumReferenceMode.valueOf(mode) }.getOrDefault(AlbumReferenceMode.DISCOVERY)
+}
 
 /** Locally stored ordered album reference. The album remains a guide; it never replaces the queue. */
 object ZeekAlbumReference {
@@ -56,7 +59,7 @@ object ZeekAlbumReference {
 
     fun plannerReference(): DjAlbumReference? {
         val saved = current ?: return null
-        val mode = runCatching { AlbumReferenceMode.valueOf(saved.mode) }.getOrDefault(AlbumReferenceMode.DISCOVERY)
+        val mode = saved.referenceMode
         val tracks = saved.tracks.mapNotNull { song ->
             val id = song.spotifyTrackId.takeIf(String::isNotBlank) ?: return@mapNotNull null
             val audio = ZeekTempo.cachedFeatures(id)

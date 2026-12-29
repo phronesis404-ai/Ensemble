@@ -312,7 +312,7 @@ object ZeekContinuationController {
     private fun persistGenerated() {
         val json = JSONObject()
         synchronized(generatedByContext) {
-            generatedByContext.entries.takeLast(8).forEach { (uri, ids) -> json.put(uri, JSONArray(ids.take(MAX_RECOMMENDATIONS))) }
+            generatedByContext.entries.toList().takeLast(8).forEach { (uri, ids) -> json.put(uri, JSONArray(ids.take(MAX_RECOMMENDATIONS))) }
         }
         Graph.app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, json.toString()).apply()
     }
