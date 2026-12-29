@@ -171,7 +171,7 @@ private suspend fun importFont(context: android.content.Context, uri: Uri): File
     require(extension == "ttf" || extension == "otf") { "Choose a TTF or OTF file." }
     val folder = File(context.filesDir, "lyrics-fonts").apply { mkdirs() }
     val destination = File(folder, "imported-${System.currentTimeMillis()}.$extension")
-    try {
+    return try {
         context.contentResolver.openInputStream(uri).use { input ->
             requireNotNull(input) { "Could not open the selected font." }
             FileOutputStream(destination).use { output ->

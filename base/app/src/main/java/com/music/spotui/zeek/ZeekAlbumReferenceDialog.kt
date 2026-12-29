@@ -25,10 +25,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.music.spotui.data.api.Api
 import com.music.spotui.data.api.Response
 import com.music.spotui.data.entity.AlbumsModel
 import com.music.spotui.data.entity.ContextPageModel
+import com.music.spotui.data.entity.SearchResults
+import com.music.spotui.di.Graph
 import app.myspoti.automix.AlbumReferenceMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -54,18 +55,24 @@ fun ZeekAlbumReferenceDialog(onDismiss: () -> Unit, onSaved: (AlbumReferenceMode
         val albumId = Regex("(?:spotify:album:|open\\.spotify\\.com/album/)([A-Za-z0-9]+)", RegexOption.IGNORE_CASE)
             .find(clean)?.groupValues?.getOrNull(1)
         if (albumId != null) {
-            Api.getAlbumPage(albumId).collect { result ->
+            Graph.api.getAlbumPage(albumId).collect { result ->
                 when (result) {
-                    is Response.Success -> { selectedPage = result.data; loading = false }
-                    is Response.Error -> { error = result.error; loading = false }
+                    is Response.Success<*> -> {
+                        selectedPage = result.data as? ContextPageModel
+                        loading = false
+                    }
+                    is Response.Error<*> -> { error = result.error; loading = false }
                     else -> Unit
                 }
             }
         } else {
-            Api.searchEverything(clean).collect { result ->
+            Graph.api.searchEverything(clean).collect { result ->
                 when (result) {
-                    is Response.Success -> { albums = result.data.albums; loading = false }
-                    is Response.Error -> { error = result.error; loading = false }
+                    is Response.Success<*> -> {
+                        albums = (result.data as? SearchResults)?.albums.orEmpty()
+                        loading = false
+                    }
+                    is Response.Error<*> -> { error = result.error; loading = false }
                     else -> Unit
                 }
             }
