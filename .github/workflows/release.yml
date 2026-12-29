@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.0.0)"
+        description: "Release tag (e.g. v1.2.8-beta.1 or v1.2.8)"
         required: true
         type: string
   pull_request:
@@ -138,9 +138,18 @@ jobs:
           set -euo pipefail
           VERSION="${TAG#v}"
           VERSION_CODE="$(python3 ../tools/version_code.py "$VERSION")"
+          CHANNEL="stable"
+          if [[ "$VERSION" == *-beta.* ]]; then
+            CHANNEL="beta"
+            if [[ "$SIGN_MODE" != "release" ]]; then
+              echo "::error::Beta APKs must use the persistent release signing key so they can update over the stable app. Configure the repository signing secrets; refusing a debug-signed public beta."
+              exit 1
+            fi
+          fi
           echo "TAG=$TAG" >> "$GITHUB_ENV"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "CHANNEL=$CHANNEL" >> "$GITHUB_ENV"
           if [[ "$SIGN_MODE" == "release" ]]; then
             ./gradlew assembleRelease :app:collectApks \
               -PappVersionName="$VERSION" \
@@ -208,7 +217,7 @@ jobs:
             --sha "$SHA" \
             --version-code "$VERSION_CODE" \
             --sign-mode "$SIGN_MODE" \
-            --channel stable \
+            --channel "$CHANNEL" \
             --changelog ../CHANGELOG.md \
             --out release-notes.md
           cat release-notes.md
@@ -220,13 +229,18 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          gh release create "$TAG" \
-            --repo "$REPO" \
-            --target "$SHA" \
-            --title "Ensemble $TAG" \
-            --notes-file release-notes.md \
-            --latest \
-            release-apks/*
+          release_flags=(
+            --repo "$REPO"
+            --target "$SHA"
+            --title "Ensemble $TAG"
+            --notes-file release-notes.md
+          )
+          if [[ "$CHANNEL" == "beta" ]]; then
+            release_flags+=(--prerelease)
+          else
+            release_flags+=(--latest)
+          fi
+          gh release create "$TAG" "${release_flags[@]}" release-apks/*
           echo "Published: https://github.com/${REPO}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
