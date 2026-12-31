@@ -57,7 +57,9 @@ jobs:
             python3 - <<'PY'
           from pathlib import Path
           import xml.etree.ElementTree as ET
-          for report in Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"):
+          reports = list(Path("app/build/test-results").rglob("*.xml"))
+          print(f"::notice title=JUnit reports::{len(reports)} XML reports in app/build/test-results")
+          for report in reports:
               try:
                   root = ET.parse(report).getroot()
               except (OSError, ET.ParseError):
