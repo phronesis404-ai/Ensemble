@@ -451,14 +451,32 @@ private fun LocalItemRow(item: LocalItem, current: Boolean, onClick: () -> Unit)
 }
 
 /** Phone files in a list ([items]), played by the local player; swipe right to left to remove. */
-fun androidx.compose.foundation.lazy.LazyListScope.localItems(items: List<LocalItem>, context: String, onRemove: (LocalItem) -> Unit) {
+fun androidx.compose.foundation.lazy.LazyListScope.localItems(
+    items: List<LocalItem>,
+    context: String,
+    onRemove: (LocalItem) -> Unit,
+    onPlay: ((Int, LocalItem) -> Unit)? = null,
+    onMove: ((Int, Int) -> Unit)? = null,
+) {
     itemsIndexed(items, key = { _, i -> i.key }) { index, item ->
         val np = SongPlayer.nowPlaying.value
-        val track = item.toTrack()
-        SwipeToRemove(item.key, onRemove = { onRemove(item) }) {
-            LocalItemRow(item, LocalPlayer.active.value && np.uri == "local:${track.id}") {
-                SongPlayer.stopAutoModes()
-                LocalPlayer.play(items.map { it.toTrack() }, index, context = context, continues = true)
+        val track = if (onPlay == null) item.toTrack() else null
+        val monthlySong = if (onPlay != null) item.toSongModel() else null
+        val row: @Composable () -> Unit = {
+            LocalItemRow(item, if (onPlay == null) LocalPlayer.active.value && np.uri == "local:${track?.id}"
+                else monthlySong?.let { np.uri == it.url } == true) {
+                if (onPlay != null) onPlay(index, item) else {
+                    SongPlayer.stopAutoModes()
+                    LocalPlayer.play(items.map { it.toTrack() }, index, context = context, continues = true)
+                }
+            }
+        }
+        if (onMove == null) SwipeToRemove(item.key, onRemove = { onRemove(item) }) { row() }
+        else Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { SwipeToRemove(item.key, onRemove = { onRemove(item) }) { row() } }
+            Column {
+                TextButton(enabled = index > 0, onClick = { onMove(index, index - 1) }) { Text("↑", color = Green) }
+                TextButton(enabled = index < items.lastIndex, onClick = { onMove(index, index + 1) }) { Text("↓", color = Green) }
             }
         }
     }
@@ -488,7 +506,7 @@ fun LocalPlaylistScreen(navController: NavController, id: String) {
     if (renaming) NameDialog(stringResource(R.string.local_rename), playlist.name, stringResource(R.string.local_rename),
         onDismiss = { renaming = false }) { renaming = false; LocalPlaylists.rename(id, it) }
     Column(Modifier.fillMaxSize().background(AppBackground)) {
-        PageHeader(playlist.name, stringResource(R.string.local_playlist_subtitle) + " • " +
+        PageHeader(playlist.name, (if (playlist.isMonthlyMix) "Ensemble Monthly Mix · ${playlist.generatedMonth}" else stringResource(R.string.local_playlist_subtitle)) + " • " +
             pluralStringResource(R.plurals.add_to_playlist_subtitle_songs_count, playlist.items.size, playlist.items.size.toString()),
             navController) { menu = true }
         if (playlist.items.isEmpty()) Text(stringResource(R.string.local_playlist_empty), color = AppMuted, fontSize = 14.sp,
@@ -500,15 +518,23 @@ fun LocalPlaylistScreen(navController: NavController, id: String) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier.size(52.dp).pressable(0.92f) {
-                            SongPlayer.stopAutoModes()
-                            LocalPlayer.play(playlist.items.map { it.toTrack() }, 0, context = playlist.name, continues = true)
+                            if (playlist.isMonthlyMix) com.music.spotui.data.local.EnsemblePlaylistPlayback.play(playlist)
+                            else {
+                                SongPlayer.stopAutoModes()
+                                LocalPlayer.play(playlist.items.map { it.toTrack() }, 0, context = playlist.name, continues = true)
+                            }
                         }.clip(CircleShape).background(Green),
                     ) {
                         Icon(painterResource(R.drawable.play_svgrepo_com), stringResource(R.string.content_description_play_button), tint = Color.Black, modifier = Modifier.size(24.dp))
                     }
                 }
             }
-            localItems(playlist.items, playlist.name) { LocalPlaylists.remove(id, it.key) }
+            localItems(
+                playlist.items, playlist.name,
+                onRemove = { LocalPlaylists.remove(id, it.key) },
+                onPlay = if (playlist.isMonthlyMix) { index, _ -> com.music.spotui.data.local.EnsemblePlaylistPlayback.play(playlist, index) } else null,
+                onMove = if (playlist.isMonthlyMix) { from, to -> LocalPlaylists.reorder(id, playlist.items[from].key, to) } else null,
+            )
         }
     }
 }

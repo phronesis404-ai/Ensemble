@@ -114,6 +114,9 @@ object ZeekDjReplenisher {
                                         trigger = trigger,
                                         trackTitle = currentSong.title,
                                         artistName = currentSong.singer,
+                                        albumName = currentSong.album,
+                                        playbackSource = if (ZeekSetStore.active.value) "$vibeLabel session"
+                                            else SongPlayer.nowPlaying.value.contextName.trim(),
                                         vibeName = vibeLabel,
                                         bpm = nextBpm,
                                         previousBpm = prevBpm,

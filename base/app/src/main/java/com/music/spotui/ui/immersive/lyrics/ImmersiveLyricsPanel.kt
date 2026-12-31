@@ -118,8 +118,6 @@ import com.music.spotui.ui.look.SweptLine
 import com.music.spotui.ui.look.SweptLyricLine
 import com.music.spotui.ui.look.UNSUNG_ALPHA
 import com.music.spotui.ui.look.rememberReduceMotion
-import com.music.spotui.ui.look.lastPress
-import com.music.spotui.ui.look.tapTime
 import com.music.spotui.ui.look.toSwept
 import com.music.spotui.ui.viewmodel.LyricsViewModel
 import kotlinx.coroutines.delay
@@ -184,8 +182,11 @@ fun ImmersiveLyricsPanel(
     if (!hold) heldKey[0] = liveKey
     val trackKey = if (hold) heldKey[0] else liveKey
     DisposableEffect(hold, blend) {
-        lyricsPosition = if (hold && blend != null) ({ blend.positionMs().coerceAtLeast(0L) }) else ({ SongPlayer.getCurrentPosition().coerceAtLeast(0L) })
-        onDispose { lyricsPosition = { SongPlayer.getCurrentPosition().coerceAtLeast(0L) } }
+        lyricsPosition = {
+            val enginePosition = if (hold && blend != null) blend.positionMs() else SongPlayer.getCurrentPosition()
+            (enginePosition - com.music.spotui.di.OutputLag.ms()).coerceAtLeast(0L)
+        }
+        onDispose { lyricsPosition = { (SongPlayer.getCurrentPosition() - com.music.spotui.di.OutputLag.ms()).coerceAtLeast(0L) } }
     }
     val selecting by vm.selecting.collectAsState()
     val picked by vm.picked.collectAsState()
@@ -773,10 +774,6 @@ private fun PanelRow(
     val staggerDelay = behind.coerceIn(0, STAGGER_STEPS) * STAGGER_FRACTION * run.durationMs
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    // Where the finger went down and how wide the row was: a tap plays from the word it hit.
-    var pressAt by remember { mutableStateOf(Offset.Zero) }
-    var pressWidth by remember { mutableStateOf(0) }
-    val density = LocalDensity.current
     val scale = animateFloatAsState(
         targetValue = when {
             pressed -> PRESSED_SCALE
@@ -846,16 +843,15 @@ private fun PanelRow(
             }
         } else Modifier)
         .secondaryClick(onHold)
-        .lastPress { at, size -> pressAt = at; pressWidth = size.width }
         .combinedClickable(
             enabled = synced || onHold != null || onPick != null, interactionSource = interaction, indication = null,
             onLongClick = onHold,
             onClick = {
                 if (onPick != null) onPick()
                 else if (synced) {
-                    val room = with(density) { GLOW_ROOM.roundToPx() }
-                    val laid = measureNoteLine(noteMeasurer, row.text, lineStyle, pressWidth, room)
-                    onSeek(tapTime(row.swept, laid, pressAt - Offset(room.toFloat(), room.toFloat())))
+                    // The whole row includes notes, translation and romanization; these do not
+                    // share the primary lyric Text's coordinate space. Seek to the displayed line.
+                    onSeek(com.music.spotui.ui.look.lyricLineSeekTime(row.swept, com.music.spotui.di.OutputLag.ms()))
                 }
             },
         )

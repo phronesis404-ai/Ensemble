@@ -135,6 +135,10 @@ class ZeekViewModel : ViewModel() {
     }
 
     /** Refresh the now-playing context from Revera's existing player facade. */
+    private fun commentaryPlaybackSource(vibeLabel: String): String =
+        if (ZeekSetStore.active.value) "$vibeLabel session"
+        else SongPlayer.nowPlaying.value.contextName.trim()
+
     fun syncCurrent(): PlayingTrack {
         val state = Graph.currentSongState
         val local = if (LocalPlayer.active.value) LocalPlayer.current() else null
@@ -359,6 +363,9 @@ class ZeekViewModel : ViewModel() {
     }
 
     fun startDjMode(context: Context) {
+        // Capture the actual originating playlist/collection before standalone mode clears that
+        // playback context; fall back to the selected DJ vibe only when no source is available.
+        val playbackSource = SongPlayer.nowPlaying.value.contextName.trim()
         val playing = syncCurrent()
         val hasLoadedTrack = playing.id.isNotBlank() ||
             (LocalPlayer.active.value && LocalPlayer.current() != null) ||
@@ -404,8 +411,11 @@ class ZeekViewModel : ViewModel() {
         speechController.speakEvent(
             app.ensemble.zeekvoice.CommentaryContext(
                 trigger = app.ensemble.zeekvoice.CommentaryTrigger.SESSION_START,
+                sessionId = ZeekSetStore.generation().toString(),
                 trackTitle = playing.title,
                 artistName = playing.artist,
+                albumName = playing.album,
+                playbackSource = playbackSource.ifBlank { "$activeVibeLabel session" },
                 vibeName = activeVibeLabel,
                 bpm = (playing.bpm ?: playing.tempo)?.toInt(),
                 isPaused = !SongPlayer.isPlaying() && !shouldResume,
@@ -480,9 +490,14 @@ class ZeekViewModel : ViewModel() {
             try {
                 val opener = cached.first().song
                 val openerId = opener.spotifyTrackId
-                val upcomingSongs = cached.drop(1).take(ZeekSetStore.MAX_SET_SIZE).map { it.song }
+                val upcomingSuggestions = cached.drop(1).take(ZeekSetStore.MAX_SET_SIZE)
+                val upcomingSongs = upcomingSuggestions.map { it.song }
 
-                ZeekSetStore.replaceReasonTags(cached.associate { it.song.spotifyTrackId to it.reasons })
+                // The opener is now playing, not a recommendation still waiting to be picked.
+                // Keep the screen's cards aligned with the actual post-opener queue.
+                suggestions.clear()
+                suggestions.addAll(upcomingSuggestions)
+                ZeekSetStore.replaceReasonTags(upcomingSuggestions.associate { it.song.spotifyTrackId to it.reasons })
                 if (wasActive) {
                     ZeekSetStore.clearExternalTrack()
                     ZeekSetStore.setSeedTrack(openerId)
@@ -518,8 +533,11 @@ class ZeekViewModel : ViewModel() {
                 speechController.speakEvent(
                     CommentaryContext(
                         trigger = if (wasActive) CommentaryTrigger.VIBE_SHIFT else CommentaryTrigger.SESSION_START,
+                        sessionId = ZeekSetStore.generation().toString(),
                         trackTitle = opener.title,
                         artistName = opener.singer,
+                        albumName = opener.album,
+                        playbackSource = "$vibeLabel session",
                         vibeName = vibeLabel,
                         isPaused = false,
                     ),
@@ -689,7 +707,7 @@ class ZeekViewModel : ViewModel() {
                 latestCandidates = unique
                 suggestions.clear()
                 suggestions.addAll(upcomingSuggestions)
-                ZeekSetStore.replaceReasonTags(rankedResult.reasonTags)
+                ZeekSetStore.replaceReasonTags(upcomingSuggestions.associate { it.song.spotifyTrackId to it.reasons })
                 if (wasActive) {
                     ZeekSetStore.clearExternalTrack()
                     ZeekSetStore.setSeedTrack(openerId)
@@ -724,8 +742,11 @@ class ZeekViewModel : ViewModel() {
                 speechController.speakEvent(
                     CommentaryContext(
                         trigger = if (wasActive) CommentaryTrigger.VIBE_SHIFT else CommentaryTrigger.SESSION_START,
+                        sessionId = ZeekSetStore.generation().toString(),
                         trackTitle = opener.title,
                         artistName = opener.singer,
+                        albumName = opener.album,
+                        playbackSource = "$vibeLabel session",
                         vibeName = vibeLabel,
                         isPaused = false,
                     ),
@@ -1030,6 +1051,8 @@ class ZeekViewModel : ViewModel() {
                                     trigger = app.ensemble.zeekvoice.CommentaryTrigger.VIBE_SHIFT,
                                     trackTitle = playingNow.title,
                                     artistName = playingNow.artist,
+                                    albumName = playingNow.album,
+                                    playbackSource = commentaryPlaybackSource(nextVibeLabel),
                                     vibeName = nextVibeLabel,
                                     previousVibeName = previousVibeLabel,
                                     isPaused = !SongPlayer.isPlaying(),

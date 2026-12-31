@@ -1,8 +1,6 @@
 package com.music.spotui.ui.screens
 
 import com.music.spotui.ui.components.secondaryClick
-import com.music.spotui.ui.look.lastPress
-import com.music.spotui.ui.look.tapTime
 import com.music.spotui.ui.look.toSwept
 import com.music.spotui.ui.components.pressable
 import androidx.compose.ui.res.stringResource
@@ -348,7 +346,6 @@ private fun LyricLineText(
     )
     // Explained by Genius: a light dotted line under each row of the text.
     var layout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
-    var pressAt by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     val swept = remember(line) { line.toSwept() }
     val picked by animateFloatAsState(if (selected) 1f else 0f, tween(180), label = "lyricPicked")
     // Duet: the second voice at the end of the row (right in left-to-right), the first and the
@@ -366,12 +363,14 @@ private fun LyricLineText(
         }
         .then(
             if (onTap != null || onHold != null) Modifier.secondaryClick(onHold)
-                .lastPress { at, _ -> pressAt = at }
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onLongClick = onHold,
-                    onClick = { onTap?.invoke(layout?.let { tapTime(swept, it, pressAt) } ?: line.timeMs) },
+                    // The whole lyric row (including translations/romanization) is a tap target.
+                    // Its coordinates are not TextLayout coordinates, so use the line's own stamp,
+                    // not a clamped character offset from whichever secondary row was hit.
+                    onClick = { onTap?.invoke(com.music.spotui.ui.look.lyricLineSeekTime(swept, com.music.spotui.di.OutputLag.ms())) },
                 ) else Modifier
         )
     val underline = if (!annotated) Modifier else Modifier.drawBehind {

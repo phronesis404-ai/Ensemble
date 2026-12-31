@@ -686,6 +686,9 @@ object DjSetPlanner {
         return exp(-3.2 * abs(ln(target / bpm))).coerceIn(0.0, 1.0)
     }
 
+    /** Shared Camelot distance for ordering playlists; unknown keys are represented by null by callers. */
+    internal fun harmonicDistance(a: Int, b: Int): Double = keyDistance(a, b)
+
     /** Same/neighbouring Camelot keys score as compatible, two steps as near, others as distant. */
     private fun keyDistance(a: Int, b: Int): Double {
         val (na, la) = MixPlanner.camelot(a)

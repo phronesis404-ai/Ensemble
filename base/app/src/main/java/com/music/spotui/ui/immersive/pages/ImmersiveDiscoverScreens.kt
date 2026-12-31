@@ -199,14 +199,9 @@ private fun episodeMinutesLabel(min: Long) = if (min >= 60) "${min / 60} h ${min
  */
 @Composable
 fun ImmersiveRecapScreen(navController: NavController) {
-    val periods = listOf(R.string.recap_month to 30L, R.string.recap_year to 365L, R.string.recap_all to 36_500L)
-    var period by rememberSaveable { mutableIntStateOf(1) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    // Off the main thread: the history file grows with every listen.
-    val loaded by produceState<ListenHistory.Recap?>(null, period) {
-        value = withContext(Dispatchers.IO) { ListenHistory.recap(System.currentTimeMillis() - periods[period].second * 86_400_000L) }
-    }
-    val recap = loaded ?: ListenHistory.Recap(0, 0, emptyMap(), emptyList(), emptyList(), emptyList())
+    val selection = com.music.spotui.ui.screens.rememberRecapSelection()
+    val snapshot = com.music.spotui.ui.screens.rememberRecapSnapshot(selection)
     ImmersivePage(title = stringResource(R.string.recap_title), onBack = { navController.popBackStack() }) {
         item(key = "tabs") {
             ImmersiveSegmentedControl(
@@ -215,7 +210,7 @@ fun ImmersiveRecapScreen(navController: NavController) {
                 modifier = Modifier.padding(horizontal = Immersive.Gutter, vertical = 6.dp),
             )
         }
-        if (tab == 0) spotifyStats(navController) else phoneStats(navController, recap, periods.map { it.first }, period) { period = it }
+        if (tab == 0) spotifyStats(navController) else com.music.spotui.ui.screens.phoneRecapItems(navController, selection, snapshot)
     }
 }
 

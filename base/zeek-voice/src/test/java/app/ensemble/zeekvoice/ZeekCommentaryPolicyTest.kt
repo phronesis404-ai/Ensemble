@@ -57,6 +57,14 @@ class ZeekCommentaryPolicyTest {
         }
     }
 
+    @Test fun openingGreetingUsesLocalHourBands() {
+        assertEquals("Hope you're having a good night!", ZeekCommentaryPolicy.greetingForHour(2))
+        assertEquals("Good morning!", ZeekCommentaryPolicy.greetingForHour(8))
+        assertEquals("Good afternoon!", ZeekCommentaryPolicy.greetingForHour(14))
+        assertEquals("Good evening!", ZeekCommentaryPolicy.greetingForHour(19))
+        assertEquals("Hope you're having a good night!", ZeekCommentaryPolicy.greetingForHour(23))
+    }
+
     @Test fun sessionStartSpeaksOnceBypassesInteractionAndRespectsShortGuard() {
         val policy = ZeekCommentaryPolicy(sessionStartCooldownMs = 20_000L)
         assertNull(
@@ -96,6 +104,69 @@ class ZeekCommentaryPolicyTest {
             CommentaryFrequency.MEDIUM,
         )
         assertNotNull(second)
+    }
+
+    @Test fun sessionGreetingIsDeduplicatedBySessionIdentityAndAllowedForNextSession() {
+        val policy = ZeekCommentaryPolicy(sessionStartCooldownMs = 20_000L)
+        val first = policy.decide(
+            CommentaryContext(CommentaryTrigger.SESSION_START, sessionId = "session-1", vibeName = "Chill", nowMs = 10_000L),
+            CommentaryFrequency.MEDIUM,
+        )
+        assertNotNull(first)
+        assertNull(
+            policy.decide(
+                CommentaryContext(CommentaryTrigger.SESSION_START, sessionId = "session-1", vibeName = "Chill", nowMs = 900_000L),
+                CommentaryFrequency.MEDIUM,
+            ),
+        )
+        assertNotNull(
+            policy.decide(
+                CommentaryContext(CommentaryTrigger.SESSION_START, sessionId = "session-2", vibeName = "Focus", nowMs = 901_000L),
+                CommentaryFrequency.MEDIUM,
+            ),
+        )
+    }
+
+    @Test fun sessionOpeningCanUseAvailableTrackAndSourceMetadata() {
+        val line = ZeekCommentaryPolicy().decide(
+            CommentaryContext(
+                trigger = CommentaryTrigger.SESSION_START,
+                sessionId = "metadata-session",
+                trackTitle = "Babydoll",
+                artistName = "Jamie Miller",
+                albumName = "The Story",
+                playbackSource = "your Chill playlist",
+                vibeName = "Chill",
+                nowMs = 1_000_000L,
+            ),
+            CommentaryFrequency.MEDIUM,
+        )
+        assertNotNull(line)
+        assertTrue(line!!.contains("Babydoll"))
+        assertTrue(line.contains("Jamie Miller"))
+        assertTrue(line.contains("The Story"))
+        assertTrue(line.contains("your Chill playlist"))
+    }
+
+    @Test fun commentaryCanNaturallyUseRealAlbumAndPlaybackSourceMetadata() {
+        val policy = ZeekCommentaryPolicy()
+        val context = CommentaryContext(
+            trigger = CommentaryTrigger.VIBE_SHIFT,
+            trackTitle = "Babydoll",
+            artistName = "Jamie Miller",
+            albumName = "The Story",
+            playbackSource = "Chill session",
+            vibeName = "Chill",
+            previousVibeName = "Focus",
+            nowMs = 500_000L,
+        )
+        assertNotNull(policy.decide(context, CommentaryFrequency.HIGH))
+        val richer = policy.decide(context.copy(nowMs = 800_000L), CommentaryFrequency.HIGH)
+        assertNotNull(richer)
+        assertTrue(richer!!.contains("Babydoll"))
+        assertTrue(richer.contains("Jamie Miller"))
+        assertTrue(richer.contains("The Story"))
+        assertTrue(richer.contains("Chill session"))
     }
 
     @Test fun vibeAndStyleShiftsRespectCooldownAndSuppression() {

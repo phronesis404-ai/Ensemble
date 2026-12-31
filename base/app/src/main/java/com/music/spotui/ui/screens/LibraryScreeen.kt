@@ -330,7 +330,8 @@ fun LibraryScreen(navController: NavController) {
                     val localLists = com.music.spotui.data.local.LocalPlaylists.list().map { p ->
                         com.music.spotui.data.entity.LibraryEntry(
                             spotifyId = LOCAL_PLAYLIST_PREFIX + p.id, name = p.name,
-                            subtitle = localSubtitle, coverUri = "", isPlaylist = true,
+                            subtitle = if (p.isMonthlyMix) "Ensemble Monthly Mix · ${p.generatedMonth}" else localSubtitle,
+                coverUri = p.items.firstOrNull()?.artUri.orEmpty(), isPlaylist = true,
                         )
                     }
                     list.take(at) + (if (com.music.spotui.data.preferences.LocalFilesPref.shown) listOf(local) else emptyList()) + (if (radioOn) listOf(radio) else emptyList()) +

@@ -40,4 +40,12 @@ class SweptLineTapTest {
     fun lineWithoutWordTimingsPlaysFromItsStart() {
         assertEquals(4_000, SweptLine(4_000, "no words here").startAtChar(9))
     }
+
+    @Test
+    fun tappingAnyPartOfALyricRowSeeksToItsLineStampPlusOutputLag() {
+        // Coordinates are intentionally not part of this mapping: a row also contains translated,
+        // romanized and backing-vocal text, none of which is in the primary lyric TextLayout.
+        assertEquals(10_200, lyricLineSeekTime(line, outputLagMs = 200))
+        assertEquals(0, lyricLineSeekTime(SweptLine(-1, "intro"), outputLagMs = -20))
+    }
 }
