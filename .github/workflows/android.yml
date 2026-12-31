@@ -69,12 +69,10 @@ jobs:
               failures = [node for node in root.iter() if node.tag.rsplit("}", 1)[-1] in ("failure", "error")]
               if failed_count or failures:
                   print(f"::notice title=JUnit failure report::{report} root={root.attrib} cases={len(cases)} elements={len(failures)}")
-              for case in cases:
-                  for failure in [node for node in case if node.tag.rsplit("}", 1)[-1] in ("failure", "error")]:
-                      name = f"{case.get('classname', '')}.{case.get('name', '')}"
-                      detail = (failure.get("message", "") + "\n" + (failure.text or ""))[:6000]
-                      safe = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-                      print(f"::error title=Unit test failure::{name}: {safe}")
+              for failure in failures:
+                  detail = (failure.get("message", "") + "\n" + (failure.text or ""))[:6000]
+                  safe = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                  print(f"::error title=JUnit failure::{report.name}: {safe}")
           PY
           fi
           exit "$status"
