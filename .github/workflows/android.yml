@@ -70,9 +70,9 @@ jobs:
               if failed_count or failures:
                   print(f"::notice title=JUnit failure report::{report} root={root.attrib} cases={len(cases)} elements={len(failures)}")
               for failure in failures:
-                  detail = (failure.get("message", "") + "\n" + (failure.text or ""))[:6000]
-                  safe = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-                  print(f"::error title=JUnit failure::{report.name}: {safe}")
+                  raw = repr(failure.attrib) + " " + repr(failure.text)
+                  safe = raw[:1200].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                  print(f"::notice title=JUnit failure detail::{report.name}: {safe}")
           PY
           fi
           exit "$status"
