@@ -253,7 +253,7 @@ object ListenHistory {
             .distinctBy { it.atMs to it.key }
             .toList()
         fun rank(group: (Listen) -> String, subtitle: (Listen) -> String) = list.groupBy(group)
-            .filterKeys { it.isNotBlank() }
+            .filterKeys { it.substringBefore('\u0000').isNotBlank() }
             .map { (name, plays) -> Ranked(name, subtitle(plays.first()), plays.first().cover, plays.size, plays.sumOf { it.playedMs } / 60_000, plays.last().key) }
             .sortedWith(compareByDescending<Ranked> { it.count }.thenByDescending { it.minutes })
             .take(10)

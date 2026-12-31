@@ -1467,7 +1467,7 @@ private fun LandscapePlayer(
             Modifier.weight(1f).fillMaxWidth().padding(start = PLAYER_GUTTER, end = PLAYER_GUTTER, bottom = 8.dp),
         ) {
         val progress = expansion.value
-        val panes = if (sidePane && panel != Panel.NONE && !lyricsFullscreen) 3.1f else 2f
+        val panes = if (sidePane && panel != Panel.NONE) 3.1f else 2f
         val normalPane = (maxWidth - PLAYER_GUTTER * if (panes > 2f) 2 else 1) / panes
         val fullWidth = maxWidth
         Row(
@@ -1475,8 +1475,8 @@ private fun LandscapePlayer(
             horizontalArrangement = Arrangement.spacedBy(PLAYER_GUTTER * (1f - progress)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (!sidePane || progress < 1f || lyricsFullscreen) BoxWithConstraints(
-                Modifier.width(if (lyricsFullscreen) normalPane else lerp(normalPane, if (sidePane) 0.dp else fullWidth, progress))
+            if (!sidePane || progress < 1f) BoxWithConstraints(
+                Modifier.width(if (lyricsFullscreen) normalPane * (1f - progress) else lerp(normalPane, if (sidePane) 0.dp else fullWidth, progress))
                     .fillMaxHeight().clipToBounds()
                     .graphicsLayer { if (sidePane && !lyricsFullscreen) alpha = (1f - progress * 2f).coerceAtLeast(0f) },
                 contentAlignment = Alignment.Center,
@@ -1572,7 +1572,10 @@ private fun LandscapePlayer(
                 }
             }
             if (progress < 1f || (!sidePane && lyricsFullscreen)) BoxWithConstraints(
-                Modifier.width(if (lyricsFullscreen && !sidePane) fullWidth - normalPane else normalPane * (1f - progress))
+                Modifier.width(
+                    if (lyricsFullscreen && !sidePane) lerp(normalPane, fullWidth, progress)
+                    else normalPane * (1f - progress),
+                )
                     .fillMaxHeight().clipToBounds()
                     .graphicsLayer { if (!lyricsFullscreen) alpha = (1f - progress * 2f).coerceAtLeast(0f) },
                 contentAlignment = Alignment.Center,
@@ -1602,7 +1605,7 @@ private fun LandscapePlayer(
                 }
             }
             if (sidePane && panel != Panel.NONE) Box(
-                Modifier.width(if (lyricsFullscreen) fullWidth - normalPane else lerp(normalPane * 1.1f, fullWidth, progress)).fillMaxHeight(),
+                Modifier.width(lerp(normalPane * 1.1f, fullWidth, progress)).fillMaxHeight(),
             ) {
                 Crossfade(targetState = panel, animationSpec = tween(250), modifier = Modifier.fillMaxSize(), label = "playerSidePane") { shown ->
                     when (shown) {
