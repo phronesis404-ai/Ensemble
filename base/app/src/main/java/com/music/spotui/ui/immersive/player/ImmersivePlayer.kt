@@ -1482,7 +1482,12 @@ private fun LandscapePlayer(
                 contentAlignment = Alignment.Center,
             ) {
                 val side = minOf(maxWidth, maxHeight)
-                Crossfade(targetState = if (sidePane || lyricsFullscreen) Panel.NONE else panel, animationSpec = tween(250), modifier = Modifier.fillMaxSize(), label = "playerLandscapePanel") { shown ->
+                Crossfade(
+                    targetState = if (sidePane || lyricsFullscreen) Panel.NONE else panel,
+                    animationSpec = if (lyricsFullscreen) tween(0) else tween(250),
+                    modifier = Modifier.fillMaxSize(),
+                    label = "playerLandscapePanel",
+                ) { shown ->
                     when (shown) {
                         Panel.LYRICS -> lyricsContent(PaddingValues(vertical = 4.dp))
                         Panel.QUEUE -> ImmersiveQueuePanel(Modifier.fillMaxSize(), PaddingValues(vertical = 4.dp))
