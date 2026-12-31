@@ -64,8 +64,13 @@ jobs:
                   root = ET.parse(report).getroot()
               except (OSError, ET.ParseError):
                   continue
-              for case in root.iter("testcase"):
-                  for failure in (*case.findall("failure"), *case.findall("error")):
+              failed_count = int(root.get("failures", "0")) + int(root.get("errors", "0"))
+              cases = [node for node in root.iter() if node.tag.rsplit("}", 1)[-1] == "testcase"]
+              failures = [node for node in root.iter() if node.tag.rsplit("}", 1)[-1] in ("failure", "error")]
+              if failed_count or failures:
+                  print(f"::notice title=JUnit failure report::{report} root={root.attrib} cases={len(cases)} elements={len(failures)}")
+              for case in cases:
+                  for failure in [node for node in case if node.tag.rsplit("}", 1)[-1] in ("failure", "error")]:
                       name = f"{case.get('classname', '')}.{case.get('name', '')}"
                       detail = (failure.get("message", "") + "\n" + (failure.text or ""))[:6000]
                       safe = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
