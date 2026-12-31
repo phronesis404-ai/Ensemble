@@ -1362,7 +1362,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                     Text(stringResource(R.string.local_added_section), color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(16.dp, 20.dp, 16.dp, 4.dp))
                 }
-                localItems(additions, p.name) { com.music.spotui.data.local.LocalPlaylists.removeFromSpotify(playlistId, it.key) }
+                localItems(additions, p.name, onRemove = { item -> com.music.spotui.data.local.LocalPlaylists.removeFromSpotify(playlistId, item.key) })
             }
         }
         // An album: Spotify's "More like this", albums close to its first song.

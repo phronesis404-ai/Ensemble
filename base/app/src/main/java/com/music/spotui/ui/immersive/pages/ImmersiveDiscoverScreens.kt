@@ -55,6 +55,7 @@ import com.music.spotui.ui.navigation.artistRoute
 import com.music.spotui.ui.screens.ReleaseTile
 import com.music.spotui.ui.screens.route
 import com.music.spotui.ui.screens.rangeLabels
+import com.music.spotui.ui.screens.phoneRecapItems
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -210,7 +211,7 @@ fun ImmersiveRecapScreen(navController: NavController) {
                 modifier = Modifier.padding(horizontal = Immersive.Gutter, vertical = 6.dp),
             )
         }
-        if (tab == 0) spotifyStats(navController) else com.music.spotui.ui.screens.phoneRecapItems(navController, selection, snapshot)
+        if (tab == 0) spotifyStats(navController) else phoneRecapItems(navController, selection, snapshot)
     }
 }
 

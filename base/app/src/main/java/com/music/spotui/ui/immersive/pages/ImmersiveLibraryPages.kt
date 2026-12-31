@@ -257,7 +257,7 @@ fun ImmersiveLocalPlaylistScreen(navController: NavController, id: String) {
             val current = if (playlist.isMonthlyMix) itemSong?.let { np.uri == it.url } == true
                 else LocalPlayer.active.value && np.uri == "local:${tracks[index].id}"
             Column(Modifier.animateItem()) {
-                ImmersiveSwipeToRemove(item.key, onRemove = { LocalPlaylists.remove(id, it.key) }) {
+                ImmersiveSwipeToRemove(item.key, onRemove = { LocalPlaylists.remove(id, item.key) }) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) {
                             ImmersiveListRow(
