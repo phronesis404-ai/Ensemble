@@ -54,6 +54,21 @@ jobs:
               safe=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
               echo "::error title=Gradle test tail::$safe"
             done
+            python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          for report in Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"):
+              try:
+                  root = ET.parse(report).getroot()
+              except (OSError, ET.ParseError):
+                  continue
+              for case in root.iter("testcase"):
+                  for failure in (*case.findall("failure"), *case.findall("error")):
+                      name = f"{case.get('classname', '')}.{case.get('name', '')}"
+                      detail = (failure.get("message", "") + "\n" + (failure.text or ""))[:6000]
+                      safe = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                      print(f"::error title=Unit test failure::{name}: {safe}")
+          PY
           fi
           exit "$status"
 
