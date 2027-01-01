@@ -175,8 +175,8 @@ def build_notes(
 
     if sign_mode == "release":
         sign_note = (
-            "Signed with the Ensemble release key (APK Signature Scheme v2/v3 "
-            "with rotation lineage, package ID `app.ensemble.dev`)."
+            "Signed with the persistent Ensemble release key (APK Signature Scheme v2/v3, "
+            "package ID `app.ensemble.dev`)."
         )
     elif channel == "nightly":
         sign_note = (
