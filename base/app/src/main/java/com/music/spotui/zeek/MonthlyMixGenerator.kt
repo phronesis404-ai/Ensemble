@@ -2,6 +2,7 @@
 package com.music.spotui.zeek
 
 import android.content.Context
+import app.myspoti.automix.MonthlyMixOrderMode
 import app.myspoti.automix.MonthlyMixSequencer
 import app.myspoti.automix.MonthlyMixTrack
 import com.music.spotui.data.entity.SongsModel
@@ -117,7 +118,7 @@ object MonthlyMixGenerator {
                 playedMs = track.playedMs,
             )
         }
-        val ordered = MonthlyMixSequencer.sequence(candidates)
+        val ordered = MonthlyMixSequencer.sequence(candidates, MonthlyMixOrderMode.BPM_DESCENDING)
         if (ordered.tracks.isEmpty()) return@withContext Result(null, heard.size)
 
         val byId = heard.associateBy { it.id }

@@ -22,6 +22,24 @@ class MonthlyMixSequencerTest {
         assertTrue(order.transitionCosts.all { it.isFinite() })
     }
 
+    @Test fun bpmModeSortsMeasuredTempoHighToLowAndKeepsUnknownTempoWithoutInventingIt() {
+        val input = listOf(
+            MonthlyMixTrack("slow", "A", bpm = 82.0, energy = 0.22),
+            MonthlyMixTrack("unknown-calm", "B", energy = 0.12),
+            MonthlyMixTrack("fast", "C", bpm = 154.0, energy = 0.88),
+            MonthlyMixTrack("mid", "D", bpm = 116.0, energy = 0.55),
+            MonthlyMixTrack("unknown-bright", "E", energy = 0.75),
+            MonthlyMixTrack("fast-tie", "F", bpm = 154.0, energy = 0.82),
+        )
+        val order = MonthlyMixSequencer.sequence(input, MonthlyMixOrderMode.BPM_DESCENDING)
+        val tempos = order.tracks.mapNotNull { it.bpm }
+        assertEquals(listOf(154.0, 154.0, 116.0, 82.0), tempos)
+        assertEquals(input.map { it.id }.toSet(), order.tracks.map { it.id }.toSet())
+        assertEquals(order.tracks.size, order.transitionCosts.size)
+        assertTrue(order.transitionCosts.all { it.isFinite() })
+        assertTrue(order.tracks.takeLast(2).all { it.bpm == null })
+    }
+
     @Test fun recognizesHalfTimeAndDoubleTimeAndPenalizesAbruptTempoChanges() {
         assertEquals(0.0, MonthlyMixSequencer.octaveAwareBpmDistance(70.0, 140.0)!!, 0.0001)
         val base = MonthlyMixTrack("a", "A", bpm = 100.0)

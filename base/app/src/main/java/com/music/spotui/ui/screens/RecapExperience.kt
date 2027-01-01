@@ -288,26 +288,35 @@ private fun RecapHero(period: RecapPeriod, range: String, recap: ListenHistory.R
     val artistCover = recap.topTracks.firstOrNull()?.cover?.takeIf(String::isNotBlank)
         ?: recap.topArtists.firstOrNull()?.cover.orEmpty()
     Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clip(RoundedCornerShape(30.dp))) {
-        Column(Modifier.background(Brush.linearGradient(listOf(Color(0xFF48306C), Color(0xFF251C38), Color(0xFF17151D))))
-            .padding(22.dp)) {
-            Text(eyebrow, color = RecapAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-            Text(range, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 7.dp))
-            Row(Modifier.fillMaxWidth().padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(if (recap.minutes >= 60) "${recap.minutes / 60}h ${recap.minutes % 60}m" else "${recap.minutes} min",
-                        color = Color.White, fontSize = 35.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("listening on this phone", color = Color(0xFFD2C7E2), fontSize = 13.sp)
-                }
-                if (artistCover.isNotBlank()) {
-                    GlideImage(model = artistCover, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                        loading = placeholder(app.myspoti.engine.R.drawable.placeholder), failure = placeholder(app.myspoti.engine.R.drawable.placeholder),
-                        modifier = Modifier.size(88.dp).clip(RoundedCornerShape(20.dp)))
-                }
+        if (artistCover.isNotBlank()) {
+            GlideImage(model = artistCover, contentDescription = "${recap.topArtists.firstOrNull()?.name ?: "Top track"} artwork",
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                loading = placeholder(app.myspoti.engine.R.drawable.placeholder), failure = placeholder(app.myspoti.engine.R.drawable.placeholder),
+                modifier = Modifier.fillMaxWidth().height(360.dp))
+        } else {
+            Box(Modifier.fillMaxWidth().height(360.dp).background(Brush.linearGradient(listOf(Color(0xFF7D3BC4), Color(0xFF261B3B), Color(0xFF17151D)))))
+        }
+        Column(Modifier.fillMaxWidth().height(360.dp)
+            .background(Brush.verticalGradient(listOf(Color(0xFF120C1B).copy(alpha = 0.22f), Color(0xFF17121F).copy(alpha = 0.68f), Color(0xFF17151D))))
+            .padding(22.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            Column {
+                Text(eyebrow, color = Color.White.copy(alpha = 0.88f), fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                Text(range, color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 7.dp))
             }
-            Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricPill("${recap.listens}", "plays", Modifier.weight(1f))
-                MetricPill("${recap.uniqueTracks}", "tracks", Modifier.weight(1f))
-                MetricPill("${recap.uniqueArtists}", "artists", Modifier.weight(1f))
+            Column {
+                recap.topArtists.firstOrNull()?.name?.let { artist ->
+                    Text("YOUR SOUND, YOUR STORY", color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                    Text(artist, color = Color.White, fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 5.dp))
+                }
+                Text(if (recap.minutes >= 60) "${recap.minutes / 60}h ${recap.minutes % 60}m" else "${recap.minutes} min",
+                    color = Color.White, fontSize = 35.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 8.dp))
+                Text("listening on this phone", color = Color(0xFFE0D6EA), fontSize = 13.sp)
+                Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricPill("${recap.listens}", "plays", Modifier.weight(1f))
+                    MetricPill("${recap.uniqueTracks}", "tracks", Modifier.weight(1f))
+                    MetricPill("${recap.uniqueArtists}", "artists", Modifier.weight(1f))
+                }
             }
         }
     }
@@ -572,7 +581,7 @@ private fun MonthlyMixEntry(navController: NavController, interval: ListenHistor
         .background(Brush.linearGradient(listOf(Color(0xFF30243F), Color(0xFF1A1920)))).padding(18.dp)) {
         Text("ZEEK MONTHLY MIX", color = RecapAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
         Text("A journey composed from your ${monthTitle} listens", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 7.dp))
-        Text("Your qualifying tracks, arranged from energetic toward calm using available audio features. Unknown tempo or key never excludes a track.",
+        Text("Your most-played tracks, sequenced from higher BPM to lower BPM. Zeek's available energy and key data help keep neighboring tracks feeling connected; unknown tempo never excludes a track.",
             color = Color(0xFFB3AABF), fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
         Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
             Button(

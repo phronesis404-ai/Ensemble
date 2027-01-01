@@ -2,6 +2,14 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.2.8-beta.3
+
+A Replay-inspired recap refresh with richer listening highlights and Zeek-powered tempo sequencing.
+
+- **Listening highlights:** artist artwork anchors the recap hero; listening time, qualifying plays, unique tracks and artists are surfaced up front across weekly, monthly and yearly views.
+- **Shareable moments:** top-artist and top-track highlights can be shared as recap cards, alongside the complete period recap.
+- **Zeek recap mix:** monthly recap mixes now sequence observed BPM from high to low, using available energy, key and sonic features to keep transitions coherent. Tracks without measured tempo are retained without inventing metadata.
+
 ## 1.2.8-beta.1
 
 A beta focused on more dependable Zeek mixes, context-aware album and playlist continuation, and safer voice ducking.

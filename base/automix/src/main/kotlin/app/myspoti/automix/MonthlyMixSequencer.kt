@@ -20,6 +20,9 @@ data class MonthlyMixTrack(
     val playedMs: Long = 0L,
 )
 
+/** Replay playlist ordering choices backed by Zeek's observed catalogue features. */
+enum class MonthlyMixOrderMode { VIBE_FLOW, BPM_DESCENDING }
+
 /** A scored ordering, not an AutoMix/crossfade plan: source playback remains source-specific. */
 data class MonthlyMixOrder(val tracks: List<MonthlyMixTrack>, val transitionCosts: List<Double>)
 
@@ -32,7 +35,10 @@ object MonthlyMixSequencer {
     const val MINIMUM_TRACKS = 5
     const val MAXIMUM_TRACKS = 40
 
-    fun sequence(input: List<MonthlyMixTrack>): MonthlyMixOrder {
+    fun sequence(
+        input: List<MonthlyMixTrack>,
+        mode: MonthlyMixOrderMode = MonthlyMixOrderMode.VIBE_FLOW,
+    ): MonthlyMixOrder {
         val tracks = input.asSequence()
             .filter { it.id.isNotBlank() }
             .distinctBy { it.id }
@@ -40,6 +46,9 @@ object MonthlyMixSequencer {
             .take(MAXIMUM_TRACKS)
             .toList()
         if (tracks.size < MINIMUM_TRACKS) return MonthlyMixOrder(emptyList(), emptyList())
+        if (mode == MonthlyMixOrderMode.BPM_DESCENDING) {
+            return sequenceByDescendingBpm(tracks)
+        }
         val remaining = tracks.toMutableList()
         val result = ArrayList<MonthlyMixTrack>(tracks.size)
         val costs = ArrayList<Double>(tracks.size)
@@ -56,6 +65,40 @@ object MonthlyMixSequencer {
             remaining.remove(selected)
         }
         return MonthlyMixOrder(result, costs)
+    }
+
+    /**
+     * Orders observed tempos strictly high-to-low. BPM remains the primary constraint; exact-tempo
+     * ties are softened by energy/key/danceability compatibility, and tracks without a measured
+     * tempo follow the measured run in a gentle high-to-low energy order rather than inventing BPM.
+     */
+    private fun sequenceByDescendingBpm(tracks: List<MonthlyMixTrack>): MonthlyMixOrder {
+        val known = tracks.filter { it.bpm != null && it.bpm.isFinite() && it.bpm > 0.0 }
+        val unknown = tracks.filterNot { it.bpm != null && it.bpm.isFinite() && it.bpm > 0.0 }
+            .sortedWith(compareByDescending<MonthlyMixTrack> { it.energy ?: -1.0 }
+                .thenByDescending { it.listens }.thenBy { it.id })
+        val orderedKnown = buildList {
+            known.groupBy { it.bpm!! }.toSortedMap(compareByDescending<Double> { it }).values.forEach { tempoGroup ->
+                val remainingAtTempo = tempoGroup.toMutableList()
+                while (remainingAtTempo.isNotEmpty()) {
+                    val previous = lastOrNull()
+                    val position = size
+                    val next = remainingAtTempo.minWithOrNull(compareBy<MonthlyMixTrack> {
+                        if (previous == null) startCost(it, energyTarget(position, tracks.size))
+                        else transitionCost(previous, it, position, tracks.size)
+                    }.thenByDescending { it.listens }.thenBy { it.id }) ?: break
+                    add(next)
+                    remainingAtTempo.remove(next)
+                }
+            }
+        }
+        val ordered = orderedKnown + unknown
+        val costs = ordered.mapIndexed { index, track ->
+            val previous = ordered.getOrNull(index - 1)
+            if (previous == null) startCost(track, energyTarget(0, ordered.size))
+            else transitionCost(previous, track, index, ordered.size)
+        }
+        return MonthlyMixOrder(ordered, costs)
     }
 
     /** Lower is better. Half-time/double-time BPMs are compared as natural beat-family matches. */
