@@ -96,8 +96,8 @@ class DjSetPlannerTest {
             feedback = ZeekFeedback(likedTracks = setOf("liked"), dislikedTracks = setOf("disliked")),
         )
 
-        assertEquals("liked", ranked.first().track.id)
-        assertTrue(ranked.last().score < ranked.first().score)
+        assertEquals(listOf("liked"), ranked.map { it.track.id })
+        assertTrue(ranked.single().score > 0.5)
     }
 
     @Test fun dislikedTracksAreExcludedFromRanking() {

@@ -53,7 +53,7 @@ class MonthlyMixSequencerTest {
     @Test fun usesCamelotDistanceAndDoesNotFabricateUnknownFeatures() {
         val prior = MonthlyMixTrack("a", "Artist", energy = 0.65, bpm = 110.0, key = 3)
         val compatible = MonthlyMixTrack("b", "Other", energy = 0.60, bpm = 111.0, key = 4)
-        val clash = MonthlyMixTrack("c", "Third", energy = 0.60, bpm = 111.0, key = 14)
+        val clash = MonthlyMixTrack("c", "Third", energy = 0.60, bpm = 111.0, key = 11)
         assertTrue(MonthlyMixSequencer.transitionCost(prior, compatible, 3, 8) <
             MonthlyMixSequencer.transitionCost(prior, clash, 3, 8))
         val unknown = MonthlyMixTrack("unknown", "", listens = 1)
