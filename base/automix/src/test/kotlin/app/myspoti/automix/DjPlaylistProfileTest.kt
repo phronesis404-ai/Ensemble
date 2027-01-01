@@ -59,7 +59,8 @@ class DjPlaylistProfileTest {
 
         assertEquals(tracks.indices.toSet(), order.toSet())
         assertNotEquals(tracks.indices.toList(), order)
-        assertNotEquals(order.map { tracks[it].tempo }.sorted(), order.map { tracks[it].tempo })
+        val orderedBpm = order.map { tracks[it].tempo!! }
+        assertTrue(orderedBpm != orderedBpm.sorted())
         assertEquals(tracks.first().effectiveEnergy!!, tracks[order.first()].effectiveEnergy!!, 0.0)
     }
 }
