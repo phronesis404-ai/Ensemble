@@ -125,6 +125,7 @@ internal data class RecapSnapshot(
     val current: ListenHistory.Recap,
     val previous: ListenHistory.Recap,
     val monthly: List<ListenHistory.MonthPulse>,
+    val comparisonIsToDate: Boolean = false,
 )
 
 @Composable
@@ -136,14 +137,20 @@ internal fun rememberRecapSnapshot(selection: RecapSelection): RecapSnapshot? {
         ListenHistory.calendarInterval(selection.period.calendar, selection.offset - 1)
     }
     val zone = remember { TimeZone.getDefault() }
-    val loaded by produceState<RecapSnapshot?>(null, interval, previousInterval, zone) {
+    val nowMs = remember(interval) { System.currentTimeMillis() }
+    val comparisonIsToDate = selection.offset == 0 && interval.untilMs > nowMs
+    val previousComparable = remember(interval, previousInterval, nowMs, comparisonIsToDate) {
+        comparablePreviousInterval(interval, previousInterval, nowMs, comparisonIsToDate)
+    }
+    val loaded by produceState<RecapSnapshot?>(null, interval, previousComparable, zone, comparisonIsToDate) {
         value = withContext(Dispatchers.IO) {
             val history = ListenHistory.all()
             RecapSnapshot(
                 interval = interval,
                 current = ListenHistory.recap(history, interval, zone),
-                previous = ListenHistory.recap(history, previousInterval, zone),
+                previous = ListenHistory.recap(history, previousComparable, zone),
                 monthly = if (selection.period == RecapPeriod.YEAR) ListenHistory.monthlyPulse(history, interval, zone) else emptyList(),
+                comparisonIsToDate = comparisonIsToDate,
             )
         }
     }
@@ -223,7 +230,7 @@ internal fun LazyListScope.phoneRecapItems(
         return
     }
     item(key = "recap-compare:${selection.period}:${selection.offset}") {
-        ComparisonStory(recap, snapshot.previous, selection.period)
+        ComparisonStory(recap, snapshot.previous, selection.period, snapshot.comparisonIsToDate)
     }
     if (selection.period == RecapPeriod.YEAR) {
         val year = Calendar.getInstance().apply { timeInMillis = interval.fromMs }.get(Calendar.YEAR)
@@ -340,16 +347,26 @@ private fun RecapEmpty(period: RecapPeriod) {
 }
 
 @Composable
-private fun ComparisonStory(current: ListenHistory.Recap, previous: ListenHistory.Recap, period: RecapPeriod) {
+private fun ComparisonStory(
+    current: ListenHistory.Recap,
+    previous: ListenHistory.Recap,
+    period: RecapPeriod,
+    isToDate: Boolean,
+) {
     if (previous.listens == 0) return
     val delta = current.minutes - previous.minutes
     val percent = ((delta.toDouble() / previous.minutes.coerceAtLeast(1)) * 100).toInt()
+    val periodName = when (period) { RecapPeriod.WEEK -> "week"; RecapPeriod.MONTH -> "month"; RecapPeriod.YEAR -> "year" }
+    val comparison = if (isToDate) "by this point last $periodName" else "last $periodName"
     val phrase = when {
-        delta > 0 -> "${percent}% more listening time than your previous ${period.label.lowercase()}"
-        delta < 0 -> "${-percent}% less listening time than your previous ${period.label.lowercase()}"
-        else -> "About the same listening time as your previous ${period.label.lowercase()}"
+        delta > 0 -> "${percent}% more listening time ${if (isToDate) "so far " else ""}than $comparison"
+        delta < 0 -> "${-percent}% less listening time ${if (isToDate) "so far " else ""}than $comparison"
+        else -> if (isToDate) "About the same listening time as through this date last $periodName"
+            else "About the same listening time as last $periodName"
     }
-    FactStory("A CHANGE IN YOUR LISTENING", phrase, "${previous.minutes} minutes then · ${current.minutes} minutes now")
+    val detail = if (isToDate) "${previous.minutes} minutes by this point then · ${current.minutes} minutes so far"
+        else "${previous.minutes} minutes then · ${current.minutes} minutes now"
+    FactStory("A CHANGE IN YOUR LISTENING", phrase, detail)
 }
 
 @Composable
@@ -462,30 +479,38 @@ private fun AlbumStory(albums: List<ListenHistory.Ranked>) {
 
 @Composable
 private fun ListeningPattern(period: RecapPeriod, interval: ListenHistory.Interval, recap: ListenHistory.Recap) {
-    val values = remember(period, interval, recap.dayBreakdown) {
-        if (period == RecapPeriod.YEAR) emptyList() else {
-            val zone = TimeZone.getDefault()
-            val cal = Calendar.getInstance(zone).apply { timeInMillis = interval.fromMs }
-            val byDay = recap.dayBreakdown.associateBy { it.startMs }
-            buildList {
-                while (cal.timeInMillis < minOf(interval.untilMs, System.currentTimeMillis() + 1L)) {
-                    val start = cal.timeInMillis
-                    add(start to (byDay[start]?.minutes ?: 0L))
-                    cal.add(Calendar.DAY_OF_MONTH, 1)
-                }
-            }
+    val zone = remember { TimeZone.getDefault() }
+    val nowMs = remember(interval) { System.currentTimeMillis() }
+    val series = remember(period, interval, recap.dayBreakdown, nowMs, zone) {
+        recapDaySeries(interval, recap.dayBreakdown, nowMs, zone)
+    }
+    val values = remember(period, interval, recap.dayBreakdown, nowMs, zone) {
+        val calendar = Calendar.getInstance(zone).apply { timeInMillis = interval.fromMs }
+        series.minutes.map { minutes ->
+            val start = calendar.timeInMillis
+            calendar.add(Calendar.DAY_OF_MONTH, 1)
+            start to minutes
         }
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).clip(RoundedCornerShape(24.dp)).background(Color(0xFF1D1B22)).padding(17.dp)) {
         Text(if (period == RecapPeriod.WEEK) "THE SHAPE OF YOUR WEEK" else "YOUR MONTH, DAY BY DAY", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
         Text("Minutes from qualifying plays", color = Color(0xFF9B95A3), fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp))
-        RecapBarChart(values.map { it.second.toFloat() }, Modifier.fillMaxWidth().height(104.dp).padding(top = 12.dp))
+        val daysLabel = if (series.activeDays == 1) "1 active day" else "${series.activeDays} active days"
+        val timeLabel = if (interval.untilMs > nowMs) {
+            val elapsed = if (series.elapsedDays == 1) "1 day so far" else "${series.elapsedDays} days so far"
+            "${recap.minutes} min across $daysLabel · $elapsed"
+        } else "${recap.minutes} min across $daysLabel"
+        Text(timeLabel, color = Color(0xFFB5AFBD), fontSize = 11.sp, modifier = Modifier.padding(top = 7.dp))
+        RecapBarChart(values.map { it.second }, Modifier.fillMaxWidth().height(104.dp).padding(top = 12.dp), slotCount = series.slotCount)
         if (values.isNotEmpty()) {
             val pattern = if (period == RecapPeriod.WEEK) "EEE d" else "d MMM"
-            val formatter = remember(pattern) { SimpleDateFormat(pattern, Locale.getDefault()).apply { timeZone = TimeZone.getDefault() } }
+            val formatter = remember(pattern, zone) { SimpleDateFormat(pattern, Locale.getDefault()).apply { timeZone = zone } }
+            val endLabel = if (interval.untilMs > nowMs) {
+                if (series.elapsedDays == 1) "1 day so far" else "${series.elapsedDays} days so far"
+            } else formatter.format(Date(values.last().first))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(formatter.format(Date(values.first().first)), color = Color(0xFF8E8796), fontSize = 10.sp)
-                Text(formatter.format(Date(values.last().first)), color = Color(0xFF8E8796), fontSize = 10.sp)
+                Text(endLabel, color = Color(0xFF8E8796), fontSize = 10.sp)
             }
         }
     }
@@ -526,15 +551,16 @@ private fun MonthlyEvolution(months: List<ListenHistory.MonthPulse>, interval: L
 }
 
 @Composable
-private fun RecapBarChart(values: List<Float>, modifier: Modifier = Modifier) {
+private fun RecapBarChart(values: List<Float>, modifier: Modifier = Modifier, slotCount: Int = values.size) {
     Canvas(modifier) {
         if (values.isEmpty()) return@Canvas
         val max = values.maxOrNull()?.coerceAtLeast(1f) ?: 1f
-        val gap = size.width * 0.012f
-        val barWidth = ((size.width - gap * (values.size - 1)) / values.size).coerceAtLeast(1f)
+        val slots = slotCount.coerceAtLeast(values.size).coerceAtLeast(1)
+        val slotWidth = size.width / slots
+        val barWidth = minOf(slotWidth * 0.58f, 12.dp.toPx()).coerceAtLeast(2.dp.toPx())
         values.forEachIndexed { index, value ->
-            val height = (size.height * (value / max)).coerceAtLeast(2.dp.toPx())
-            val left = index * (barWidth + gap)
+            val height = (size.height * (value.coerceAtLeast(0f) / max)).coerceAtLeast(2.dp.toPx())
+            val left = index * slotWidth + (slotWidth - barWidth) / 2f
             drawRoundRect(
                 brush = Brush.verticalGradient(listOf(RecapAccent, Color(0xFF7955B5))),
                 topLeft = androidx.compose.ui.geometry.Offset(left, size.height - height),
