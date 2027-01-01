@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "0 3 * * *"
   workflow_dispatch:
+    inputs:
+      sequence:
+        description: "Nightly sequence number (leave blank to use the workflow run number)"
+        required: false
+        type: string
   pull_request:
     types: [opened, synchronize, reopened]
 
@@ -68,6 +73,7 @@ jobs:
 
       - name: Prepare signing mode
         env:
+          # Drive-backed persistent key names shared with the release workflow.
           SINGLE_KEYSTORE: ${{ secrets.ENSEMBLE_KEYSTORE_BASE64 }}
           SINGLE_STORE_PASSWORD: ${{ secrets.ENSEMBLE_KEYSTORE_PASSWORD }}
           SINGLE_ALIAS: ${{ secrets.ENSEMBLE_KEY_ALIAS }}
@@ -83,8 +89,8 @@ jobs:
           write_props() {
             python3 - "$@" <<'PY'
           import os, sys
-          def esc(val):
-              return val.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
+          def esc(value):
+              return value.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
           pairs = [
               ("storeFile", "release.keystore"),
               ("storePassword", os.environ["KS_STORE_PASS"]),
@@ -94,39 +100,50 @@ jobs:
           if sys.argv[1] == "lineage":
               pairs.append(("lineageFile", "lineage.bin"))
           with open("keystore/keystore.properties", "w", encoding="utf-8") as f:
-              for k, v in pairs:
-                  f.write(f"{k}={esc(v)}\n")
+              for key, value in pairs:
+                  f.write(f"{key}={esc(value)}\n")
           PY
           }
-          if [[ -n "$SINGLE_KEYSTORE" && -n "$SINGLE_STORE_PASSWORD" && -n "$SINGLE_ALIAS" && -n "$SINGLE_KEY_PASSWORD" ]]; then
-            mkdir -p keystore
-            printf '%s' "$SINGLE_KEYSTORE" | tr -d '\r\n ' | base64 --decode > keystore/release.keystore
-            KS_STORE_PASS="$SINGLE_STORE_PASSWORD" KS_ALIAS="$SINGLE_ALIAS" KS_KEY_PASS="$SINGLE_KEY_PASSWORD" write_props single
-            chmod 600 keystore/*
-            echo "SIGN_MODE=release" >> "$GITHUB_ENV"
-            echo "Using ENSEMBLE_KEYSTORE_* persistent release signing secrets."
-          elif [[ -n "$DEBUG_KEYSTORE" && -n "$RELEASE_KEYSTORE" && -n "$RELEASE_PASSWORD" && -n "$RELEASE_ALIAS" && -n "$RELEASE_KEY_PASSWORD" && -n "$SIGNING_LINEAGE" ]]; then
+          if [[ -n "$DEBUG_KEYSTORE" && -n "$RELEASE_KEYSTORE" && -n "$RELEASE_PASSWORD" && -n "$RELEASE_ALIAS" && -n "$RELEASE_KEY_PASSWORD" && -n "$SIGNING_LINEAGE" ]]; then
             mkdir -p keystore
             printf '%s' "$DEBUG_KEYSTORE" | tr -d '\r\n ' | base64 --decode > keystore/debug.keystore
             printf '%s' "$RELEASE_KEYSTORE" | tr -d '\r\n ' | base64 --decode > keystore/release.keystore
             printf '%s' "$SIGNING_LINEAGE" | tr -d '\r\n ' | base64 --decode > keystore/lineage.bin
             KS_STORE_PASS="$RELEASE_PASSWORD" KS_ALIAS="$RELEASE_ALIAS" KS_KEY_PASS="$RELEASE_KEY_PASSWORD" write_props lineage
-            chmod 600 keystore/*
-            echo "SIGN_MODE=release" >> "$GITHUB_ENV"
-            echo "Using ENSEMBLE21_* release signing secrets with lineage."
+            echo "Using the complete ENSEMBLE21 signing set with v3/v3.1 lineage."
+          elif [[ -n "$SINGLE_KEYSTORE" && -n "$SINGLE_STORE_PASSWORD" && -n "$SINGLE_ALIAS" && -n "$SINGLE_KEY_PASSWORD" ]]; then
+            mkdir -p keystore
+            printf '%s' "$SINGLE_KEYSTORE" | tr -d '\r\n ' | base64 --decode > keystore/release.keystore
+            KS_STORE_PASS="$SINGLE_STORE_PASSWORD" KS_ALIAS="$SINGLE_ALIAS" KS_KEY_PASS="$SINGLE_KEY_PASSWORD" write_props single
+            echo "Using the persistent ENSEMBLE_KEYSTORE signing key."
           else
-            echo "SIGN_MODE=debug" >> "$GITHUB_ENV"
-            echo "::warning::ENSEMBLE_KEYSTORE_* (or legacy ENSEMBLE21_*) secrets are not configured; falling back to an ephemeral debug key (in-place auto-update across builds will NOT work)."
+            echo "::error::Nightly publication requires a complete persistent signing set (ENSEMBLE_KEYSTORE_* or ENSEMBLE21_* with lineage); refusing an unsigned or debug-signed APK."
+            exit 1
           fi
+          chmod 600 keystore/*
+          echo "SIGN_MODE=release" >> "$GITHUB_ENV"
 
       - name: Build nightly APKs
         env:
           RUN_NUM: ${{ github.run_number }}
+          NIGHTLY_SEQUENCE: ${{ inputs.sequence }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          VERSION="1.2.6-nightly.${RUN_NUM}"
-          VERSION_CODE="$((102500 + RUN_NUM))"
+          # Keep nightlies on the next version line. Stable releases reserve the top
+          # 9,999 codes in their patch block so nightly installs can move to stable.
+          NIGHTLY_BASE="1.3.0"
+          if [[ -n "$NIGHTLY_SEQUENCE" ]]; then
+            if [[ ! "$NIGHTLY_SEQUENCE" =~ ^[1-9][0-9]{0,3}$ ]] || ((NIGHTLY_SEQUENCE > 9998)); then
+              echo "::error::Nightly sequence must be between 1 and 9998."
+              exit 1
+            fi
+            SEQUENCE="$NIGHTLY_SEQUENCE"
+          else
+            SEQUENCE="$RUN_NUM"
+          fi
+          VERSION="${NIGHTLY_BASE}-nightly.${SEQUENCE}"
+          VERSION_CODE="$(python3 ../tools/version_code.py "$VERSION")"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
           echo "TAG=v${VERSION}" >> "$GITHUB_ENV"

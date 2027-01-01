@@ -220,6 +220,11 @@ object ZeekDiscovery {
     private const val DEFAULT_TEMPO_BUDGET_MS = 2_800L
     private const val SPOTIFY_API = "https://api.spotify.com/v1"
 
+    suspend fun genresForArtists(artistIds: List<String>): Map<String, Set<String>> {
+        val ids = artistIds.filter { it.matches(Regex("[A-Za-z0-9]{22}")) }.distinct()
+        return ids.chunked(50).flatMap { batch -> loadGenres(batch).entries }.associate { it.key to it.value }
+    }
+
     private suspend fun loadGenres(artistIds: List<String>): Map<String, Set<String>> {
         val now = System.currentTimeMillis()
         val ids = artistIds.filter { it.matches(Regex("[A-Za-z0-9]{22}")) }.distinct()

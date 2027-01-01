@@ -1,8 +1,6 @@
 package com.music.spotui.ui.screens
 
 import com.music.spotui.ui.components.secondaryClick
-import com.music.spotui.ui.look.lastPress
-import com.music.spotui.ui.look.tapTime
 import com.music.spotui.ui.look.toSwept
 import com.music.spotui.ui.components.pressable
 import androidx.compose.ui.res.stringResource
@@ -335,9 +333,19 @@ private fun LyricLineText(
         else -> shownPalette.highlight
     }
     val color by animateColorAsState(target, tween(220), label = "lyricColor")
+    val reduceMotion = com.music.spotui.ui.look.rememberReduceMotion()
+    val lyricEasing = when (appearance.easing) {
+        com.music.spotui.data.preferences.LyricsAppearancePref.Easing.LINEAR -> androidx.compose.animation.core.LinearEasing
+        com.music.spotui.data.preferences.LyricsAppearancePref.Easing.SPRING -> androidx.compose.animation.core.CubicBezierEasing(0.34f, 1.4f, 0.64f, 1f)
+        com.music.spotui.data.preferences.LyricsAppearancePref.Easing.SOFT -> FastOutSlowInEasing
+    }
+    val lyricScale by animateFloatAsState(
+        targetValue = if (state == 0 && !reduceMotion) 1f + appearance.bounceIntensity else 1f,
+        animationSpec = tween(appearance.bounceDurationMs, easing = lyricEasing),
+        label = "lyricsBounce",
+    )
     // Explained by Genius: a light dotted line under each row of the text.
     var layout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
-    var pressAt by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     val swept = remember(line) { line.toSwept() }
     val picked by animateFloatAsState(if (selected) 1f else 0f, tween(180), label = "lyricPicked")
     // Duet: the second voice at the end of the row (right in left-to-right), the first and the
@@ -355,12 +363,14 @@ private fun LyricLineText(
         }
         .then(
             if (onTap != null || onHold != null) Modifier.secondaryClick(onHold)
-                .lastPress { at, _ -> pressAt = at }
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onLongClick = onHold,
-                    onClick = { onTap?.invoke(layout?.let { tapTime(swept, it, pressAt) } ?: line.timeMs) },
+                    // The whole lyric row (including translations/romanization) is a tap target.
+                    // Its coordinates are not TextLayout coordinates, so use the line's own stamp,
+                    // not a clamped character offset from whichever secondary row was hit.
+                    onClick = { onTap?.invoke(com.music.spotui.ui.look.lyricLineSeekTime(swept, com.music.spotui.di.OutputLag.ms())) },
                 ) else Modifier
         )
     val underline = if (!annotated) Modifier else Modifier.drawBehind {
@@ -373,7 +383,7 @@ private fun LyricLineText(
                 androidx.compose.ui.geometry.Offset(t.getLineRight(r), y), strokeWidth = dot, cap = androidx.compose.ui.graphics.StrokeCap.Round, pathEffect = effect)
         }
     }
-    Column(lineModifier) {
+    Column(lineModifier.graphicsLayer { scaleX = lyricScale; scaleY = lyricScale }) {
         val words = line.words
         if (state == 0 && words != null && swept.isWordSynced) {
             // Karaoke: each word goes straight from the upcoming colour to white as it is sung (drawn
@@ -387,7 +397,8 @@ private fun LyricLineText(
                     // The words to come keep the colour of the lines to come; sung, they turn white.
                     color = shownPalette.text,
                     fontSize = fontSize,
-                    lineHeight = fontSize * 1.25f,
+                    lineHeight = fontSize * 1.25f * appearance.lineSpacing,
+                    fontFamily = appearance.fontFamily,
                     fontWeight = FontWeight.Bold,
                     textAlign = align,
                     onTextLayout = { layout = it },
@@ -397,7 +408,8 @@ private fun LyricLineText(
                     text = shown,
                     color = shownPalette.highlight,
                     fontSize = fontSize,
-                    lineHeight = fontSize * 1.25f,
+                    lineHeight = fontSize * 1.25f * appearance.lineSpacing,
+                    fontFamily = appearance.fontFamily,
                     fontWeight = FontWeight.Bold,
                     textAlign = align,
                     onTextLayout = { fill = it },
@@ -423,7 +435,8 @@ private fun LyricLineText(
                 text = line.text,
                 color = color,
                 fontSize = fontSize,
-                lineHeight = fontSize * 1.25f,
+                lineHeight = fontSize * 1.25f * appearance.lineSpacing,
+                fontFamily = appearance.fontFamily,
                 fontWeight = FontWeight.Bold,
                 textAlign = align,
                 onTextLayout = { layout = it },
@@ -443,6 +456,8 @@ private fun LyricLineText(
                 text = line.background.orEmpty(),
                 color = color.copy(alpha = color.alpha * 0.6f),
                 fontSize = (fontSize.value * 0.7f).sp,
+                lineHeight = (fontSize.value * 0.875f * appearance.lineSpacing).sp,
+                fontFamily = appearance.fontFamily,
                 fontWeight = FontWeight.Medium,
                 textAlign = align,
                 modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
@@ -457,6 +472,8 @@ private fun LyricLineText(
                 text = romanization.orEmpty(),
                 color = color.copy(alpha = color.alpha * 0.7f),
                 fontSize = 15.sp * appearance.scale,
+                lineHeight = 18.75.sp * appearance.scale * appearance.lineSpacing,
+                fontFamily = appearance.fontFamily,
                 fontWeight = FontWeight.Normal,
                 fontStyle = FontStyle.Italic,
                 textAlign = align,
@@ -472,6 +489,8 @@ private fun LyricLineText(
                 text = translation.orEmpty(),
                 color = color.copy(alpha = color.alpha * 0.7f),
                 fontSize = 15.sp * appearance.scale,
+                lineHeight = 18.75.sp * appearance.scale * appearance.lineSpacing,
+                fontFamily = appearance.fontFamily,
                 fontWeight = FontWeight.Normal,
                 textAlign = align,
                 modifier = Modifier.fillMaxWidth().padding(top = if (romanization.isNullOrBlank()) 2.dp else 8.dp),

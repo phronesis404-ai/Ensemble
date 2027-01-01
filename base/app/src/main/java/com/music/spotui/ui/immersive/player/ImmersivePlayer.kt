@@ -729,6 +729,7 @@ fun ImmersivePlayer(
                 onPreviousStep = onPreviousWithAnim,
                 onNextStep = onNextWithAnim,
                 onToggleLyrics = { lyricsFullscreen = false; panel = if (lyricsOpen) Panel.NONE else Panel.LYRICS },
+                onOpenLyricsFullscreen = { panel = Panel.LYRICS; lyricsFullscreen = true },
                 onToggleQueue = { lyricsFullscreen = false; panel = if (queueOpen) Panel.NONE else Panel.QUEUE },
                 onOpenDevices = { showDevices = true },
                 onMore = if (navController != null && state.song != null) ({ showMenu = true }) else null,
@@ -1440,6 +1441,7 @@ private fun LandscapePlayer(
     onPreviousStep: () -> Unit,
     onNextStep: () -> Unit,
     onToggleLyrics: () -> Unit,
+    onOpenLyricsFullscreen: () -> Unit,
     onToggleQueue: () -> Unit,
     onOpenDevices: () -> Unit,
     onMore: (() -> Unit)?,
@@ -1480,7 +1482,12 @@ private fun LandscapePlayer(
                 contentAlignment = Alignment.Center,
             ) {
                 val side = minOf(maxWidth, maxHeight)
-                Crossfade(targetState = if (sidePane) Panel.NONE else panel, animationSpec = tween(250), modifier = Modifier.fillMaxSize(), label = "playerLandscapePanel") { shown ->
+                Crossfade(
+                    targetState = if (sidePane) Panel.NONE else panel,
+                    animationSpec = tween(250),
+                    modifier = Modifier.fillMaxSize(),
+                    label = "playerLandscapePanel",
+                ) { shown ->
                     when (shown) {
                         Panel.LYRICS -> lyricsContent(PaddingValues(vertical = 4.dp))
                         Panel.QUEUE -> ImmersiveQueuePanel(Modifier.fillMaxSize(), PaddingValues(vertical = 4.dp))
@@ -1570,8 +1577,9 @@ private fun LandscapePlayer(
                 }
             }
             if (progress < 1f) BoxWithConstraints(
-                Modifier.width(normalPane * (1f - progress)).fillMaxHeight().clipToBounds()
-                    .graphicsLayer { alpha = (1f - progress * 2f).coerceAtLeast(0f) },
+                Modifier.width(normalPane * (1f - progress))
+                    .fillMaxHeight().clipToBounds()
+                    .graphicsLayer { if (!lyricsFullscreen) alpha = (1f - progress * 2f).coerceAtLeast(0f) },
                 contentAlignment = Alignment.Center,
             ) {
                 val showVolume = com.music.spotui.data.preferences.PlayerVolumePref.on && maxHeight >= LANDSCAPE_VOLUME_MIN_HEIGHT
@@ -1579,7 +1587,7 @@ private fun LandscapePlayer(
                     CurrentLyricStrip(
                         state = state,
                         visible = panel == Panel.NONE && !state.adPlaying && com.music.spotui.data.preferences.PlayerLyricsCardPref.shown,
-                        onOpenLyrics = onToggleLyrics,
+                        onOpenLyrics = onOpenLyricsFullscreen,
                     )
                     Row(Modifier.fillMaxWidth().height(HEADER_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
                         PlayerCredits(state, actions, tint, scrolls = true, collapse = { 0f }, coverSwipe = coverSwipe, onMore = onMore, navController = navController)
@@ -1594,7 +1602,9 @@ private fun LandscapePlayer(
                     )
                 }
             }
-            if (sidePane && panel != Panel.NONE) Box(Modifier.width(lerp(normalPane * 1.1f, fullWidth, progress)).fillMaxHeight()) {
+            if (sidePane && panel != Panel.NONE) Box(
+                Modifier.width(lerp(normalPane * 1.1f, fullWidth, progress)).fillMaxHeight(),
+            ) {
                 Crossfade(targetState = panel, animationSpec = tween(250), modifier = Modifier.fillMaxSize(), label = "playerSidePane") { shown ->
                     when (shown) {
                         Panel.LYRICS -> lyricsContent(PaddingValues(vertical = 4.dp))

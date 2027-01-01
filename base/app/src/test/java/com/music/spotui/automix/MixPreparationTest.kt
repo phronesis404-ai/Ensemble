@@ -9,6 +9,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MixPreparationTest {
+    @Test fun takeoverRequiresTheSameLiveNextQueueSlotAndTargetIdentity() {
+        val queue = listOf("playing", "next-a", "later")
+        assertTrue(MixPreparation.targetStillNext(queue, targetIndex = 1, liveNextIndex = 1, expectedId = "next-a"))
+        assertFalse(MixPreparation.targetStillNext(queue, targetIndex = 1, liveNextIndex = 2, expectedId = "next-a"))
+        assertFalse(MixPreparation.targetStillNext(listOf("playing", "replacement", "next-a"), 1, 1, "next-a"))
+        assertFalse(MixPreparation.targetStillNext(queue, 1, 1, ""))
+    }
+
     @Test fun lateAnalysisUpgradesFallbackUntilTheMutedRunUpStarted() {
         assertTrue(MixPreparation.mayReplacePlan(false, true, true))
         assertFalse(MixPreparation.mayReplacePlan(true, true, true))

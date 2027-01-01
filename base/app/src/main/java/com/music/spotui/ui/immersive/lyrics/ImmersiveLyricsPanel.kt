@@ -118,8 +118,6 @@ import com.music.spotui.ui.look.SweptLine
 import com.music.spotui.ui.look.SweptLyricLine
 import com.music.spotui.ui.look.UNSUNG_ALPHA
 import com.music.spotui.ui.look.rememberReduceMotion
-import com.music.spotui.ui.look.lastPress
-import com.music.spotui.ui.look.tapTime
 import com.music.spotui.ui.look.toSwept
 import com.music.spotui.ui.viewmodel.LyricsViewModel
 import kotlinx.coroutines.delay
@@ -184,8 +182,11 @@ fun ImmersiveLyricsPanel(
     if (!hold) heldKey[0] = liveKey
     val trackKey = if (hold) heldKey[0] else liveKey
     DisposableEffect(hold, blend) {
-        lyricsPosition = if (hold && blend != null) ({ blend.positionMs().coerceAtLeast(0L) }) else ({ SongPlayer.getCurrentPosition().coerceAtLeast(0L) })
-        onDispose { lyricsPosition = { SongPlayer.getCurrentPosition().coerceAtLeast(0L) } }
+        lyricsPosition = {
+            val enginePosition = if (hold && blend != null) blend.positionMs() else SongPlayer.getCurrentPosition()
+            (enginePosition - com.music.spotui.di.OutputLag.ms()).coerceAtLeast(0L)
+        }
+        onDispose { lyricsPosition = { (SongPlayer.getCurrentPosition() - com.music.spotui.di.OutputLag.ms()).coerceAtLeast(0L) } }
     }
     val selecting by vm.selecting.collectAsState()
     val picked by vm.picked.collectAsState()
@@ -751,8 +752,18 @@ private fun PanelRow(
     }
 
     val appearance = com.music.spotui.ui.components.rememberLyricsAppearance()
+    val reduceMotion = rememberReduceMotion()
+    val bounceEasing = when (appearance.easing) {
+        com.music.spotui.data.preferences.LyricsAppearancePref.Easing.LINEAR -> androidx.compose.animation.core.LinearEasing
+        com.music.spotui.data.preferences.LyricsAppearancePref.Easing.SPRING -> androidx.compose.animation.core.CubicBezierEasing(0.34f, 1.4f, 0.64f, 1f)
+        com.music.spotui.data.preferences.LyricsAppearancePref.Easing.SOFT -> androidx.compose.animation.core.FastOutSlowInEasing
+    }
     val baseStyle = if (synced) Immersive.Lyric else Immersive.Lyric.copy(fontSize = 26.sp, lineHeight = 33.sp)
-    val style = baseStyle.copy(fontSize = baseStyle.fontSize * appearance.scale, lineHeight = baseStyle.lineHeight * appearance.scale)
+    val style = baseStyle.copy(
+        fontSize = baseStyle.fontSize * appearance.scale,
+        lineHeight = baseStyle.lineHeight * appearance.scale * appearance.lineSpacing,
+        fontFamily = appearance.fontFamily ?: baseStyle.fontFamily,
+    )
     val lane = endLane(row, duet)
     val lineStyle = remember(style, row.text, lane) { voiceStyle(style, row.text, lane) }
     // The stack sits fractionally back and the playing line comes forward to meet you. Rows
@@ -763,19 +774,15 @@ private fun PanelRow(
     val staggerDelay = behind.coerceIn(0, STAGGER_STEPS) * STAGGER_FRACTION * run.durationMs
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    // Where the finger went down and how wide the row was: a tap plays from the word it hit.
-    var pressAt by remember { mutableStateOf(Offset.Zero) }
-    var pressWidth by remember { mutableStateOf(0) }
-    val density = LocalDensity.current
     val scale = animateFloatAsState(
         targetValue = when {
             pressed -> PRESSED_SCALE
-            isActive || !synced -> 1f
+            isActive || !synced -> 1f + if (isActive && !reduceMotion) appearance.bounceIntensity else 0f
             else -> INACTIVE_SCALE
         },
         animationSpec = tween(
-            durationMillis = if (pressed) 120 else LYRIC_SETTLE_MS,
-            easing = LYRIC_EASING,
+            durationMillis = if (pressed) 120 else appearance.bounceDurationMs,
+            easing = if (pressed) LYRIC_EASING else bounceEasing,
         ),
         label = "lyricScale",
     )
@@ -836,16 +843,15 @@ private fun PanelRow(
             }
         } else Modifier)
         .secondaryClick(onHold)
-        .lastPress { at, size -> pressAt = at; pressWidth = size.width }
         .combinedClickable(
             enabled = synced || onHold != null || onPick != null, interactionSource = interaction, indication = null,
             onLongClick = onHold,
             onClick = {
                 if (onPick != null) onPick()
                 else if (synced) {
-                    val room = with(density) { GLOW_ROOM.roundToPx() }
-                    val laid = measureNoteLine(noteMeasurer, row.text, lineStyle, pressWidth, room)
-                    onSeek(tapTime(row.swept, laid, pressAt - Offset(room.toFloat(), room.toFloat())))
+                    // The whole row includes notes, translation and romanization; these do not
+                    // share the primary lyric Text's coordinate space. Seek to the displayed line.
+                    onSeek(com.music.spotui.ui.look.lyricLineSeekTime(row.swept, com.music.spotui.di.OutputLag.ms()))
                 }
             },
         )
@@ -879,7 +885,7 @@ private fun PanelRow(
             val romanized = row.romanization.takeIf { romanizing }
             if (row.background != null) {
                 PanelBackground(
-                    row = row, clock = clock, style = secondaryStyle(BACKGROUND_STYLE.copy(fontSize = BACKGROUND_STYLE.fontSize * appearance.scale, lineHeight = BACKGROUND_STYLE.lineHeight * appearance.scale), lane),
+                    row = row, clock = clock, style = secondaryStyle(BACKGROUND_STYLE.copy(fontSize = BACKGROUND_STYLE.fontSize * appearance.scale, lineHeight = BACKGROUND_STYLE.lineHeight * appearance.scale * appearance.lineSpacing, fontFamily = appearance.fontFamily ?: BACKGROUND_STYLE.fontFamily), lane),
                     isActive = isActive, sung = sung, synced = synced, lane = lane,
                     modifier = Modifier.fillMaxWidth().padding(start = GLOW_ROOM, end = GLOW_ROOM, bottom = if (romanized != null || translation != null) 4.dp else GLOW_ROOM),
                 )
@@ -887,7 +893,7 @@ private fun PanelRow(
             if (romanized != null) {
                 Text(
                     text = romanized,
-                    style = secondaryStyle(ROMANIZATION_STYLE.copy(fontSize = ROMANIZATION_STYLE.fontSize * appearance.scale, lineHeight = ROMANIZATION_STYLE.lineHeight * appearance.scale), lane),
+                    style = secondaryStyle(ROMANIZATION_STYLE.copy(fontSize = ROMANIZATION_STYLE.fontSize * appearance.scale, lineHeight = ROMANIZATION_STYLE.lineHeight * appearance.scale * appearance.lineSpacing, fontFamily = appearance.fontFamily ?: ROMANIZATION_STYLE.fontFamily), lane),
                     color = Immersive.TextSecondary,
                     modifier = Modifier.fillMaxWidth().padding(start = GLOW_ROOM, end = GLOW_ROOM, bottom = if (translation != null) 10.dp else GLOW_ROOM),
                 )
@@ -895,7 +901,7 @@ private fun PanelRow(
             if (translation != null) {
                 Text(
                     text = translation,
-                    style = secondaryStyle(TRANSLATION_STYLE.copy(fontSize = TRANSLATION_STYLE.fontSize * appearance.scale, lineHeight = TRANSLATION_STYLE.lineHeight * appearance.scale), lane),
+                    style = secondaryStyle(TRANSLATION_STYLE.copy(fontSize = TRANSLATION_STYLE.fontSize * appearance.scale, lineHeight = TRANSLATION_STYLE.lineHeight * appearance.scale * appearance.lineSpacing, fontFamily = appearance.fontFamily ?: TRANSLATION_STYLE.fontFamily), lane),
                     color = Immersive.TextSecondary,
                     modifier = Modifier.fillMaxWidth().padding(start = GLOW_ROOM, end = GLOW_ROOM, bottom = GLOW_ROOM),
                 )

@@ -23,6 +23,7 @@ import com.music.spotui.di.Graph
 import com.music.spotui.ui.AdaptiveScreenshotTest
 import com.music.spotui.ui.components.ProvideWindowSize
 import com.music.spotui.ui.look.LocalLook
+import com.music.spotui.ui.look.LocalReduceMotion
 import com.music.spotui.data.preferences.Look
 import com.music.spotui.ui.theme.SpotuiTheme
 import com.music.spotui.ui.viewmodel.LyricsViewModel
@@ -47,7 +48,7 @@ abstract class FullscreenLyricsTest(private val size: String) : AdaptiveScreensh
         rule.mainClock.autoAdvance = false
         rule.setContent {
             SpotuiTheme {
-                CompositionLocalProvider(LocalLook provides Look.IMMERSIVE) {
+                CompositionLocalProvider(LocalLook provides Look.IMMERSIVE, LocalReduceMotion provides false) {
                     ProvideWindowSize {
                         Box(Modifier.fillMaxSize()) {
                             ImmersivePlayer(

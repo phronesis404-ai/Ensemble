@@ -21,6 +21,12 @@ fun Modifier.lastPress(onDown: (Offset, IntSize) -> Unit): Modifier = pointerInp
     }
 }
 
+/** Translate a displayed lyric-line tap to the engine timeline, compensating for route output lag. */
+internal fun lyricLineSeekTime(line: SweptLine, outputLagMs: Long = 0L): Long =
+    line.timeMs.coerceAtLeast(0L).let { start ->
+        start + outputLagMs.coerceAtLeast(0L).coerceAtMost(Long.MAX_VALUE - start)
+    }
+
 /** When to play from for a tap at [at] (relative to the text's own top left) on [line] laid out as [layout]. */
 fun tapTime(line: SweptLine, layout: TextLayoutResult, at: Offset): Long {
     if (!line.isWordSynced) return line.timeMs

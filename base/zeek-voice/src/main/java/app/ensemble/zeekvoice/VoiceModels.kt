@@ -113,8 +113,13 @@ data class SpeechStatus(
 /** Context snapshot handed to [ZeekCommentaryPolicy] when deciding what Zeek says. */
 data class CommentaryContext(
     val trigger: CommentaryTrigger,
+    /** Stable within one Zeek DJ session; used to guarantee one opening greeting per session. */
+    val sessionId: String = "",
     val trackTitle: String = "",
     val artistName: String = "",
+    val albumName: String = "",
+    /** Human-readable queue context, e.g. a playlist title or "your Chill session". */
+    val playbackSource: String = "",
     val previousTrackTitle: String = "",
     val vibeName: String = "",
     val previousVibeName: String = "",

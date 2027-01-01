@@ -121,7 +121,15 @@ object ListenHistory {
     /** The account [key] is removed from the phone: its history put aside goes with it. */
     fun forget(key: String) = synchronized(lock) { parked(key)?.delete(); Unit }
 
-    data class Ranked(val name: String, val subtitle: String, val cover: String, val count: Int, val minutes: Long)
+    data class Ranked(
+        val name: String,
+        val subtitle: String,
+        val cover: String,
+        val count: Int,
+        val minutes: Long,
+        /** One real play key, used only when the source can be reopened safely. */
+        val playKey: String = "",
+    )
 
     data class Recap(
         val listens: Int,
@@ -130,7 +138,58 @@ object ListenHistory {
         val topTracks: List<Ranked>,
         val topArtists: List<Ranked>,
         val topAlbums: List<Ranked>,
+        val uniqueTracks: Int = 0,
+        val uniqueArtists: Int = 0,
+        val dayBreakdown: List<Day> = emptyList(),
+        val mostActiveDay: Day? = null,
+        val fromMs: Long = 0L,
+        val untilMs: Long = 0L,
     )
+
+    enum class CalendarPeriod { WEEK, MONTH, YEAR }
+    data class Interval(val fromMs: Long, val untilMs: Long) {
+        init { require(untilMs >= fromMs) }
+    }
+    data class Day(val startMs: Long, val listens: Int, val minutes: Long)
+    data class MonthPulse(val startMs: Long, val listens: Int, val minutes: Long, val topArtist: String = "")
+
+    /** Calendar period boundaries in the requested locale and timezone; end is always exclusive. */
+    fun calendarInterval(
+        period: CalendarPeriod,
+        offset: Int = 0,
+        nowMs: Long = System.currentTimeMillis(),
+        zone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+        locale: java.util.Locale = java.util.Locale.getDefault(),
+    ): Interval {
+        val cal = java.util.Calendar.getInstance(zone, locale).apply {
+            timeInMillis = nowMs
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+            when (period) {
+                CalendarPeriod.WEEK -> {
+                    while (get(java.util.Calendar.DAY_OF_WEEK) != firstDayOfWeek) add(java.util.Calendar.DAY_OF_MONTH, -1)
+                    add(java.util.Calendar.WEEK_OF_YEAR, offset)
+                }
+                CalendarPeriod.MONTH -> {
+                    set(java.util.Calendar.DAY_OF_MONTH, 1)
+                    add(java.util.Calendar.MONTH, offset)
+                }
+                CalendarPeriod.YEAR -> {
+                    set(java.util.Calendar.DAY_OF_YEAR, 1)
+                    add(java.util.Calendar.YEAR, offset)
+                }
+            }
+        }
+        val start = cal.timeInMillis
+        cal.add(when (period) {
+            CalendarPeriod.WEEK -> java.util.Calendar.WEEK_OF_YEAR
+            CalendarPeriod.MONTH -> java.util.Calendar.MONTH
+            CalendarPeriod.YEAR -> java.util.Calendar.YEAR
+        }, 1)
+        return Interval(start, cal.timeInMillis)
+    }
 
     /** One calendar week of listening: its first day (local midnight, epoch ms) and the minutes played in it. */
     data class Week(val startMs: Long, val minutes: Long)
@@ -176,21 +235,83 @@ object ListenHistory {
         .sortedWith(compareByDescending<Ranked> { it.count }.thenByDescending { it.minutes })
         .take(10)
 
-    /** Totals and top lists for listens since [sinceMs]. */
-    fun recap(sinceMs: Long): Recap {
-        val list = all().filter { it.atMs >= sinceMs }
+    /** Totals and top lists for listens since [sinceMs], retaining the legacy lower-bound API. */
+    fun recap(sinceMs: Long): Recap = recap(Interval(sinceMs, Long.MAX_VALUE))
+
+    /** Exact half-open interval. Only qualifying, non-duplicate recorded plays are ranked. */
+    fun recap(interval: Interval, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): Recap =
+        recap(all(), interval, zone)
+
+    internal fun recap(
+        listens: List<Listen>,
+        interval: Interval,
+        zone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+    ): Recap {
+        val list = listens.asSequence()
+            .filter { it.atMs >= interval.fromMs && it.atMs < interval.untilMs && it.playedMs >= MIN_PLAYED_MS }
+            // Duplicate callback writes at the same timestamp/key are one event; later replays remain distinct.
+            .distinctBy { it.atMs to it.key }
+            .toList()
         fun rank(group: (Listen) -> String, subtitle: (Listen) -> String) = list.groupBy(group)
-            .filterKeys { it.isNotBlank() }
-            .map { (name, l) -> Ranked(name, subtitle(l.first()), l.first().cover, l.size, l.sumOf { it.playedMs } / 60_000) }
+            .filterKeys { it.substringBefore('\u0000').isNotBlank() }
+            .map { (name, plays) -> Ranked(name, subtitle(plays.first()), plays.first().cover, plays.size, plays.sumOf { it.playedMs } / 60_000, plays.last().key) }
             .sortedWith(compareByDescending<Ranked> { it.count }.thenByDescending { it.minutes })
             .take(10)
+        val byDay = list.groupBy { listen ->
+            java.util.Calendar.getInstance(zone).apply {
+                timeInMillis = listen.atMs
+                set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+            }.timeInMillis
+        }.map { (day, plays) -> Day(day, plays.size, plays.sumOf { it.playedMs } / 60_000) }.sortedBy { it.startMs }
+        val uniqueTracks = list.map { it.title.trim().lowercase(java.util.Locale.ROOT) to it.artist.trim().lowercase(java.util.Locale.ROOT) }
+            .filter { it.first.isNotBlank() }.toSet().size
+        val uniqueArtists = list.flatMap { it.artists }.map(String::trim).filter(String::isNotBlank)
+            .distinctBy { it.lowercase(java.util.Locale.ROOT) }.size
+        val rankedTracks = rank({ it.title.trim().lowercase(java.util.Locale.ROOT) + "\u0000" + it.artist.trim().lowercase(java.util.Locale.ROOT) }, { it.artist })
+            .map { ranked -> ranked.copy(name = list.firstOrNull { it.title.trim().equals(ranked.name.substringBefore('\u0000'), ignoreCase = true) }?.title ?: ranked.name) }
+        val rankedAlbums = rank({ it.album.trim().lowercase(java.util.Locale.ROOT) + "\u0000" + it.artist.trim().lowercase(java.util.Locale.ROOT) }, { it.artist })
+            .map { ranked -> ranked.copy(name = list.firstOrNull { (it.album.trim().lowercase(java.util.Locale.ROOT) + "\u0000" + it.artist.trim().lowercase(java.util.Locale.ROOT)) == ranked.name }?.album ?: ranked.name.substringBefore('\u0000')) }
         return Recap(
             listens = list.size,
             minutes = list.sumOf { it.playedMs } / 60_000,
-            bySource = list.groupBy { it.source }.mapValues { (_, l) -> l.sumOf { it.playedMs } / 60_000 },
-            topTracks = rank({ it.title + "\u0000" + it.artist }, { it.artist }).map { it.copy(name = it.name.substringBefore('\u0000')) },
+            bySource = list.groupBy { it.source }.mapValues { (_, plays) -> plays.sumOf { it.playedMs } / 60_000 },
+            topTracks = rankedTracks,
             topArtists = rankArtists(list),
-            topAlbums = rank({ it.album }, { it.artist }),
+            topAlbums = rankedAlbums,
+            uniqueTracks = uniqueTracks,
+            uniqueArtists = uniqueArtists,
+            dayBreakdown = byDay,
+            mostActiveDay = byDay.maxWithOrNull(compareBy<Day> { it.minutes }.thenBy { it.listens }),
+            fromMs = interval.fromMs,
+            untilMs = interval.untilMs,
         )
     }
+
+    /** Monthly listening totals and actual top credited artist, for an annual Wrapped story. */
+    fun monthlyPulse(interval: Interval, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): List<MonthPulse> =
+        monthlyPulse(all(), interval, zone)
+
+    internal fun monthlyPulse(listens: List<Listen>, interval: Interval, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): List<MonthPulse> {
+        val within = listens.filter { it.atMs >= interval.fromMs && it.atMs < interval.untilMs && it.playedMs >= MIN_PLAYED_MS }
+            .distinctBy { it.atMs to it.key }
+        return within.groupBy { listen ->
+            java.util.Calendar.getInstance(zone).apply {
+                timeInMillis = listen.atMs
+                set(java.util.Calendar.DAY_OF_MONTH, 1); set(java.util.Calendar.HOUR_OF_DAY, 0)
+                set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+            }.timeInMillis
+        }.map { (month, plays) ->
+            val topArtist = rankArtists(plays).firstOrNull()?.name.orEmpty()
+            MonthPulse(month, plays.size, plays.sumOf { it.playedMs } / 60_000, topArtist)
+        }.sortedBy { it.startMs }
+    }
+
+    fun recap(
+        period: CalendarPeriod,
+        offset: Int = 0,
+        nowMs: Long = System.currentTimeMillis(),
+        zone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+        locale: java.util.Locale = java.util.Locale.getDefault(),
+    ): Recap = recap(calendarInterval(period, offset, nowMs, zone, locale), zone)
 }

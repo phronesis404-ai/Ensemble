@@ -398,6 +398,6 @@ class VoiceRepository(context: Context) {
         const val MIN_PITCH = 0.50f
         const val MAX_PITCH = 1.60f
         const val MIN_VOICE_VOLUME = 0.0f
-        const val MAX_VOICE_VOLUME = 1.0f
+        const val MAX_VOICE_VOLUME = 1.5f
     }
 }

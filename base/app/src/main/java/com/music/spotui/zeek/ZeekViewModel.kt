@@ -12,6 +12,7 @@ import app.ensemble.zeekvoice.CommentaryTrigger
 import app.ensemble.zeekvoice.ZeekSpeechController
 import app.myspoti.automix.DjSetPlanner
 import app.myspoti.automix.DjTrackCandidate
+import app.myspoti.automix.SonicFeatures
 import app.myspoti.automix.DjTrackSource
 import app.myspoti.automix.DjVibe
 import app.myspoti.automix.DjVibeSpec
@@ -27,6 +28,7 @@ import com.music.spotui.data.local.ListenHistory
 import com.music.spotui.di.Graph
 import com.music.spotui.di.LocalPlayer
 import com.music.spotui.di.SongPlayer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -133,6 +135,10 @@ class ZeekViewModel : ViewModel() {
     }
 
     /** Refresh the now-playing context from Revera's existing player facade. */
+    private fun commentaryPlaybackSource(vibeLabel: String): String =
+        if (ZeekSetStore.active.value) "$vibeLabel session"
+        else SongPlayer.nowPlaying.value.contextName.trim()
+
     fun syncCurrent(): PlayingTrack {
         val state = Graph.currentSongState
         val local = if (LocalPlayer.active.value) LocalPlayer.current() else null
@@ -357,6 +363,9 @@ class ZeekViewModel : ViewModel() {
     }
 
     fun startDjMode(context: Context) {
+        // Capture the actual originating playlist/collection before standalone mode clears that
+        // playback context; fall back to the selected DJ vibe only when no source is available.
+        val playbackSource = SongPlayer.nowPlaying.value.contextName.trim()
         val playing = syncCurrent()
         val hasLoadedTrack = playing.id.isNotBlank() ||
             (LocalPlayer.active.value && LocalPlayer.current() != null) ||
@@ -402,8 +411,11 @@ class ZeekViewModel : ViewModel() {
         speechController.speakEvent(
             app.ensemble.zeekvoice.CommentaryContext(
                 trigger = app.ensemble.zeekvoice.CommentaryTrigger.SESSION_START,
+                sessionId = ZeekSetStore.generation().toString(),
                 trackTitle = playing.title,
                 artistName = playing.artist,
+                albumName = playing.album,
+                playbackSource = playbackSource.ifBlank { "$activeVibeLabel session" },
                 vibeName = activeVibeLabel,
                 bpm = (playing.bpm ?: playing.tempo)?.toInt(),
                 isPaused = !SongPlayer.isPlaying() && !shouldResume,
@@ -478,9 +490,14 @@ class ZeekViewModel : ViewModel() {
             try {
                 val opener = cached.first().song
                 val openerId = opener.spotifyTrackId
-                val upcomingSongs = cached.drop(1).take(ZeekSetStore.MAX_SET_SIZE).map { it.song }
+                val upcomingSuggestions = cached.drop(1).take(ZeekSetStore.MAX_SET_SIZE)
+                val upcomingSongs = upcomingSuggestions.map { it.song }
 
-                ZeekSetStore.replaceReasonTags(cached.associate { it.song.spotifyTrackId to it.reasons })
+                // The opener is now playing, not a recommendation still waiting to be picked.
+                // Keep the screen's cards aligned with the actual post-opener queue.
+                suggestions.clear()
+                suggestions.addAll(upcomingSuggestions)
+                ZeekSetStore.replaceReasonTags(upcomingSuggestions.associate { it.song.spotifyTrackId to it.reasons })
                 if (wasActive) {
                     ZeekSetStore.clearExternalTrack()
                     ZeekSetStore.setSeedTrack(openerId)
@@ -516,8 +533,11 @@ class ZeekViewModel : ViewModel() {
                 speechController.speakEvent(
                     CommentaryContext(
                         trigger = if (wasActive) CommentaryTrigger.VIBE_SHIFT else CommentaryTrigger.SESSION_START,
+                        sessionId = ZeekSetStore.generation().toString(),
                         trackTitle = opener.title,
                         artistName = opener.singer,
+                        albumName = opener.album,
+                        playbackSource = "$vibeLabel session",
                         vibeName = vibeLabel,
                         isPaused = false,
                     ),
@@ -687,7 +707,7 @@ class ZeekViewModel : ViewModel() {
                 latestCandidates = unique
                 suggestions.clear()
                 suggestions.addAll(upcomingSuggestions)
-                ZeekSetStore.replaceReasonTags(rankedResult.reasonTags)
+                ZeekSetStore.replaceReasonTags(upcomingSuggestions.associate { it.song.spotifyTrackId to it.reasons })
                 if (wasActive) {
                     ZeekSetStore.clearExternalTrack()
                     ZeekSetStore.setSeedTrack(openerId)
@@ -722,8 +742,11 @@ class ZeekViewModel : ViewModel() {
                 speechController.speakEvent(
                     CommentaryContext(
                         trigger = if (wasActive) CommentaryTrigger.VIBE_SHIFT else CommentaryTrigger.SESSION_START,
+                        sessionId = ZeekSetStore.generation().toString(),
                         trackTitle = opener.title,
                         artistName = opener.singer,
+                        albumName = opener.album,
+                        playbackSource = "$vibeLabel session",
                         vibeName = vibeLabel,
                         isPaused = false,
                     ),
@@ -902,6 +925,18 @@ class ZeekViewModel : ViewModel() {
 
                 // Fetch now-playing tempo and candidate discovery in parallel to cut mood-switch latency.
                 val (playingTempo, found) = coroutineScope {
+                    val albumFeaturesDeferred = async(Dispatchers.IO) {
+                        val reference = ZeekAlbumReference.current
+                        if (ZeekTempoPrefs.enabled && reference != null) {
+                            try {
+                                ZeekTempo.prefetchFeatures(reference.tracks.map { it.spotifyTrackId }, budgetMs = if (fast) 1_500L else 3_000L)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                // Album metadata enrichment is best-effort; the normal candidate discovery still ranks.
+                            }
+                        }
+                    }
                     val tempoDeferred = if (playing.bpm == null && ZeekTempoPrefs.enabled) {
                         async(Dispatchers.IO) {
                             if (fast) {
@@ -926,7 +961,10 @@ class ZeekViewModel : ViewModel() {
                             focusGenres = focusGenres,
                         )
                     }
-                    tempoDeferred?.await() to discoveryDeferred.await()
+                    val tempo = tempoDeferred?.await()
+                    val discovered = discoveryDeferred.await()
+                    albumFeaturesDeferred.await()
+                    tempo to discovered
                 }
                 val playingNow = if (playingTempo == null) playing else playing.copy(tempo = playingTempo.bpm, tempoSource = playingTempo.source)
                 if (current.value.id == playing.id) current.value = playingNow
@@ -939,7 +977,21 @@ class ZeekViewModel : ViewModel() {
                     val suggestedOrdered = feedbackStore.suggestedTrackIdsOrdered()
                     val olderArtists = feedbackStore.suggestedArtistIds()
                     val seenSigs = HashSet<String>(excludedSigs)
-                    val basePool = found.asSequence()
+                    val selectedAlbum = ZeekAlbumReference.current?.takeIf { it.referenceMode == app.myspoti.automix.AlbumReferenceMode.PRIMARY }
+                    val albumStart = selectedAlbum?.tracks?.indexOfFirst { it.spotifyTrackId == playing.id }?.let { if (it >= 0) it + 1 else 0 } ?: 0
+                    val albumCuts = selectedAlbum?.tracks.orEmpty().drop(albumStart).take(4).mapNotNull { song ->
+                        val id = song.spotifyTrackId.takeIf(String::isNotBlank) ?: return@mapNotNull null
+                        val audio = ZeekTempo.cachedFeatures(id)
+                        ZeekDiscovery.Candidate(
+                            song = song,
+                            artistAffinity = 0.5,
+                            genres = ZeekSetStore.genresFor(id),
+                            tempo = audio?.let { feats -> feats.bpm?.let { bpm -> ZeekTempo.Tempo(bpm, feats.source) } },
+                            features = audio,
+                        )
+                    }
+                    val candidateSource = (found + albumCuts).distinctBy { it.song.spotifyTrackId }
+                    val basePool = candidateSource.asSequence()
                         .filter { cand ->
                             val id = cand.song.spotifyTrackId
                             if (!cand.song.playable || !isSpotifyId(id) || id in hardExclude) return@filter false
@@ -999,6 +1051,8 @@ class ZeekViewModel : ViewModel() {
                                     trigger = app.ensemble.zeekvoice.CommentaryTrigger.VIBE_SHIFT,
                                     trackTitle = playingNow.title,
                                     artistName = playingNow.artist,
+                                    albumName = playingNow.album,
+                                    playbackSource = commentaryPlaybackSource(nextVibeLabel),
                                     vibeName = nextVibeLabel,
                                     previousVibeName = previousVibeLabel,
                                     isPaused = !SongPlayer.isPlaying(),
@@ -1028,38 +1082,20 @@ class ZeekViewModel : ViewModel() {
         }
     }
 
-    /** Session-only feedback about what's playing; it gently weights matching artists and genres. */
+    /** Learn only from this song and cached catalogue features; never disrupt the active queue. */
     fun rateCurrent(liked: Boolean, context: Context) {
         val playing = syncCurrent()
         val trackId = playing.id.ifBlank {
-            if (playing.title.isBlank()) ""
-            else "local:${playing.title.trim().lowercase()}|${playing.artist.trim().lowercase()}"
+            if (playing.title.isBlank()) "" else "local:${playing.title.trim().lowercase()}|${playing.artist.trim().lowercase()}"
         }
         if (trackId.isBlank()) return
-        val prior = feedback.value
-        val likedTracks = prior.likedTracks.toMutableSet()
-        val dislikedTracks = prior.dislikedTracks.toMutableSet()
-        val likedArtists = prior.likedArtists.toMutableSet()
-        val dislikedArtists = prior.dislikedArtists.toMutableSet()
-        val likedGenres = prior.likedGenres.toMutableSet()
-        val dislikedGenres = prior.dislikedGenres.toMutableSet()
-        val chosenTracks = if (liked) likedTracks else dislikedTracks
-        val otherTracks = if (liked) dislikedTracks else likedTracks
-        val chosenArtists = if (liked) likedArtists else dislikedArtists
-        val otherArtists = if (liked) dislikedArtists else likedArtists
-        val chosenGenres = if (liked) likedGenres else dislikedGenres
-        val otherGenres = if (liked) dislikedGenres else likedGenres
-        chosenTracks += trackId
-        otherTracks -= trackId
-        chosenArtists += playing.artistIds
-        otherArtists -= playing.artistIds.toSet()
-        chosenGenres += currentGenres
-        otherGenres -= currentGenres
-        feedbackStore.rateTrack(trackId, playing.artistIds, liked, currentGenres)
-        feedback.value = ZeekFeedback(likedTracks, dislikedTracks, likedArtists, dislikedArtists, likedGenres, dislikedGenres)
+        val sonicFeatures = ZeekTempo.cachedFeatures(trackId)
+            ?.takeIf { ZeekTempoPrefs.enabled }
+            ?.let { f -> SonicFeatures(f.energy, f.danceability, f.valence, f.acousticness, f.instrumentalness, f.speechiness, f.loudness) }
+        feedbackStore.rateTrackOnly(trackId, liked)
+        feedbackStore.recordSonicFeedback(trackId, liked, sonicFeatures)
+        feedback.value = feedbackStore.snapshot()
         ZeekSetStore.feedback.value = feedback.value
-        // Silent, non-disruptive taste update: refresh upcoming recommendation cards without
-        // speaking or tearing down/rebuilding the live playing queue on every like/dislike tap.
         rerankAsync()
     }
 
@@ -1138,6 +1174,7 @@ class ZeekViewModel : ViewModel() {
     ): RankResult {
         val useExternalTempo = ZeekTempoPrefs.enabled
         val allowHalfDouble = ZeekTempoPrefs.halfDouble
+        val albumReference = ZeekAlbumReference.plannerReference()
         val playingFeats = ZeekTempo.cachedFeatures(playing.id).takeIf { useExternalTempo }
         var previous = DjTrackCandidate(
             id = playing.id, title = playing.title, artist = playing.artist, source = currentSource,
@@ -1151,6 +1188,9 @@ class ZeekViewModel : ViewModel() {
             externalDanceability = playingFeats?.danceability,
             externalValence = playingFeats?.valence,
             externalAcousticness = playingFeats?.acousticness,
+            externalInstrumentalness = playingFeats?.instrumentalness,
+            externalSpeechiness = playingFeats?.speechiness,
+            externalLoudnessDb = playingFeats?.loudness,
             externalFeaturesSource = playingFeats?.source,
         )
         val remaining = candidates.map { pooled ->
@@ -1167,6 +1207,9 @@ class ZeekViewModel : ViewModel() {
                 externalDanceability = feats?.danceability,
                 externalValence = feats?.valence,
                 externalAcousticness = feats?.acousticness,
+                externalInstrumentalness = feats?.instrumentalness,
+                externalSpeechiness = feats?.speechiness,
+                externalLoudnessDb = feats?.loudness,
                 externalFeaturesSource = feats?.source,
             )
         }.toMutableList()
@@ -1201,6 +1244,8 @@ class ZeekViewModel : ViewModel() {
                 discoveryBias = discoveryBias,
                 spread = spread,
                 random = rng,
+                albumReference = albumReference,
+                albumProgress = progress,
             ) ?: return@repeat
             val pair = remaining.firstOrNull { it.second.id == next.track.id } ?: return@repeat
             rankedSet += Suggestion(pair.first, next.track, next.reasons, next.score)

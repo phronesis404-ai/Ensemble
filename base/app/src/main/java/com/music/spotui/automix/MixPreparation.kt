@@ -11,6 +11,10 @@ internal object MixPreparation {
     fun mayReplacePlan(committed: Boolean, provisional: Boolean, analysesReady: Boolean): Boolean =
         !committed && provisional && analysesReady
 
+    /** Validate a prepared deck against the live ordered queue immediately before taking it over. */
+    fun targetStillNext(queueIds: List<String>, targetIndex: Int, liveNextIndex: Int, expectedId: String): Boolean =
+        targetIndex == liveNextIndex && targetIndex in queueIds.indices && expectedId.isNotBlank() && queueIds[targetIndex] == expectedId
+
     fun readyToTakeOver(playing: Boolean, bufferedMs: Long, remainingMs: Long, phaseMs: Double?, synced: Boolean): Boolean =
         playing && bufferedMs >= minOf(BUFFER_MS, remainingMs.coerceAtLeast(0)) &&
             (!synced || phaseMs != null && kotlin.math.abs(phaseMs) <= 80.0)

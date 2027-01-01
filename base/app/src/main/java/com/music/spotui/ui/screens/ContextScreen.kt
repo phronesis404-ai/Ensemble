@@ -796,10 +796,19 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
         dismissButton = { androidx.compose.material3.TextButton(onClick = { leaveAsk = false }) { Text(stringResource(R.string.cancel), color = AppText) } },
     )
     if (addingSongs) com.music.spotui.ui.components.AddSongsScreen(p) { added -> addingSongs = false; if (added) vm.reload() }
-    if (albumMenu) com.music.spotui.ui.components.AlbumOptionsSheet(p.uri, p.name, known = p) { albumMenu = false }
+    if (albumMenu) com.music.spotui.ui.components.AlbumOptionsSheet(
+        albumUri = p.uri, name = p.name, known = p, onDismiss = { albumMenu = false },
+        onContinueWithZeek = if (p.type == "album" && p.complete) ({ com.music.spotui.zeek.ZeekContinuationController.generate(context, p) }) else null,
+        onClearZeekContinuation = if (p.type == "album") ({ com.music.spotui.zeek.ZeekContinuationController.clear(context, p.uri) }) else null,
+    )
     if (playlistMenu) com.music.spotui.ui.components.PlaylistOptionsSheet(
         page = p,
         onAddSongs = if (p.type == "playlist" && vm.editableContext.value && !p.isBlend) ({ addingSongs = true }) else null,
+        onContinueWithZeek = if (p.type == "playlist" && p.complete && !p.isBlend) ({ com.music.spotui.zeek.ZeekContinuationController.generate(context, p) }) else null,
+        onClearZeekContinuation = if (p.type == "playlist" && !p.isBlend) ({ com.music.spotui.zeek.ZeekContinuationController.clear(context, p.uri) }) else null,
+        onRearrangeWithZeek = if (p.type == "playlist" && p.complete && vm.editableContext.value && !p.isBlend) ({
+            com.music.spotui.zeek.ZeekContinuationController.rearrange(context, p, editable = true, onDone = { vm.reload() })
+        }) else null,
         onDismiss = { playlistMenu = false },
         onChanged = { vm.reload() },
         onEdited = { name, description -> vm.showDetails(name, description) },
@@ -1356,7 +1365,7 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                     Text(stringResource(R.string.local_added_section), color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(16.dp, 20.dp, 16.dp, 4.dp))
                 }
-                localItems(additions, p.name) { com.music.spotui.data.local.LocalPlaylists.removeFromSpotify(playlistId, it.key) }
+                localItems(additions, p.name, onRemove = { item -> com.music.spotui.data.local.LocalPlaylists.removeFromSpotify(playlistId, item.key) })
             }
         }
         // An album: Spotify's "More like this", albums close to its first song.

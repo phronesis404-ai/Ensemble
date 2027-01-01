@@ -246,72 +246,16 @@ private fun formatMinutes(min: Long) = if (min >= 60) "${min / 60} h ${min % 60}
  * The in-app recap: listens on this phone from Spotify, downloads and local files. Spotify's own
  * Wrapped only counts what Spotify streamed; this one counts everything, and stays on the phone.
  */
-@OptIn(ExperimentalGlideComposeApi::class)
 @Composable
 fun RecapScreen(navController: NavController) {
-    val periods = listOf(R.string.recap_month to 30L, R.string.recap_year to 365L, R.string.recap_all to 36_500L)
-    var period by remember { mutableStateOf(1) }
-    // Off the main thread: the history file grows with every listen, and reading
-    // and ranking it during composition janked the screen open.
-    val loaded by produceState<ListenHistory.Recap?>(null, period) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            ListenHistory.recap(System.currentTimeMillis() - periods[period].second * 86_400_000L)
-        }
-    }
-    val recap = loaded ?: ListenHistory.Recap(0, 0, emptyMap(), emptyList(), emptyList(), emptyList())
-    // Spotify's ranking of the account first (the official "Listening stats"), then this phone's counter.
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
+    val selection = rememberRecapSelection()
+    val snapshot = rememberRecapSnapshot(selection)
     Column(Modifier.fillMaxSize().background(Background).statusBarsPadding()) {
         ScreenHeader(stringResource(R.string.recap_title), navController)
         StatsTabs(tab) { tab = it }
-        if (tab == 0) SpotifyStatsTab(navController) else LazyColumn(contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace())) {
-            item {
-                Row(Modifier.padding(16.dp, 12.dp, 16.dp, 0.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    periods.forEachIndexed { i, (label, _) ->
-                        FilterChip(selected = i == period, onClick = { period = i }, label = { Text(stringResource(label)) },
-                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = AppAccent, selectedLabelColor = Color.Black,
-                                labelColor = AppText, containerColor = tone(0xFF2A2A2A)))
-                    }
-                }
-            }
-            item {
-                Column(Modifier.padding(16.dp, 20.dp)) {
-                    Text(stringResource(R.string.recap_minutes, recap.minutes), color = AppText, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-                    Text(stringResource(R.string.recap_listens, recap.listens), color = Subtle, fontSize = 14.sp)
-                    Spacer(Modifier.height(10.dp))
-                    val src = recap.bySource
-                    Text(stringResource(R.string.recap_sources,
-                        src[ListenHistory.Source.SPOTIFY] ?: 0, src[ListenHistory.Source.DOWNLOAD] ?: 0, src[ListenHistory.Source.LOCAL] ?: 0),
-                        color = Subtle, fontSize = 13.sp)
-                }
-            }
-            item { WeeklyMinutesChart() }
-            if (recap.listens == 0) item {
-                Text(stringResource(R.string.recap_empty), color = Subtle, fontSize = 14.sp, modifier = Modifier.padding(16.dp))
-            }
-            fun ranked(title: Int, list: List<ListenHistory.Ranked>) {
-                if (list.isEmpty()) return
-                item { SectionTitle(stringResource(title)) }
-                items(list.size) { i ->
-                    val r = list[i]
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(16.dp, 6.dp)) {
-                        Text("${i + 1}", color = Subtle, fontSize = 16.sp, modifier = Modifier.width(28.dp))
-                        GlideImage(model = r.cover, contentDescription = null, contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(4.dp)))
-                        Column(Modifier.padding(start = 12.dp).weight(1f)) {
-                            Text(r.name, color = AppText, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(listOf(r.subtitle, stringResource(R.string.recap_plays, r.count)).filter { it.isNotBlank() }.joinToString(" • "),
-                                color = Subtle, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            }
-            ranked(R.string.recap_top_tracks, recap.topTracks)
-            ranked(R.string.recap_top_artists, recap.topArtists)
-            ranked(R.string.recap_top_albums, recap.topAlbums)
-            item {
-                Text(stringResource(R.string.recap_private_note), color = Color(0xFF7A7A7A), fontSize = 12.sp, modifier = Modifier.padding(16.dp, 24.dp))
-            }
-        }
+        if (tab == 0) SpotifyStatsTab(navController) else LazyColumn(
+            contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace()),
+        ) { phoneRecapItems(navController, selection, snapshot) }
     }
 }

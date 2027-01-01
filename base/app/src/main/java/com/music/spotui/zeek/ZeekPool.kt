@@ -192,6 +192,9 @@ internal fun rankAndPickNextDjCandidate(
     discoveryBias: Double,
     spread: Double,
     random: Random?,
+    albumReference: app.myspoti.automix.DjAlbumReference? = null,
+    albumProgress: Double = modeProgress,
+    playlistReference: app.myspoti.automix.DjPlaylistReference? = null,
 ): app.myspoti.automix.DjRecommendation? {
     val ranked = app.myspoti.automix.DjSetPlanner.rankNext(
         current = current,
@@ -207,6 +210,9 @@ internal fun rankAndPickNextDjCandidate(
         allowHalfDouble = allowHalfDouble,
         customVibe = customVibe,
         discoveryBias = discoveryBias,
+        albumReference = albumReference,
+        albumProgress = albumProgress,
+        playlistReference = playlistReference,
     )
     return pickWeightedCandidate(ranked, scoreOf = { it.score }, spread = spread, random = random)
 }

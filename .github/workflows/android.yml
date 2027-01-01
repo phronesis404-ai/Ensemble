@@ -33,13 +33,16 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
+      - name: Version-code tests
+        run: python3 ../tools/test_version_code.py
+
       # Unit tests of every module that has them: the Android modules (app, host-android) run
       # testDebugUnitTest, the JVM modules (extensions, api-spotify, host-cdp) run test.
       # The live tests in host-cdp skip themselves without a browser to drive.
       - name: Unit tests
         run: |
           set +e
-          ./gradlew :app:testDebugUnitTest :zeek-voice:testDebugUnitTest :host-android:testDebugUnitTest :extensions:test :api-spotify:test :host-cdp:test > "$RUNNER_TEMP/zeek-tests.log" 2>&1
+          ./gradlew :automix:test :app:testDebugUnitTest :zeek-voice:testDebugUnitTest :host-android:testDebugUnitTest :extensions:test :api-spotify:test :host-cdp:test > "$RUNNER_TEMP/zeek-tests.log" 2>&1
           status=$?
           set -e
           if [ "$status" -ne 0 ]; then
@@ -51,6 +54,26 @@ jobs:
               safe=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
               echo "::error title=Gradle test tail::$safe"
             done
+            python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          reports = sorted(Path(".").glob("*/build/test-results/**/*.xml"))
+          print(f"::notice title=JUnit reports::{len(reports)} XML reports in app/build/test-results")
+          for report in reports:
+              try:
+                  root = ET.parse(report).getroot()
+              except (OSError, ET.ParseError):
+                  continue
+              failed_count = int(root.get("failures", "0")) + int(root.get("errors", "0"))
+              cases = [node for node in root.iter() if node.tag.rsplit("}", 1)[-1] == "testcase"]
+              failures = [node for node in root.iter() if node.tag.rsplit("}", 1)[-1] in ("failure", "error")]
+              if failed_count or failures:
+                  print(f"::notice title=JUnit failure report::{report} root={root.attrib} cases={len(cases)} elements={len(failures)}")
+              for failure in failures:
+                  raw = repr(failure.attrib) + " " + repr(failure.text)
+                  safe = raw[:1200].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                  print(f"::notice title=JUnit failure detail::{report.name}: {safe}")
+          PY
           fi
           exit "$status"
 
@@ -113,8 +136,9 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  # Beta tags are published by Release APK, which supports the repository's persistent-key fallback.
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-beta.')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -137,9 +161,11 @@ jobs:
 
       # Strict semver tags, so Obtainium and the app compare versions right: "v2.2.1-beta.1" (a beta
       # of the next version, above the last stable) or "v2.2.1". See tools/check_tag.py.
-      - name: Tag format
+      - name: Tag and version-code format
         working-directory: .
-        run: python3 tools/check_tag.py "$GITHUB_REF_NAME"
+        run: |
+          python3 tools/check_tag.py "$GITHUB_REF_NAME"
+          python3 tools/test_version_code.py
 
       # The release key rotates from the historical debug key through APK Signature Scheme v3.
       # All three files must stay together, otherwise installed builds cannot update.
@@ -174,14 +200,9 @@ jobs:
       - name: Release APK
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          IFS=. read -r MAJOR MINOR PATCH <<< "$VERSION"
-          if [[ "$VERSION" == *-* ]]; then
-            VERSION_CODE="$((1000 + GITHUB_RUN_NUMBER))"
-          else
-            VERSION_CODE="$((MAJOR * 100000 + MINOR * 1000 + PATCH))"
-          fi
+          VERSION_CODE="$(python3 ../tools/version_code.py "$VERSION")"
           # One build, every APK (ABI splits), same versionCode, named by :app:collectApks:
-          # Revera-<version>-ARMv8.apk, -ARMv7.apk, -universal.apk, -TV.apk (betas: Revera-Beta-...).
+          # Ensemble-<version>-ARMv8.apk, -ARMv7.apk, -universal.apk, -TV.apk (beta builds: Ensemble-Beta-...).
           # The app's update check picks this phone's one (UpdateChecker.apkAsset).
           ./gradlew assembleRelease :app:collectApks \
             -PappVersionName="$VERSION" \

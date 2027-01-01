@@ -611,6 +611,9 @@ object ZeekSetActions {
                                     externalDanceability = feats?.danceability,
                                     externalValence = feats?.valence,
                                     externalAcousticness = feats?.acousticness,
+                                    externalInstrumentalness = feats?.instrumentalness,
+                                    externalSpeechiness = feats?.speechiness,
+                                    externalLoudnessDb = feats?.loudness,
                                     externalFeaturesSource = feats?.source,
                                 ),
                             )
@@ -647,6 +650,9 @@ object ZeekSetActions {
                         externalDanceability = seedFeats?.danceability,
                         externalValence = seedFeats?.valence,
                         externalAcousticness = seedFeats?.acousticness,
+                        externalInstrumentalness = seedFeats?.instrumentalness,
+                        externalSpeechiness = seedFeats?.speechiness,
+                        externalLoudnessDb = seedFeats?.loudness,
                         externalFeaturesSource = seedFeats?.source,
                     )
                     repeat(ZeekSetStore.MAX_SET_SIZE) { index ->
@@ -669,6 +675,8 @@ object ZeekSetActions {
                             discoveryBias = discoveryBias,
                             spread = spread,
                             random = rng,
+                            albumReference = ZeekAlbumReference.plannerReference(),
+                            albumProgress = progress,
                         ) ?: return@repeat
                         val chosen = remaining.firstOrNull { it.third.id == pick.track.id } ?: return@repeat
                         selected += chosen.second

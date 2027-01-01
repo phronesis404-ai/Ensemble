@@ -183,6 +183,8 @@ fun ZeekScreen(navController: NavController) {
     var showVibePicker by remember { mutableStateOf(false) }
     var showTempoDialog by remember { mutableStateOf(false) }
     var showVoiceDialog by remember { mutableStateOf(false) }
+    var showAlbumReference by remember { mutableStateOf(false) }
+    val albumReference = ZeekAlbumReference.current
     var showCustomVibeBuilder by remember { mutableStateOf(false) }
     var editingCustomVibe by remember { mutableStateOf<DjVibeSpec?>(null) }
     var showTasteManager by remember { mutableStateOf(false) }
@@ -244,6 +246,14 @@ fun ZeekScreen(navController: NavController) {
         ZeekVoiceStudioSheet(
             currentTrackTitle = current.title,
             onDismiss = { showVoiceDialog = false },
+        )
+    }
+
+    if (showAlbumReference) {
+        ZeekAlbumReferenceDialog(
+            onDismiss = { showAlbumReference = false },
+            onSaved = { showAlbumReference = false; vm.refresh(mixItUp = false, requeueInContext = context.takeIf { ZeekSetStore.active.value }, statusText = "Sequencing from album reference…") },
+            onClear = { ZeekAlbumReference.clear(context); vm.refresh(mixItUp = false, requeueInContext = context.takeIf { ZeekSetStore.active.value }) },
         )
     }
 
@@ -741,6 +751,7 @@ fun ZeekScreen(navController: NavController) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         ZeekMiniPill("Vibe · $activeVibeLabel", Icons.Rounded.Equalizer) { showVibePicker = true }
+                        ZeekMiniPill(albumReference?.let { "Album · ${it.title}" } ?: "Album reference", null) { showAlbumReference = true }
                         ZeekMiniPill("More familiar", null) { vm.steerDiscovery(-0.25, context) }
                         ZeekMiniPill("More obscure", null) { vm.steerDiscovery(0.25, context) }
                         ZeekMiniPill("Reset curve", null) { vm.resetCurve(context) }

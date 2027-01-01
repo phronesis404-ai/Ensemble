@@ -1,7 +1,9 @@
 package com.music.spotui.ui.immersive.pages
 
 import com.music.spotui.ui.immersive.sheets.ImmersiveAlertDialog
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -39,6 +41,7 @@ import com.music.spotui.data.local.LibraryOrder
 import com.music.spotui.data.local.LocalPlaylists
 import com.music.spotui.di.Graph
 import com.music.spotui.di.LocalPlayer
+import com.music.spotui.di.MixedPlaylistQueue
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.ui.immersive.Immersive
 import com.music.spotui.ui.immersive.components.ImmersiveListRow
@@ -204,11 +207,12 @@ fun ImmersiveLocalPlaylistScreen(navController: NavController, id: String) {
     ) { renaming = false; LocalPlaylists.rename(id, it) }
 
     val np by SongPlayer.nowPlaying
-    val playingHere = LocalPlayer.active.value && LocalPlayer.contextName == playlist.name
-    val tracks = playlist.items.map { it.toTrack() }
+    val playingHere = if (playlist.isMonthlyMix) MixedPlaylistQueue.active && np.contextUri == "ensemble:monthly-mix:${playlist.generatedMonth}"
+        else LocalPlayer.active.value && LocalPlayer.contextName == playlist.name
+    val tracks = if (playlist.isMonthlyMix) emptyList() else playlist.items.map { it.toTrack() }
     ImmersivePage(
         title = playlist.name,
-        subtitle = stringResource(R.string.local_playlist_subtitle) + " • " +
+        subtitle = (if (playlist.isMonthlyMix) "Ensemble Monthly Mix · ${playlist.generatedMonth}" else stringResource(R.string.local_playlist_subtitle)) + " • " +
             pluralStringResource(R.plurals.add_to_playlist_subtitle_songs_count, playlist.items.size, playlist.items.size.toString()),
         onBack = { navController.navigateUp() },
         actions = {
@@ -229,33 +233,53 @@ fun ImmersiveLocalPlaylistScreen(navController: NavController, id: String) {
                             SongPlayer.play()
                         }
                         else -> {
-                            SongPlayer.stopAutoModes()
-                            LocalPlayer.play(tracks, 0, context = playlist.name, continues = true)
+                            if (playlist.isMonthlyMix) com.music.spotui.data.local.EnsemblePlaylistPlayback.play(playlist)
+                            else {
+                                SongPlayer.stopAutoModes()
+                                LocalPlayer.play(tracks, 0, context = playlist.name, continues = true)
+                            }
                         }
                     }
                 },
                 onShuffle = {
-                    SongPlayer.stopAutoModes()
-                    LocalPlayer.play(tracks, tracks.indices.random(), shuffle = true, context = playlist.name, continues = true)
+                    if (playlist.isMonthlyMix) com.music.spotui.data.local.EnsemblePlaylistPlayback.play(
+                        playlist, index = playlist.items.indices.random(), shuffle = true,
+                    ) else {
+                        SongPlayer.stopAutoModes()
+                        LocalPlayer.play(tracks, tracks.indices.random(), shuffle = true, context = playlist.name, continues = true)
+                    }
                 },
                 modifier = Modifier.padding(bottom = 8.dp),
             )
         }
         itemsIndexed(playlist.items, key = { _, item -> item.key }) { index, item ->
-            val current = LocalPlayer.active.value && np.uri == "local:${tracks[index].id}"
+            val itemSong = if (playlist.isMonthlyMix) item.toSongModel() else null
+            val current = if (playlist.isMonthlyMix) itemSong?.let { np.uri == it.url } == true
+                else LocalPlayer.active.value && np.uri == "local:${tracks[index].id}"
             Column(Modifier.animateItem()) {
                 ImmersiveSwipeToRemove(item.key, onRemove = { LocalPlaylists.remove(id, item.key) }) {
-                    ImmersiveListRow(
-                        title = item.title,
-                        subtitle = item.artist.ifBlank { null },
-                        imageUrl = item.artUri,
-                        round = false,
-                        playing = current && SongPlayer.isPlaying(),
-                        onClick = {
-                            SongPlayer.stopAutoModes()
-                            LocalPlayer.play(tracks, index, context = playlist.name, continues = true)
-                        },
-                    )
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            ImmersiveListRow(
+                                title = item.title,
+                                subtitle = item.artist.ifBlank { null },
+                                imageUrl = item.artUri,
+                                round = false,
+                                playing = current && SongPlayer.isPlaying(),
+                                onClick = {
+                                    if (playlist.isMonthlyMix) com.music.spotui.data.local.EnsemblePlaylistPlayback.play(playlist, index)
+                                    else {
+                                        SongPlayer.stopAutoModes()
+                                        LocalPlayer.play(tracks, index, context = playlist.name, continues = true)
+                                    }
+                                },
+                            )
+                        }
+                        if (playlist.isMonthlyMix) Column {
+                            TextButton(enabled = index > 0, onClick = { LocalPlaylists.reorder(id, item.key, index - 1) }) { Text("↑") }
+                            TextButton(enabled = index < playlist.items.lastIndex, onClick = { LocalPlaylists.reorder(id, item.key, index + 1) }) { Text("↓") }
+                        }
+                    }
                 }
             }
         }

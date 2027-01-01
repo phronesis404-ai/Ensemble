@@ -15,6 +15,7 @@ class ZeekCommentaryPolicy(
     private val recentTemplateIds = ArrayDeque<String>(recentHistorySize)
     private var lastSpokeAtMs: Long = 0L
     private var lastSessionStartAtMs: Long = 0L
+    private var lastSessionId: String = ""
     private var tracksSinceLastIntro: Int = 0
     private var seedCounter: Int = 0
 
@@ -45,7 +46,10 @@ class ZeekCommentaryPolicy(
         ) return null
 
         if (isSessionStart) {
-            if (lastSessionStartAtMs > 0L && (context.nowMs - lastSessionStartAtMs) < sessionStartCooldownMs) {
+            if (context.sessionId.isNotBlank()) {
+                if (context.sessionId == lastSessionId) return null
+            } else if (lastSessionStartAtMs > 0L && (context.nowMs - lastSessionStartAtMs) < sessionStartCooldownMs) {
+                // Backward-compatible guard for non-DJ callers that cannot provide a session id.
                 return null
             }
         }
@@ -69,6 +73,7 @@ class ZeekCommentaryPolicy(
         lastSpokeAtMs = context.nowMs
         if (isSessionStart) {
             lastSessionStartAtMs = context.nowMs
+            if (context.sessionId.isNotBlank()) lastSessionId = context.sessionId
             tracksSinceLastIntro = 0
         } else if (context.trigger == CommentaryTrigger.TRACK_START ||
             context.trigger == CommentaryTrigger.STYLE_SHIFT ||
@@ -88,42 +93,47 @@ class ZeekCommentaryPolicy(
         recentTemplateIds.clear()
         lastSpokeAtMs = 0L
         lastSessionStartAtMs = 0L
+        lastSessionId = ""
         tracksSinceLastIntro = 0
     }
 
     private fun pickLine(ctx: CommentaryContext, style: VoiceStyle): Pair<String, String>? {
         val title = cleanTrackTitle(ctx.trackTitle)
         val artist = cleanArtist(ctx.artistName)
+        val album = ctx.albumName.trim().take(64)
+        val source = ctx.playbackSource.trim().take(64)
         val vibe = ctx.vibeName.ifBlank { "this vibe" }
         val prevVibe = ctx.previousVibeName
         val bpm = ctx.bpm
         val prevBpm = ctx.previousBpm
+        val localHour = java.time.Instant.ofEpochMilli(ctx.nowMs).atZone(java.time.ZoneId.systemDefault()).hour
+        val greeting = greetingForHour(localHour)
 
         val candidates: List<Pair<String, String>> = when (ctx.trigger) {
             CommentaryTrigger.SESSION_START -> when (style) {
                 VoiceStyle.NEUTRAL -> buildList {
                     if (title.isNotBlank()) {
-                        add("n_sess_0" to "Starting a $vibe set from $title.")
-                        add("n_sess_1" to "Building the queue around $title, staying in $vibe.")
+                        add("n_sess_0" to "$greeting Starting a $vibe set from $title.")
+                        add("n_sess_1" to "$greeting Building the queue around $title, staying in $vibe.")
                     }
-                    add("n_sess_2" to "Zeek is on. Keeping the mix set to $vibe.")
-                    add("n_sess_3" to "Queueing up a $vibe session for you.")
+                    add("n_sess_2" to "$greeting Zeek is on. Keeping the mix set to $vibe.")
+                    add("n_sess_3" to "$greeting Queueing up a $vibe session for you.")
                 }
                 VoiceStyle.ENERGETIC -> buildList {
                     if (title.isNotBlank()) {
-                        add("e_sess_0" to "Alright, we're live in $vibe, starting off with $title!")
-                        add("e_sess_1" to "Let's get this $vibe run moving from $title!")
+                        add("e_sess_0" to "$greeting We're live in $vibe, starting with $title!")
+                        add("e_sess_1" to "$greeting Let's get this $vibe run moving from $title!")
                     }
-                    add("e_sess_2" to "Zeek is on deck — jumping straight into $vibe!")
-                    add("e_sess_3" to "Dialed into $vibe. Let's keep the momentum up!")
+                    add("e_sess_2" to "$greeting Zeek is on deck, jumping straight into $vibe!")
+                    add("e_sess_3" to "$greeting Dialed into $vibe. Let's keep the momentum up!")
                 }
                 VoiceStyle.BALANCED -> buildList {
                     if (title.isNotBlank()) {
-                        add("b_sess_0" to "Hey, I've got the queue. Building a $vibe set from $title.")
-                        add("b_sess_1" to "Taking it from $title — easing right into $vibe.")
+                        add("b_sess_0" to "$greeting I've got the queue. Building a $vibe set from $title.")
+                        add("b_sess_1" to "$greeting Taking it from $title, easing right into $vibe.")
                     }
-                    add("b_sess_2" to "I've got it from here. Setting things up for $vibe.")
-                    add("b_sess_3" to "Queue's lined up for $vibe. Let's settle in.")
+                    add("b_sess_2" to "$greeting I've got it from here. Setting things up for $vibe.")
+                    add("b_sess_3" to "$greeting Queue's lined up for $vibe. Let's settle in.")
                 }
             }
             CommentaryTrigger.TEST_PREVIEW -> when (style) {
@@ -280,8 +290,40 @@ class ZeekCommentaryPolicy(
                 }
             }
         }
-        if (candidates.isEmpty()) return null
-        val fresh = candidates.filterNot { it.first in recentTemplateIds }.ifEmpty { candidates }
+        val richerCandidates = when {
+            ctx.trigger == CommentaryTrigger.SESSION_START && title.isNotBlank() -> buildList {
+                if (artist.isNotBlank()) {
+                    if (album.isNotBlank() && source.isNotBlank()) {
+                        add("session_track_album_source" to "$greeting Starting with $title by $artist from the album $album, with picks coming from $source.")
+                    }
+                    if (album.isNotBlank()) {
+                        add("session_track_album" to "$greeting Starting with $title by $artist, from the album $album.")
+                    }
+                    if (source.isNotBlank()) {
+                        add("session_track_source" to "$greeting Starting with $title by $artist, queued from $source.")
+                    }
+                } else if (source.isNotBlank()) {
+                    add("session_title_source" to "$greeting Starting with $title, queued from $source.")
+                }
+                addAll(candidates)
+            }
+            ctx.trigger in setOf(CommentaryTrigger.TRACK_START, CommentaryTrigger.STYLE_SHIFT, CommentaryTrigger.VIBE_SHIFT) &&
+                title.isNotBlank() && artist.isNotBlank() -> buildList {
+                if (album.isNotBlank()) {
+                    add("track_album" to "Coming up, $title by $artist, from the album $album.")
+                }
+                if (source.isNotBlank()) {
+                    add("track_source" to "Up next from $source: $title by $artist.")
+                }
+                if (album.isNotBlank() && source.isNotBlank() && vibe.isNotBlank()) {
+                    add("track_album_source" to "Coming up, $title by $artist, from the album $album. Staying with the $source and keeping the $vibe feel.")
+                }
+                addAll(candidates)
+            }
+            else -> candidates
+        }
+        if (richerCandidates.isEmpty()) return null
+        val fresh = richerCandidates.filterNot { it.first in recentTemplateIds }.ifEmpty { richerCandidates }
         val index = Math.floorMod(seedCounter++, fresh.size)
         return fresh[index]
     }
@@ -294,6 +336,13 @@ class ZeekCommentaryPolicy(
     companion object {
         const val MIN_SONGS_BETWEEN_SPEECH = 3
         const val MAX_SONGS_BETWEEN_SPEECH = 10
+        internal fun greetingForHour(hour: Int): String = when (hour.coerceIn(0, 23)) {
+            in 5..11 -> "Good morning!"
+            in 12..16 -> "Good afternoon!"
+            in 17..21 -> "Good evening!"
+            else -> "Hope you're having a good night!"
+        }
+
         private const val MAX_CHARS = 210
         private val clutterRegex = Regex("""\s*[\(\[][^\)\]]*(remaster|deluxe|bonus|radio edit|explicit|clean|version|feat\.?|ft\.?)[^\)\]]*[\)\]]""", RegexOption.IGNORE_CASE)
         private val featRegex = Regex("""\b(feat\.?|ft\.?)\s+""", RegexOption.IGNORE_CASE)

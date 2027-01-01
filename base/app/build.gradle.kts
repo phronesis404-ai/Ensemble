@@ -42,11 +42,9 @@ android {
     namespace = "app.myspoti.engine"
     compileSdk = 37
 
-    // Two channels that install side by side: betas ("2.0.0-beta.3") stay "app.orpheon.beta",
-    // signed with the first key, as "Orpheon Beta"; releases are "app.orpheon",
-    // signed with their own key, as "Orpheon". (Provisional ids: the rename from Myspoti.)
-    // Local builds (no version given) are on the beta side, like the phone test builds.
-    val version = (findProperty("appVersionName") as String?) ?: "1.0.14"
+    // CI tags supply a release version. An unparameterized local build deliberately matches
+    // the first beta being prepared, and remains on the beta/dev signing path.
+    val version = (findProperty("appVersionName") as String?) ?: "1.2.8-beta.1"
     // "-beta" / "-nightly" as in UpdateChecker.isBeta: one predicate for channel, label and log stripping.
     val beta = findProperty("appVersionName") == null || version.contains("-beta") || version.contains("-nightly")
     defaultConfig {
@@ -56,8 +54,8 @@ android {
         manifestPlaceholders["cliEnabled"] = beta.toString()
         minSdk = 29
         targetSdk = 36
-        // CI release builds pass the tag's version (-PappVersionName / -PappVersionCode).
-        versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 100014
+        // CI release builds pass the tag's versionCode; the local default matches 1.2.8-beta.1.
+        versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 106250001
         versionName = version
         buildConfigField("String", "UPDATE_BASE_URL", "\"${if (automixLab) "" else "https://api.github.com/repos/$updateRepo"}\"")
         buildConfigField("String", "PROJECT_URL", "\"$projectUrl\"")
@@ -262,14 +260,13 @@ dependencies {
 }
 /**
  * `./gradlew :app:collectApks` after assembleRelease: the APKs under clear names in
- * build/release-apks/: Orpheon-2.4.0-ARMv8.apk (64-bit phones, almost all of them),
- * Orpheon-2.4.0-ARMv7.apk (32-bit), Orpheon-2.4.0-universal.apk (both) and Orpheon-2.4.0-TV.apk
- * (Android TV: the universal APK, since many TVs run 32-bit apps on a 64-bit chip). Betas are
- * Orpheon-Beta-..., the optimised dev builds Orpheon-dev-...
+ * build/release-apks/: Ensemble-1.2.8-ARMv8.apk, -ARMv7.apk, -universal.apk and -TV.apk.
+ * Beta and nightly versions include their channel in the version name; local dev builds
+ * use the Ensemble-dev prefix.
  */
 tasks.register("collectApks") {
     mustRunAfter("assembleRelease")
-    val version = (findProperty("appVersionName") as String?) ?: "1.0.14"
+    val version = (findProperty("appVersionName") as String?) ?: "1.2.8-beta.1"
     val nightly = version.contains("-nightly")
     val beta = version.contains("-beta")
     val app = when { findProperty("overDev") != null -> "$APK_NAME-dev"; nightly -> "$APK_NAME-Nightly"; beta -> "$APK_NAME-Beta"; else -> APK_NAME }

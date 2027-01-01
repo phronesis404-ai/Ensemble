@@ -726,6 +726,12 @@ object LocalPlayer {
     private fun mixTick(p: ExoPlayer): Boolean = mixStep(p).also { updateCue() }
 
     private fun mixStep(p: ExoPlayer): Boolean {
+        // A prepared deck belongs to the exact main-player instance that created it. Reusing it
+        // after the local player was rebuilt (stop/source handoff/session replacement) can mix a
+        // valid-looking queue index against stale player positions and leave the queue out of sync.
+        mix?.takeIf { it.state < MixState.MIXING && it.a !== p }?.let {
+            cancelMix("main player instance changed", again = true)
+        }
         val m = mix
         if (m != null && m.state >= MixState.MIXING) return mixing(m)
         if (!p.isPlaying) return false
@@ -1208,9 +1214,11 @@ object LocalPlayer {
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun takeOver(run: MixRun, a: ExoPlayer) {
         val d = run.deck
+        if (mix !== run) return
+        if (run.a !== a || exo !== a) return cancelMix("main player instance changed", again = true)
         if (!d.isPlaying || d.playbackState != Player.STATE_READY) return
-        if (run.toIndex !in 0 until a.mediaItemCount) return cancelMix("the queue moved")
-        if (a.getMediaItemAt(run.toIndex).mediaId != run.toId) return cancelMix("the queue moved")
+        val liveQueueIds = (0 until a.mediaItemCount).map { a.getMediaItemAt(it).mediaId }
+        if (!MixPreparation.targetStillNext(liveQueueIds, run.toIndex, a.nextMediaItemIndex, run.toId)) return cancelMix("the queue moved")
         val err = run.errors.lastOrNull() ?: 0.0
         val items = (0 until a.mediaItemCount).map(a::getMediaItemAt)
         if (run.toIndex > 0) d.addMediaItems(0, items.subList(0, run.toIndex))

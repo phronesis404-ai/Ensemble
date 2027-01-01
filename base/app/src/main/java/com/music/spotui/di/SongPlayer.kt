@@ -47,6 +47,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object SongPlayer {
     private const val SPOTIFY_TRACK_PREFIX = "spotify:track:"
+    private val SPOTIFY_ID = Regex("[A-Za-z0-9]{22}")
     private const val PENDING_MS = 6000L
     /** The longest a song is shown loading while the extensions are asked (they answer sooner). */
     private const val ROUTE_HOLD_MS = 40_000L
@@ -261,6 +262,7 @@ object SongPlayer {
     /** Wires the API's flows into the UI's now-playing state. Call once, on the main thread. */
     fun attachEngine(state: CurrentSongState) {
         boundState = state
+        restoreInterruptedVoiceDuck()
         app.myspoti.host.android.PhoneCall.listener = ::phoneCall
         if (app.myspoti.host.android.PhoneCall.busy) refreshCallPolicy()
         com.music.spotui.data.api.LyricsApi.extraSources =
@@ -3484,7 +3486,7 @@ object SongPlayer {
                     val target = _activeDevice.value?.id
                     val sent = target != null && runCatching { MyspotiRuntime.spotify.devices.setVolume(target, v / 100.0) }
                         .onFailure { Log.w(TAG, "device volume failed: ${it.message}") }.getOrDefault(false)
-                    if (!sent) api.player.setVolume(v / 100.0)
+                    if (!sent) webVoiceDuckSerial.withLock { api.player.setVolume(v / 100.0) }
                 }.onFailure { Log.w(TAG, "volume failed: ${it.message}") }
             }
         }
@@ -3492,7 +3494,8 @@ object SongPlayer {
 
     /** Set the volume of the device that plays (volume keys, system slider, the player's volume bar). */
     fun setRemoteVolume(volume: Int) {
-        synchronized(webVoiceDuckLock) { webVoiceDuckSaved = null }
+        webVoiceDuckState.invalidate()
+        clearPersistedVoiceRestore()
         _remoteVolume.intValue = volume.coerceIn(0, 100)
         remoteVolumeOf = _activeDevice.value?.id
         volumeHoldUntil = SystemClock.elapsedRealtime() + 1500
@@ -3501,15 +3504,53 @@ object SongPlayer {
         // would not go out through [volumeToSend], so it is sent here.
         if (com.music.spotui.connect.RemoteAdMute.userSetVolume()) {
             val v = remoteVolume
-            scope.launch { runCatching { api.player.setVolume(v / 100.0) } }
+            scope.launch { runCatching { webVoiceDuckSerial.withLock { api.player.setVolume(v / 100.0) } } }
         }
         volumeToSend.value = remoteVolume
         PlaybackService.setPlaybackDevice(_activeDevice.value != null, remoteVolume)
     }
 
-    @Volatile private var webVoiceDuckSaved: Double? = null
-    @Volatile private var webVoiceDuckJob: kotlinx.coroutines.Job? = null
-    private val webVoiceDuckLock = Any()
+    private val webVoiceDuckState = RemoteVolumeRestoreState()
+    /** Serializes remote set-volume calls so a late duck request cannot land after restoration. */
+    private val webVoiceDuckSerial = kotlinx.coroutines.sync.Mutex()
+    private const val VOICE_RESTORE_PREF = "zeek_voice_restore_volume_v1"
+
+    private fun restoreInterruptedVoiceDuck() {
+        scope.launch {
+            webVoiceDuckSerial.withLock {
+                val prefs = Graph.app.getSharedPreferences("myspoti_prefs", Context.MODE_PRIVATE)
+                val saved = prefs.getFloat(VOICE_RESTORE_PREF, Float.NaN).toDouble()
+                if (!saved.isFinite() || saved !in 0.0..1.0) return@withLock
+                val restored = runCatching { api.player.setVolume(saved) }.isSuccess
+                if (restored) prefs.edit().remove(VOICE_RESTORE_PREF).apply()
+            }
+        }
+    }
+
+    private fun persistVoiceVolumeForRestore(volume: Double) {
+        if (volume.isFinite() && volume in 0.0..1.0) {
+            Graph.app.getSharedPreferences("myspoti_prefs", Context.MODE_PRIVATE).edit()
+                .putFloat(VOICE_RESTORE_PREF, volume.toFloat()).apply()
+        }
+    }
+
+    private fun clearPersistedVoiceRestore() {
+        Graph.app.getSharedPreferences("myspoti_prefs", Context.MODE_PRIVATE).edit().remove(VOICE_RESTORE_PREF).apply()
+    }
+
+    private suspend fun restoreRemoteVoiceVolume(token: RemoteVolumeRestoreState.Token, volume: Double) {
+        repeat(3) { attempt ->
+            if (!webVoiceDuckState.isCurrent(token)) return
+            if (runCatching { api.player.setVolume(volume) }.isSuccess) {
+                if (webVoiceDuckState.isCurrent(token)) {
+                    clearPersistedVoiceRestore()
+                    webVoiceDuckState.finishRestore(token)
+                }
+                return
+            }
+            if (attempt < 2) kotlinx.coroutines.delay(250L * (attempt + 1))
+        }
+    }
 
     /**
      * Ducks whichever local music output is active while Zeek speaks — [LocalPlayer] directly,
@@ -3523,40 +3564,31 @@ object SongPlayer {
             if (LocalPlayer.active.value || _activeDevice.value != null ||
                 com.music.spotui.cast.CastPlayback.active || adState.value || !isPlaying()
             ) return
-            val shouldStart = synchronized(webVoiceDuckLock) {
-                if (webVoiceDuckSaved != null) false else {
-                    webVoiceDuckSaved = -1.0
-                    true
+            val token = webVoiceDuckState.begin() ?: return
+            scope.launch {
+                webVoiceDuckSerial.withLock {
+                    val previous = webVoiceDuckState.savedVolume(token)
+                    val live = previous ?: runCatching { api.player.volume() }.getOrNull()
+                        ?.takeIf { it in 0.0..1.0 }
+                        ?: (remoteVolume.coerceIn(0, 100) / 100.0)
+                    val shouldApply = webVoiceDuckState.capture(token, live) && live > 0.06 && !adState.value
+                    if (shouldApply && webVoiceDuckState.isCurrent(token)) {
+                        val baseline = webVoiceDuckState.savedVolume(token) ?: live
+                        persistVoiceVolumeForRestore(baseline)
+                        val target = (baseline * app.ensemble.zeekvoice.VoiceAudioOutput.DUCK_LEVEL).coerceIn(0.05, 1.0)
+                        runCatching { api.player.setVolume(target) }
+                    }
+                    // Stop/overlap may request restoration while the volume read or duck write is
+                    // pending. The state token keeps the exact original value until this serialized
+                    // block has finished, then restores it rather than assuming unity.
+                    webVoiceDuckState.restoreVolume(token)?.let { restore -> restoreRemoteVoiceVolume(token, restore) }
                 }
-            }
-            if (!shouldStart) return
-            webVoiceDuckJob?.cancel()
-            webVoiceDuckJob = scope.launch {
-                val live = runCatching { api.player.volume() }.getOrNull()
-                    ?.takeIf { it in 0.0..1.0 }
-                    ?: (remoteVolume.coerceIn(0, 100) / 100.0)
-                val target = (live * app.ensemble.zeekvoice.VoiceAudioOutput.DUCK_LEVEL).coerceIn(0.05, 1.0)
-                val shouldApply = synchronized(webVoiceDuckLock) {
-                    if (webVoiceDuckSaved == -1.0) {
-                        if (live > 0.06 && !adState.value) {
-                            webVoiceDuckSaved = live
-                            true
-                        } else {
-                            webVoiceDuckSaved = null
-                            false
-                        }
-                    } else false
-                }
-                if (shouldApply) runCatching { api.player.setVolume(target) }
             }
         } else {
-            val saved = synchronized(webVoiceDuckLock) {
-                webVoiceDuckSaved.also { webVoiceDuckSaved = null }
-            } ?: return
-            webVoiceDuckJob?.cancel()
-            if (saved > 0.0 && !adState.value) {
-                webVoiceDuckJob = scope.launch(kotlinx.coroutines.NonCancellable) {
-                    runCatching { api.player.setVolume(saved) }
+            val token = webVoiceDuckState.requestRestore() ?: return
+            scope.launch {
+                webVoiceDuckSerial.withLock {
+                    webVoiceDuckState.restoreVolume(token)?.let { restore -> restoreRemoteVoiceVolume(token, restore) }
                 }
             }
         }
@@ -3812,57 +3844,96 @@ object SongPlayer {
      * out then, as a Spotify local file nothing matched and a greyed song are. The two queues
      * are separate, so a mixed list is split between them, each part in order.
      */
-    fun queueSongs(songs: List<SongsModel>, next: Boolean, replaceExisting: Boolean = false, forceSpotify: Boolean = false, done: (Int) -> Unit) {
+    fun queueSongs(
+        songs: List<SongsModel>,
+        next: Boolean,
+        replaceExisting: Boolean = false,
+        forceSpotify: Boolean = false,
+        excludeTrackIds: Set<String> = emptySet(),
+        onQueuedTrackIds: ((List<String>) -> Unit)? = null,
+        done: (Int) -> Unit,
+    ) {
         Haptics.confirm()
         scope.launch {
+            val actuallyAddedIds = linkedSetOf<String>()
             val local = !forceSpotify && LocalPlayer.active.value
-            val rows = songs.filter { it.playable && !it.isUnmatchedLocal }
+            val guardedIds = if (excludeTrackIds.isNotEmpty() && !replaceExisting) {
+                val liveIds = withContext(Dispatchers.Main.immediate) {
+                    (_queue.value.queued + _queue.value.nextUp).mapNotNullTo(linkedSetOf()) {
+                        it.song.spotifyTrackId.takeIf { id -> id.matches(SPOTIFY_ID) }
+                    }
+                }
+                excludeTrackIds + liveIds
+            } else emptySet()
+            val rows = songs.filter { it.playable && !it.isUnmatchedLocal && it.spotifyTrackId !in guardedIds }
             val files = if (local && rows.any { it.isDeviceFile })
                 runCatching { com.music.spotui.data.local.LocalMusic.tracks(Graph.app) }.getOrDefault(emptyList()).associateBy { com.music.spotui.data.local.LocalFileMatch.key(it) }
             else emptyMap()
-            val toLocal = ArrayList<com.music.spotui.data.local.LocalTrack>()
+            val toLocal = ArrayList<Pair<com.music.spotui.data.local.LocalTrack, String>>()
             val toSpotify = ArrayList<String>()
             for (s in rows) {
                 val uri = when {
-                    s.isDeviceFile -> { if (local) files[s.url]?.let { toLocal += it }; continue }
+                    s.isDeviceFile -> { if (local) files[s.url]?.let { toLocal.add(it to s.spotifyTrackId) }; continue }
                     s.url.startsWith("episode:") || s.url.startsWith("chapter:") -> "spotify:${s.url}"
                     s.spotifyTrackId.isNotBlank() -> SPOTIFY_TRACK_PREFIX + s.spotifyTrackId
                     else -> continue
                 }
                 val own = if (local && !s.url.startsWith("episode:") && !s.url.startsWith("chapter:")) com.music.spotui.extensions.ExtensionAudio.queueTrack(s) else null
-                if (own != null) toLocal += own else toSpotify += uri
+                if (own != null) toLocal.add(own to s.spotifyTrackId) else toSpotify += uri
             }
             if (replaceExisting && local && (toLocal.isNotEmpty() || toSpotify.isNotEmpty())) {
                 withContext(Dispatchers.Main) { LocalPlayer.clearQueued() }
             }
             val spotifyAdded = if (toSpotify.isNotEmpty()) {
-                val batches = toSpotify.chunked(QUEUE_BATCH)
-                // Keep replacement clear + insert under the same queue lock, and wait for this
-                // operation before reporting completion. DJ Mode relies on the old queue being
-                // gone before its selected set is considered queued.
+                // Keep replacement clear + insert under the same queue lock, and re-check the live
+                // queue there so a manual add during collection analysis cannot create a duplicate.
                 queueLock.withLock {
-                    var before: app.myspoti.api.Queue? = null
-                    SpotifyQueueReplace.apply(
-                        batches = batches,
-                        next = next,
-                        replaceExisting = replaceExisting,
-                        clearQueue = { api.player.clearQueue() },
-                        addToQueue = { batch -> api.player.addToQueue(batch) },
-                        playNext = { batch ->
-                            before = api.player.queue.value
-                            api.player.playNext(batch)
-                        },
-                        awaitQueueChange = { awaitQueue { it !== before } },
-                        onClearFailed = { Log.w(TAG, "queue clear failed: ${it.message}") },
-                        onEditFailed = { Log.w(TAG, "queue edit failed: ${it.message}") },
-                    )
+                    val remoteQueuedIds = if (guardedIds.isNotEmpty()) {
+                        api.player.queue.value?.let { it.queued + it.nextUp }.orEmpty()
+                            .mapNotNullTo(linkedSetOf()) { trackIdOf(it.uri).takeIf(String::isNotBlank) }
+                    } else emptySet()
+                    val safeUris = toSpotify.filterNot { uri -> trackIdOf(uri) in (guardedIds + remoteQueuedIds) }
+                    if (safeUris.isEmpty()) 0 else {
+                        val batches = safeUris.chunked(QUEUE_BATCH)
+                        var before: app.myspoti.api.Queue? = null
+                        val added = SpotifyQueueReplace.apply(
+                            batches = batches,
+                            next = next,
+                            replaceExisting = replaceExisting,
+                            clearQueue = { api.player.clearQueue() },
+                            addToQueue = { batch -> api.player.addToQueue(batch) },
+                            playNext = { batch ->
+                                before = api.player.queue.value
+                                api.player.playNext(batch)
+                            },
+                            awaitQueueChange = { awaitQueue { it !== before } },
+                            onClearFailed = { Log.w(TAG, "queue clear failed: ${it.message}") },
+                            onEditFailed = { Log.w(TAG, "queue edit failed: ${it.message}") },
+                        )
+                        actuallyAddedIds += safeUris.take(added).map(::trackIdOf).filter(String::isNotBlank)
+                        added
+                    }
                 }
             } else {
                 0
             }
-            val localAdded = if (toLocal.isNotEmpty()) withContext(Dispatchers.Main) { LocalPlayer.enqueueAll(toLocal, next) } else 0
+            val localAdded = if (toLocal.isNotEmpty()) withContext(Dispatchers.Main.immediate) {
+                val liveLocalIds = if (guardedIds.isNotEmpty()) {
+                    (_queue.value.queued + _queue.value.nextUp).filter { it.provider == LOCAL }
+                        .mapNotNullTo(linkedSetOf()) { it.song.spotifyTrackId.takeIf(String::isNotBlank) }
+                } else emptySet()
+                val safeLocal = toLocal.filterNot { (_, id) -> id in (guardedIds + liveLocalIds) }
+                if (safeLocal.isEmpty()) 0 else {
+                    val added = LocalPlayer.enqueueAll(safeLocal.map { it.first }, next)
+                    actuallyAddedIds += safeLocal.take(added).map { it.second }.filter(String::isNotBlank)
+                    added
+                }
+            } else 0
             val count = localAdded + spotifyAdded
-            withContext(Dispatchers.Main) { done(count) }
+            withContext(Dispatchers.Main) {
+                onQueuedTrackIds?.invoke(actuallyAddedIds.toList())
+                done(count)
+            }
         }
     }
 
@@ -3972,6 +4043,30 @@ object SongPlayer {
         }
         pendingQueueHandoff = job
         job.invokeOnCompletion { if (pendingQueueHandoff === job) pendingQueueHandoff = null }
+    }
+
+    /**
+     * Removes only matching queued rows (never the playback context's next-up rows). Used when
+     * clearing a generated continuation; IDs are excluded from the source collection before insert.
+     */
+    suspend fun removeQueuedTracks(trackIds: Set<String>) {
+        if (trackIds.isEmpty()) return
+        val localRows = kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
+            _queue.value.queued.filter { it.provider == LOCAL && it.song.spotifyTrackId in trackIds }
+        }
+        kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
+            localRows.asReversed().forEach(::removeFromQueue)
+        }
+        queueLock.withLock {
+            val current = api.player.queue.value ?: return@withLock
+            val rows = current.queued.filter { row ->
+                row.uri.startsWith(SPOTIFY_TRACK_PREFIX) && row.uri.removePrefix(SPOTIFY_TRACK_PREFIX) in trackIds
+            }
+            if (rows.isEmpty()) return@withLock
+            api.player.removeFromQueue(rows)
+            val identities = rows.map { it.uid to it.uri }.toSet()
+            awaitQueue { queue -> queue.queued.none { (it.uid to it.uri) in identities } }
+        }
     }
 
     /** Removes an upcoming track matching [trackId] from whichever player queue is active. */

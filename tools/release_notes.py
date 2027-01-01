@@ -150,6 +150,11 @@ def build_notes(
             f"**Ensemble Nightly {version}** — automated pre-release "
             f"(versionCode {version_code}) built from `{short_sha}` on **{repo}**."
         )
+    elif channel == "beta":
+        header = (
+            f"**Ensemble {tag}** — beta pre-release (versionCode {version_code}) "
+            f"built from `{short_sha}` on **{repo}**."
+        )
     else:
         header = (
             f"**Ensemble {tag}** — release (versionCode {version_code}) "
@@ -170,8 +175,8 @@ def build_notes(
 
     if sign_mode == "release":
         sign_note = (
-            "Signed with the Ensemble release key (APK Signature Scheme v2/v3 "
-            "with rotation lineage, package ID `app.ensemble.dev`)."
+            "Signed with the persistent Ensemble release key (APK Signature Scheme v2/v3, "
+            "package ID `app.ensemble.dev`)."
         )
     elif channel == "nightly":
         sign_note = (
@@ -217,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sha", required=True)
     parser.add_argument("--version-code", required=True)
     parser.add_argument("--sign-mode", choices=("release", "debug"), default="debug")
-    parser.add_argument("--channel", choices=("stable", "nightly"), default="stable")
+    parser.add_argument("--channel", choices=("stable", "beta", "nightly"), default="stable")
     parser.add_argument("--changelog", default="CHANGELOG.md")
     parser.add_argument("--out", default="-")
     args = parser.parse_args(argv)

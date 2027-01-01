@@ -114,6 +114,9 @@ object ZeekDjReplenisher {
                                         trigger = trigger,
                                         trackTitle = currentSong.title,
                                         artistName = currentSong.singer,
+                                        albumName = currentSong.album,
+                                        playbackSource = if (ZeekSetStore.active.value) "$vibeLabel session"
+                                            else SongPlayer.nowPlaying.value.contextName.trim(),
                                         vibeName = vibeLabel,
                                         bpm = nextBpm,
                                         previousBpm = prevBpm,
@@ -288,6 +291,9 @@ object ZeekDjReplenisher {
                                 externalDanceability = feats?.danceability,
                                 externalValence = feats?.valence,
                                 externalAcousticness = feats?.acousticness,
+                                externalInstrumentalness = feats?.instrumentalness,
+                                externalSpeechiness = feats?.speechiness,
+                                externalLoudnessDb = feats?.loudness,
                                 externalFeaturesSource = feats?.source,
                             ),
                         )
@@ -309,6 +315,9 @@ object ZeekDjReplenisher {
                             externalDanceability = anchorFeats?.danceability,
                             externalValence = anchorFeats?.valence,
                             externalAcousticness = anchorFeats?.acousticness,
+                            externalInstrumentalness = anchorFeats?.instrumentalness,
+                            externalSpeechiness = anchorFeats?.speechiness,
+                            externalLoudnessDb = anchorFeats?.loudness,
                             externalFeaturesSource = anchorFeats?.source,
                         )
                         val spread = (0.08 + discoveryBias.coerceAtLeast(0.0) * 0.10).coerceIn(0.06, 0.16)
@@ -329,6 +338,8 @@ object ZeekDjReplenisher {
                             discoveryBias = discoveryBias,
                             spread = spread,
                             random = rng,
+                            albumReference = ZeekAlbumReference.plannerReference(),
+                            albumProgress = ZeekSetStore.arcProgressForAppend(upcoming),
                         )
                         val next = rankedRec?.track?.id
                         val tags = if (rankedRec != null && next != null) next to compactReasonTags(rankedRec.reasons) else null
