@@ -126,7 +126,7 @@ jobs:
           set -euo pipefail
           # Keep nightlies on the next version line. Stable releases reserve the top
           # 9,999 codes in their patch block so nightly installs can move to stable.
-          NIGHTLY_BASE="1.2.9"
+          NIGHTLY_BASE="1.3.0"
           VERSION="${NIGHTLY_BASE}-nightly.${RUN_NUM}"
           VERSION_CODE="$(python3 ../tools/version_code.py "$VERSION")"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
