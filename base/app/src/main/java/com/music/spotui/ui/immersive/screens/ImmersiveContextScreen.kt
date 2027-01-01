@@ -377,6 +377,9 @@ private fun ImmersiveContextContent(
         onAddSongs = if (p.type == "playlist" && vm.editableContext.value && !p.isBlend) ({ addingSongs = true }) else null,
         onContinueWithZeek = if (p.type == "playlist" && p.complete && !p.isBlend) ({ com.music.spotui.zeek.ZeekContinuationController.generate(context, p) }) else null,
         onClearZeekContinuation = if (p.type == "playlist" && !p.isBlend) ({ com.music.spotui.zeek.ZeekContinuationController.clear(context, p.uri) }) else null,
+        onRearrangeWithZeek = if (p.type == "playlist" && p.complete && vm.editableContext.value && !p.isBlend) ({
+            com.music.spotui.zeek.ZeekContinuationController.rearrange(context, p, editable = true, onDone = { vm.reload() })
+        }) else null,
         onDismiss = { playlistMenu = false },
         onChanged = { vm.reload() },
         onEdited = { name, description -> vm.showDetails(name, description) },

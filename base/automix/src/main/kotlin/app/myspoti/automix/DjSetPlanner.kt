@@ -315,6 +315,8 @@ data class DjPlaylistReference(
     val title: String,
     val tracks: List<DjTrackCandidate>,
     val closingTrackCount: Int = 8,
+    /** Collective summary built from every playlist row, independent of the ordered sample. */
+    val profile: DjPlaylistProfile? = null,
 ) {
     init { require(playlistId.isNotBlank() && tracks.isNotEmpty() && closingTrackCount > 0) }
 
@@ -611,7 +613,7 @@ object DjSetPlanner {
                 Triple(index, score, confidence)
             }
         }
-        if (fits.isEmpty()) return null
+        if (fits.isEmpty()) return reference.profile?.fit(candidate)
         val tailStart = (reference.tracks.size - reference.closingTrackCount).coerceAtLeast(0)
         val tail = fits.filter { it.first >= tailStart }
         val overall = fits.map { it.second }.average()
@@ -619,7 +621,12 @@ object DjSetPlanner {
             .map { it.second }.average()
         // The top band lets a coherent multi-genre playlist retain secondary influences; the mean
         // keeps an isolated odd track from defining the playlist. The ending remains the strongest cue.
-        val identity = overall * 0.65 + bestBand * 0.35
+        var identity = overall * 0.65 + bestBand * 0.35
+        val profileFit = reference.profile?.fit(candidate)
+        if (profileFit != null) {
+            // The aggregate steers toward the playlist as a whole; the tail still guides the immediate handoff.
+            identity = identity * 0.58 + profileFit.first * 0.42
+        }
         val tailFit = tail.takeIf { it.isNotEmpty() }?.let { ending ->
             val weighted = ending.map { item ->
                 val recency = (item.first - tailStart + 1).toDouble()

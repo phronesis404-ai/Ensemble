@@ -10,6 +10,8 @@ import app.myspoti.automix.DjPlaylistReference
 import app.myspoti.automix.DjSetPlanner
 import app.myspoti.automix.DjTrackCandidate
 import app.myspoti.automix.DjTrackSource
+import app.myspoti.automix.DjPlaylistProfile
+import app.myspoti.automix.DjPlaylistRearranger
 import com.music.spotui.data.entity.ContextPageModel
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.Graph
@@ -34,7 +36,7 @@ object ZeekContinuationController {
     private const val MAX_RECOMMENDATIONS = 8
     private const val PROFILE_SAMPLE_SIZE = 96
     private const val FEATURE_BATCH_SIZE = 40
-    private const val FEATURE_PREFETCH_BUDGET_MS = 3_000L
+    private const val FEATURE_BATCH_BUDGET_MS = 4_000L
     private val generationMutex = Mutex()
     private val operationInFlight = AtomicBoolean(false)
     private val generatedByContext = mutableMapOf<String, List<String>>().apply { putAll(readSaved()) }
@@ -104,32 +106,118 @@ object ZeekContinuationController {
         }
     }
 
+    /** Explicit playlist-only action: analyze all rows, then write a compatible order to Spotify. */
+    fun rearrange(context: Context, page: ContextPageModel, editable: Boolean, onDone: () -> Unit = {}) {
+        val appContext = context.applicationContext
+        if (page.type != "playlist" || page.isBlend || !page.complete || !editable || !page.uri.startsWith("spotify:playlist:")) {
+            Toast.makeText(appContext, "Zeek rearrangement needs a complete playlist you can edit.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val rows = page.tracks
+        if (rows.size < 3 || rows.any { !it.playable || !it.spotifyTrackId.matches(SPOTIFY_ID) || it.rowUid.isBlank() } ||
+            rows.map { it.rowUid }.toSet().size != rows.size
+        ) {
+            Toast.makeText(appContext, "This playlist has unavailable or duplicate rows that cannot be safely rearranged.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!operationInFlight.compareAndSet(false, true)) return
+        app.myspoti.host.android.MyspotiRuntime.scope.launch {
+            generationMutex.withLock {
+                busyContext.value = page.uri
+                try {
+                    val unique = rows.distinctBy { it.spotifyTrackId }
+                    if (ZeekTempoPrefs.enabled) unique.chunked(FEATURE_BATCH_SIZE).forEach { ZeekTempo.lookupAll(it, FEATURE_BATCH_BUDGET_MS) }
+                    val artistGenres = ZeekDiscovery.genresForArtists(rows.flatMap { it.artistIds }.distinct())
+                    val candidates = rows.map { song -> candidateOf(song, song.artistIds.flatMap { artistGenres[it].orEmpty() }.toSet()) }
+                    val order = DjPlaylistRearranger.order(candidates)
+                    if (order != rows.indices.toList()) {
+                        withContext(Dispatchers.IO) {
+                            // Establish the tail first, then place each preceding row before its
+                            // successor. Spotify writes are sequential to keep duplicate song rows distinct.
+                            MyspotiRuntime.api.playlists.moveTracks(page.uri, listOf(rows[order.last()].rowUid), null)
+                            for (index in order.lastIndex - 1 downTo 0) {
+                                MyspotiRuntime.api.playlists.moveTracks(
+                                    page.uri,
+                                    listOf(rows[order[index]].rowUid),
+                                    rows[order[index + 1]].rowUid,
+                                )
+                            }
+                        }
+                    }
+                    withContext(Dispatchers.IO) {
+                        val id = page.uri.substringAfterLast(':')
+                        com.music.spotui.data.api.Api.invalidatePlaylist(id)
+                        val arranged = page.copy(tracks = order.map(rows::get))
+                        com.music.spotui.data.api.PagePrefetch.refreshed(id, arranged)
+                        com.music.spotui.data.offline.OfflineCollections.sync(arranged)
+                    }
+                    Toast.makeText(appContext, "Zeek arranged ${rows.size} playlist tracks for smoother transitions.", Toast.LENGTH_LONG).show()
+                    onDone()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    Toast.makeText(appContext, failure.message ?: "Zeek couldn't rearrange this playlist.", Toast.LENGTH_LONG).show()
+                    onDone()
+                } finally {
+                    busyContext.value = ""
+                    operationInFlight.set(false)
+                }
+            }
+        }
+    }
+
     private suspend fun generateLocked(context: Context, page: ContextPageModel) {
         val source = withContext(Dispatchers.Default) {
-            page.tracks.filter { it.playable && it.spotifyTrackId.matches(SPOTIFY_ID) }
-                .distinctBy { it.spotifyTrackId }
+            val playable = page.tracks.filter { it.playable && it.spotifyTrackId.matches(SPOTIFY_ID) }
+            if (page.type == "playlist") playable else playable.distinctBy { it.spotifyTrackId }
         }
         require(source.isNotEmpty()) { "This collection has no available Spotify tracks." }
         val sourceIds = source.mapTo(linkedSetOf()) { it.spotifyTrackId }
         val previousGenerated = synchronized(generatedByContext) { generatedByContext[page.uri].orEmpty() }
 
-        // The collection's original order is the source of truth. Feature requests are sampled
-        // across long playlists and reserve a contiguous ending window for continuation analysis.
+        // Playlist DJ analyzes every row and builds a collective profile. The album continuation
+        // retains its existing bounded feature sampling and reference behavior unchanged.
         val profileSongs = orderedSample(source, PROFILE_SAMPLE_SIZE, tail = 12)
-        val featureSongs = orderedSample(source, FEATURE_BATCH_SIZE, tail = 10)
-        if (ZeekTempoPrefs.enabled) {
+        if (page.type == "playlist" && ZeekTempoPrefs.enabled) {
             try {
-                ZeekTempo.prefetchFeatures(featureSongs.map { it.spotifyTrackId }, FEATURE_PREFETCH_BUDGET_MS)
+                source.distinctBy { it.spotifyTrackId }.chunked(FEATURE_BATCH_SIZE).forEach { batch ->
+                    ZeekTempo.lookupAll(batch, FEATURE_BATCH_BUDGET_MS)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // Features are enrichment only; the collection's track order and available metadata remain usable.
+                // Catalog metadata enriches the collective profile; unavailable providers stay unknown.
+            }
+        } else if (page.type == "album" && ZeekTempoPrefs.enabled) {
+            try {
+                val featureSongs = orderedSample(source, FEATURE_BATCH_SIZE, tail = 10)
+                ZeekTempo.prefetchFeatures(featureSongs.map { it.spotifyTrackId }, 3_000L)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Album continuation retains its previous optional feature enrichment.
             }
         }
-        val guideCandidates = withContext(Dispatchers.Default) { profileSongs.map(::candidateOf) }
+        val artistGenres = if (page.type == "playlist") try {
+            ZeekDiscovery.genresForArtists(source.flatMap { it.artistIds }.distinct())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptyMap()
+        } else emptyMap()
+        val analyzedSongs = if (page.type == "playlist") source else profileSongs
+        val allCandidates = withContext(Dispatchers.Default) {
+            analyzedSongs.map { song ->
+                val genres = song.artistIds.flatMap { artistGenres[it].orEmpty() }.toSet()
+                candidateOf(song, if (page.type == "playlist") genres else ZeekSetStore.genresFor(song.spotifyTrackId))
+            }
+        }
+        val guideCandidates = if (page.type == "playlist") orderedSample(allCandidates, PROFILE_SAMPLE_SIZE, tail = 12) else allCandidates
         val closingSong = source.last()
-        val closingCandidate = withContext(Dispatchers.Default) { candidateOf(closingSong) }
-        val closingGenres = source.takeLast(12).flatMap { ZeekSetStore.genresFor(it.spotifyTrackId) }.toSet()
+        val closingCandidate = if (page.type == "playlist") allCandidates.last() else withContext(Dispatchers.Default) { candidateOf(closingSong) }
+        val closingGenres = if (page.type == "playlist") allCandidates.takeLast(12).flatMap { it.genres }.toSet()
+            else source.takeLast(12).flatMap { ZeekSetStore.genresFor(it.spotifyTrackId) }.toSet()
+        val collectiveProfile = if (page.type == "playlist") DjPlaylistProfile.from(allCandidates) else null
         val olderArtists = ZeekFeedbackStore(context).suggestedArtistIds()
 
         val liveQueue = SongPlayer.engineQueue.value
@@ -176,6 +264,7 @@ object ZeekContinuationController {
                 title = page.name,
                 tracks = guideCandidates,
                 closingTrackCount = 12.coerceAtMost(guideCandidates.size),
+                profile = collectiveProfile,
             )
         } else null
 
@@ -220,7 +309,9 @@ object ZeekContinuationController {
         // One final ID check immediately before the shared append API. Never replace the source
         // context, and never reinsert album/playlist tracks or rows the user queued during analysis.
         val finalQueue = SongPlayer.engineQueue.value
-        val finalBlocked = sourceIds + (finalQueue.queued + finalQueue.nextUp).mapNotNull { it.song.spotifyTrackId.takeIf { id -> id.matches(SPOTIFY_ID) } }
+        val queueBlocked = (finalQueue.queued + finalQueue.nextUp).mapNotNull { it.song.spotifyTrackId.takeIf { id -> id.matches(SPOTIFY_ID) } }
+        val activeBlocked = if (page.type == "playlist") setOfNotNull(finalQueue.current?.spotifyTrackId?.takeIf { it.matches(SPOTIFY_ID) }) else emptySet()
+        val finalBlocked = sourceIds + queueBlocked + activeBlocked
         val append = chosen.map { it.song }.filter { it.spotifyTrackId !in finalBlocked }.distinctBy { it.spotifyTrackId }
         require(append.isNotEmpty()) { "The queue changed during analysis; no duplicate tracks were added." }
         val actuallyAddedIds = linkedSetOf<String>()
@@ -243,7 +334,7 @@ object ZeekContinuationController {
         Toast.makeText(context, "Zeek added $inserted tracks after ${page.name}.", Toast.LENGTH_LONG).show()
     }
 
-    private fun candidateOf(song: SongsModel): DjTrackCandidate {
+    private fun candidateOf(song: SongsModel, genres: Set<String> = ZeekSetStore.genresFor(song.spotifyTrackId)): DjTrackCandidate {
         val id = song.spotifyTrackId
         val audio = ZeekTempo.cachedFeatures(id)
         val tempo = ZeekTempo.cachedTempo(id, song.title, song.singer)
@@ -253,7 +344,7 @@ object ZeekContinuationController {
             artist = song.singer,
             source = DjTrackSource.SPOTIFY_STREAM,
             artistIds = song.artistIds.toSet(),
-            genres = ZeekSetStore.genresFor(id),
+            genres = genres,
             externalBpm = audio?.bpm ?: tempo?.bpm,
             externalBpmSource = audio?.takeIf { it.bpm != null }?.source ?: tempo?.source,
             externalEnergy = audio?.energy,
@@ -293,7 +384,7 @@ object ZeekContinuationController {
     }
 
     /** Stratified ordered sample plus an exact contiguous tail; all short lists stay intact. */
-    internal fun orderedSample(input: List<SongsModel>, limit: Int, tail: Int): List<SongsModel> =
+    internal fun <T> orderedSample(input: List<T>, limit: Int, tail: Int): List<T> =
         DjPlaylistReference.sampleIndices(input.size, limit, tail).map(input::get)
 
     private fun readSaved(): Map<String, List<String>> = runCatching {
