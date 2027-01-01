@@ -57,7 +57,7 @@ jobs:
             python3 - <<'PY'
           from pathlib import Path
           import xml.etree.ElementTree as ET
-          reports = list(Path("app/build/test-results").rglob("*.xml"))
+          reports = sorted(Path(".").glob("*/build/test-results/**/*.xml"))
           print(f"::notice title=JUnit reports::{len(reports)} XML reports in app/build/test-results")
           for report in reports:
               try:
